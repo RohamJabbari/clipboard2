@@ -51,6 +51,11 @@ SwiftData models, `AuthSource.of(SecretRef)`, `CodeBatch.make(for: Authenticator
 - **Secrets, passwords, authenticator seeds, shared code batches:** the app's own Keychain (not shared
   with the extension).
 - **SMS codes:** the app's own Keychain, deleted after 10 minutes.
+- **Auth lock** (`AuthLock`): opening the Auth tab asks for Face ID, Touch ID or the passcode
+  (`.deviceOwnerAuthentication`), every time, and again when the app comes back from the background
+  while Auth shows. Until then Auth shows only "Auth Is Locked" and Unlock; cancelling stays locked.
+  Inside, passwords and codes show and copy without further prompts. Leaving the tab or going to
+  the background locks it. A device without a passcode isn't asked.
 
 ### Sync (`iOS/Shared/MobileSync.swift`)
 Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/payloads:
@@ -220,6 +225,8 @@ UI and the Shortcuts automation itself (manual, below).
    and a group → in the contact's Inbox and in the group on the Mac.
 4. Sign in on a fresh install → the sheet closes at once and the first-sync screen counts up to
    100 %; turn on Airplane Mode midway → the error with Try Again.
-5. Auth: authenticator codes tick; tap a password → Face ID → "Password copied" (expires in 90 s).
+5. Auth tab → Face ID → codes tick; tap a password → "Password copied" (expires in 90 s), no
+   prompt. Cancel Face ID → locked with Unlock. Switch tabs and back, or background the app on
+   Auth → asked again.
 6. Settings → Set up SMS codes → follow the steps; send yourself "G-123456 is your Google
    verification code" → Auth shows it under google.com for 10 minutes.

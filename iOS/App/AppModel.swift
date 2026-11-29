@@ -1,5 +1,4 @@
 import Foundation
-import LocalAuthentication
 import Observation
 import UIKit
 import UniformTypeIdentifiers
@@ -10,6 +9,8 @@ final class AppModel {
     let store: MobileStore
     let vault: MobileVault
     let codes: SignInCodeStore
+    /// Face ID before Auth opens (AuthLock).
+    let authLock = AuthLock()
     let passwordless: any PasswordlessSignIn
     private(set) var session: MobileSession?
     private(set) var isSyncing = false
@@ -178,6 +179,7 @@ final class AppModel {
 
     /// While the app is in front: sync now and every `pollInterval`.
     func becameActive() {
+        Task { await authLock.becameActive() }
         codes.reload()
         store.reload()
         pollTask?.cancel()
@@ -190,6 +192,7 @@ final class AppModel {
     }
 
     func resignedActive() {
+        authLock.enteredBackground()
         pollTask?.cancel()
         pollTask = nil
     }
@@ -304,15 +307,6 @@ final class AppModel {
                                       options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(90)])
         RecentSites.record(source)
         show(label)
-    }
-
-    /// Face ID / Touch ID / passcode before a password is shown or copied. Devices without a
-    /// passcode can't protect anything, so they aren't asked.
-    func authenticate(reason: String) async -> Bool {
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
-        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 
     private func show(_ message: String) {

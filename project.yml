@@ -19,7 +19,7 @@ settings:
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
     MARKETING_VERSION: "1.12.3"
-    CURRENT_PROJECT_VERSION: "25"
+    CURRENT_PROJECT_VERSION: "26"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and
@@ -215,7 +215,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSFaceIDUsageDescription: Clipboard2 asks for Face ID before showing or copying a password.
+        NSFaceIDUsageDescription: Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.
         # Read at run time to name the shared Keychain group (SharedContainer.swift).
         AppIdentifierPrefix: $(AppIdentifierPrefix)
         NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"

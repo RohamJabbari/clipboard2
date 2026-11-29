@@ -23,6 +23,7 @@ struct Clipboard2iOSApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var showSignIn = false
+    @State private var tab = Tab.copies
 
     var body: some View {
         Group {
@@ -42,16 +43,27 @@ struct RootView: View {
         }
     }
 
+    enum Tab: Hashable { case copies, saved, auth, settings }
+
     private var tabs: some View {
-        TabView {
+        TabView(selection: $tab) {
             CopiesView(showSignIn: $showSignIn)
                 .tabItem { Label("Copies", systemImage: "doc.on.clipboard") }
+                .tag(Tab.copies)
             SavedView()
                 .tabItem { Label("Saved", systemImage: "bookmark") }
+                .tag(Tab.saved)
             AuthView()
                 .tabItem { Label("Auth", systemImage: "key") }
+                .tag(Tab.auth)
             SettingsView(showSignIn: $showSignIn)
                 .tabItem { Label("Settings", systemImage: "gear") }
+                .tag(Tab.settings)
+        }
+        // Auth asks every time it's opened, and locks when left.
+        .onChange(of: tab) { old, new in
+            if old == .auth { model.authLock.hide() }
+            if new == .auth { Task { await model.authLock.show() } }
         }
         .overlay(alignment: .top) {
             if let notice = model.notice {

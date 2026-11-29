@@ -94,6 +94,22 @@ struct AuthView: View {
 
     var body: some View {
         NavigationStack {
+            if model.authLock.isUnlocked {
+                unlocked.transition(.opacity)
+            } else {
+                AuthLockedView(lock: model.authLock)
+                    .navigationTitle("Auth")
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.authLock.isUnlocked)
+        .onChange(of: model.authLock.isUnlocked) { _, unlocked in
+            if !unlocked { search = "" }
+        }
+    }
+
+    private var unlocked: some View {
+        Group {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let sections = sections(now: context.date)
                 List {
@@ -121,6 +137,31 @@ struct AuthView: View {
     }
 }
 
+/// Auth before Face ID: nothing of its contents, only a way to unlock.
+struct AuthLockedView: View {
+    let lock: AuthLock
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Auth Is Locked", systemImage: "lock.fill")
+        } description: {
+            Text("Unlock with Face ID or your passcode to see your passwords and codes.")
+        } actions: {
+            if lock.state == .unlocking {
+                ProgressView()
+            } else {
+                Button {
+                    Task { await lock.unlock() }
+                } label: {
+                    Label("Unlock", systemImage: "faceid")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+    }
+}
+
 struct AuthRow: View {
     @Environment(AppModel.self) private var model
     let entry: AuthEntry
@@ -141,7 +182,7 @@ struct AuthRow: View {
 
     private func secretRow(_ secret: MobileSecret) -> some View {
         Button {
-            Task { await copyPassword(secret) }
+            copyPassword(secret)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(secret.payload.username ?? secret.payload.name).foregroundStyle(.primary)
@@ -153,7 +194,7 @@ struct AuthRow: View {
             }
         }
         .contextMenu {
-            Button("Copy Password", systemImage: "key") { Task { await copyPassword(secret) } }
+            Button("Copy Password", systemImage: "key") { copyPassword(secret) }
             if let username = secret.payload.username {
                 Button("Copy Username", systemImage: "person") {
                     UIPasteboard.general.string = username
@@ -161,13 +202,7 @@ struct AuthRow: View {
                 }
             }
             Button(revealed ? "Hide" : "Show", systemImage: revealed ? "eye.slash" : "eye") {
-                Task {
-                    if revealed {
-                        revealed = false
-                    } else if await model.authenticate(reason: "Show this password") {
-                        revealed = true
-                    }
-                }
+                revealed.toggle()
             }
             if let site = secret.payload.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
                 Link(destination: url) { Label("Open \(source?.name ?? site)", systemImage: "safari") }
@@ -175,8 +210,8 @@ struct AuthRow: View {
         }
     }
 
-    private func copyPassword(_ secret: MobileSecret) async {
-        guard await model.authenticate(reason: "Copy this password") else { return }
+    /// Auth was unlocked on the way in (AuthLock): no prompt here.
+    private func copyPassword(_ secret: MobileSecret) {
         model.copySensitive(secret.payload.value, label: "Password copied", source: source?.domain)
     }
 
