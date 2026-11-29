@@ -35,6 +35,8 @@ nonisolated enum SyncConfig {
     static let maxFilesPerItem = 10
     static let changesPageSize = 500
     static let debounce: Duration = .seconds(3)
+    /// A fresh copy is pushed this soon instead (PROTOCOL.md → Client sync rules, Tick).
+    static let captureDebounce: Duration = .milliseconds(300)
     /// Polling `GET /v1/heads` (PROTOCOL.md → Heads): while the quick panel is open or the user
     /// was active in the last `activeWindow` (a copy, paste, panel or menu), and otherwise. A full
     /// sync runs only when heads moved, or after `fullSyncInterval` regardless.

@@ -11,6 +11,8 @@ final class MobileSync {
     private(set) var session: MobileSession
     private let makeAPI: (String) -> any SyncService
     private let saveSession: (MobileSession) -> Void
+    /// Sent with each write as `fromDevice`.
+    let deviceName: String?
     /// Space keys unwrapped this run, by space id.
     private var spaceKeys: [String: Data] = [:]
     /// Groups: only their folders are kept here (for Save into a group's folder).
@@ -26,8 +28,9 @@ final class MobileSync {
 
     init(session: MobileSession, store: MobileStore, vault: MobileVault?,
          makeAPI: @escaping (String) -> any SyncService = MobileSync.liveAPI,
-         saveSession: @escaping (MobileSession) -> Void = SessionKeychain.save) {
+         saveSession: @escaping (MobileSession) -> Void = SessionKeychain.save, deviceName: String? = nil) {
         self.session = session
+        self.deviceName = deviceName
         self.saveSession = saveSession
         self.store = store
         self.vault = vault
@@ -38,7 +41,7 @@ final class MobileSync {
         SyncAPI(base: SyncConfig.apiBase, transport: URLSessionTransport(), token: { token })
     }
 
-    private var api: any SyncService { makeAPI(session.token) }
+    var api: any SyncService { makeAPI(session.token) }
 
     private func report(_ change: (inout SyncProgress) -> Void) {
         guard let onProgress else { return }
@@ -74,6 +77,26 @@ final class MobileSync {
             expire()
             throw error
         }
+    }
+
+    /// Heads, held open by a server that waits until they differ from `rev` (PROTOCOL.md → Heads).
+    func heads(after rev: String?) async throws -> RemoteHeads {
+        do {
+            if let rev { return try await api.heads(after: rev) }
+            return try await api.heads()
+        } catch let error as SyncAPIError where error.code == "unauthenticated" {
+            expire()
+            throw error
+        }
+    }
+
+    /// This device's APNs token for pushes about new copies; true when the server sends them.
+    func registerPushToken(_ token: String, environment: String) async throws -> Bool {
+        try await api.registerPushToken(token, environment: environment)
+    }
+
+    func removePushToken() async throws {
+        try await api.removePushToken()
     }
 
     /// Only what waits to be pushed (the share extension): unlocks just the spaces it goes to.
@@ -333,7 +356,10 @@ final class MobileSync {
 
         let updatedAt = max(Date.now.syncMillis, clip.updatedAt + 1)
         let fingerprint = try SyncPayload.clip(payload).fingerprint()
-        let plaintext = try SyncPayload.clip(payload).withRev(updatedAt).canonicalJSON()
+        // Other devices say where it was copied ("… copied on Roham's iPhone"); not part of the fingerprint.
+        var sent = payload
+        sent.fromDevice = deviceName
+        let plaintext = try SyncPayload.clip(sent).withRev(updatedAt).canonicalJSON()
         guard plaintext.count + SyncCrypto.sealOverhead <= SyncConfig.maxItemCiphertext else {
             throw SyncAPIError.server(status: 413, code: "too_large", message: "This item is too large to sync.", retryAfter: nil)
         }

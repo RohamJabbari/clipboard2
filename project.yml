@@ -216,6 +216,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSFaceIDUsageDescription: Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.
+        # Pushes about new copies wake the app to sync (PROTOCOL.md → Push).
+        UIBackgroundModes: [remote-notification]
         # Read at run time to name the shared Keychain group (SharedContainer.swift).
         AppIdentifierPrefix: $(AppIdentifierPrefix)
         NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"
@@ -224,6 +226,8 @@ targets:
       properties:
         com.apple.security.application-groups: [group.at.softmaze.Clippy.ios]
         keychain-access-groups: [$(AppIdentifierPrefix)at.softmaze.Clippy.ios.shared]
+        # development for Debug, production for Release (TestFlight, App Store): APS_ENVIRONMENT.
+        aps-environment: $(APS_ENVIRONMENT)
     settings:
       base:
         PRODUCT_NAME: Clipboard2
@@ -234,8 +238,50 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
         ENABLE_HARDENED_RUNTIME: NO
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+        Release:
+          APS_ENVIRONMENT: production
     dependencies:
       - target: Clipboard2 Share
+      - target: Clipboard2 Notifications
+
+  # Opens the sealed copy a push carries and shows its preview (PROTOCOL.md → Push).
+  Clipboard2 Notifications:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: iOS/NotificationService
+      - path: iOS/Shared
+      - path: Core
+    info:
+      path: iOS/NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Clipboard2
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: iOS/NotificationService/Clipboard2Notifications.entitlements
+      properties:
+        com.apple.security.application-groups: [group.at.softmaze.Clippy.ios]
+        keychain-access-groups: [$(AppIdentifierPrefix)at.softmaze.Clippy.ios.shared]
+    settings:
+      base:
+        PRODUCT_NAME: Clipboard2 Notifications
+        PRODUCT_MODULE_NAME: Clipboard2Notifications
+        PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.Clippy.ios.notify
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        ENABLE_HARDENED_RUNTIME: NO
+        SKIP_INSTALL: YES
 
   # "Share to Clipboard2": text, links, images and files into Copies or Saved.
   Clipboard2 Share:

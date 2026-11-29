@@ -35,6 +35,9 @@ nonisolated struct MobileClip: Codable, Identifiable, Equatable, Sendable {
 
     var kind: ClipKind { ClipKind(rawValue: payload.kind) ?? .text }
     var isSaved: Bool { payload.isPinned }
+    /// In Copies: history, and saved clips copied again since they were saved (on any device), so
+    /// copying something that's also in Saved still shows up at the top of Copies.
+    var isInCopies: Bool { !isSaved || payload.pinnedAt.map { $0 < payload.lastCopiedAt } ?? false }
     var lastCopiedAt: Date { Date(syncMillis: payload.lastCopiedAt) }
     var title: String {
         if let label = payload.label, !label.isEmpty { return label }

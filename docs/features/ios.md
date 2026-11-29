@@ -12,6 +12,7 @@ same repo and xcodegen project.
 | Copies (history), Saved (folders), Auth (read + copy), Settings | Done |
 | Sign-in with email and password, sign-in screen behind a passwordless protocol | Done (passwordless is a stub) |
 | Sync: personal space (clips, folders, secrets), authenticator spaces, shared codes | Done, push of clips only |
+| Live sync in front (waiting heads poll), push notifications in the background ("“…” copied on Roham's Mac") | Done |
 | Share extension "Share to Clipboard2" (text, links, images, files; previews; Save with label and a searchable personal or group folder; Send To contacts and groups) | Done |
 | First sync after sign-in on its own screen with a progress bar and percentage | Done |
 | Send To… on a clip (contacts and groups, searchable) | Done |
@@ -78,8 +79,22 @@ Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/p
   thumbnails and files as blobs first; deletes as tombstones. `409` applies the server's version.
 - Content hashes, previews and payload fields are made the same way as on the Mac, so sharing a text
   the Mac already has merges into one item.
-- Runs at launch, when the app comes to the front, every 20 s while it's in front, on pull-to-refresh
-  and after each local change. No background refresh yet.
+- **Live** (`LiveSync`): from launch and on every return to the front, the app asks for heads with
+  the `rev` it last synced at; the server holds the request until something is written
+  (PROTOCOL.md → Heads), the app syncs and asks again at once. A copy on the Mac is here about a
+  second later. Against a server without `rev`: every 20 s. Errors back off 2 s → 30 s.
+- Also on pull-to-refresh and after each local change. A sync asked for while one runs runs once
+  more right after (`CoalescingRunner`); before, it was skipped, and a clip pasted during a sync
+  waited for some later trigger.
+- **In the background** (PROTOCOL.md → Push): the app registers for remote notifications and sends
+  its APNs token for its session (`PUT /v1/push-token`, sandbox for Debug, production otherwise).
+  A copy on another device sends an alert with the sealed item; the **Clipboard2 Notifications**
+  extension (`iOS/NotificationService`) opens it with the pinned space key, shows
+  "“Meeting at 3” copied on Roham's Mac" (passwords and keys read "some text") and stores the clip.
+  `content-available` lets iOS wake the app to sync. In front, personal copies don't show a banner
+  (Copies updates by itself). Settings → **Notify About New Copies** off unregisters the device.
+- Copies lists history plus saved clips copied again since they were saved (with a bookmark): the
+  same text copied on the Mac merges into the saved clip, which used to stay in Saved only.
 - `401 unauthenticated` marks the session expired; Copies and Settings ask to sign in again.
 
 ### Sign-in
@@ -158,9 +173,12 @@ and isn't needed because the action ships with the app. So:
   XWTH2647FF**. Simulator builds are signed to run locally and need no provisioning profile
   (`make ios-build`, `make ios-test`). The Mac targets and `make build` / `make release` are unchanged:
   they only build the `Clipboard2` scheme, which doesn't include the iOS targets.
-- Bundle ids: app `at.softmaze.Clippy.ios`, share extension `at.softmaze.Clippy.ios.share`.
-- Capabilities (both ids): **App Groups** `group.at.softmaze.Clippy.ios`, **Keychain Sharing**
-  `at.softmaze.Clippy.ios.shared`. The entitlements files are generated from project.yml.
+- Bundle ids: app `at.softmaze.Clippy.ios`, share extension `at.softmaze.Clippy.ios.share`,
+  notification service extension `at.softmaze.Clippy.ios.notify`.
+- Capabilities (all three ids): **App Groups** `group.at.softmaze.Clippy.ios`, **Keychain Sharing**
+  `at.softmaze.Clippy.ios.shared`; the app also **Push Notifications** (`aps-environment`:
+  development in Debug, production in Release) and the **remote-notification** background mode.
+  The entitlements files are generated from project.yml.
 - `make ios-build` builds for the Simulator; `make ios-test` runs the tests on `IOS_SIM` (default
   "iPhone 17").
 
@@ -211,14 +229,14 @@ UI and the Shortcuts automation itself (manual, below).
 3. Showing group items and a contact Inbox (sending works), send to device, snippets.
 4. Editing passwords and authenticators, adding authenticators by QR code.
 5. AutoFill credential provider extension for passwords and one-time codes.
-6. Background refresh (`BGAppRefreshTask`) and push notifications instead of polling.
 7. A proper iOS app icon (the current one is the Mac icon cropped and flattened).
 8. Large file uploads from the share extension via a background `URLSession`.
 
 ## Manual test checklist
 
 1. `make ios-build`, run on a Simulator or device, sign in with a sync account → Copies/Saved/Auth fill.
-2. Copy text on the Mac → it appears in Copies within ~20 s while the app is open; tap → pasted on iPhone.
+2. Copy text on the Mac → it appears in Copies within about a second while the app is open; tap →
+   pasted on iPhone. With the app in the background or closed → a notification "“…” copied on ‹Mac›".
 3. Share a Safari link, a photo and a PDF to Clipboard2 (Save on, label, folder) → on the Mac in Saved.
    Share three photos and a PDF: swipe through the previews ("1 of 4"), tap the PDF → all pages, zoom.
    Save → Location → search a group's folder → on the Mac in that group's folder. Send To a contact

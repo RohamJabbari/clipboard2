@@ -9,7 +9,7 @@ struct CopiesView: View {
 
     private var clips: [MobileClip] {
         model.store.state.clips
-            .filter { !$0.isSaved && $0.spaceId == model.personalSpaceId && matches($0, search) }
+            .filter { $0.isInCopies && $0.spaceId == model.personalSpaceId && matches($0, search) }
             .sorted { $0.payload.lastCopiedAt > $1.payload.lastCopiedAt }
     }
 
@@ -175,6 +175,7 @@ struct ClipRow: View {
                         }
                         Text(clip.lastCopiedAt, format: .relative(presentation: .named))
                         if let source = clip.payload.sourceName { Text("· \(source)") }
+                        if clip.isSaved { Image(systemName: "bookmark.fill") }
                         if clip.needsPush && model.isSignedIn { Image(systemName: "icloud.and.arrow.up") }
                         if clip.pushError != nil { Image(systemName: "exclamationmark.icloud").foregroundStyle(.orange) }
                     }

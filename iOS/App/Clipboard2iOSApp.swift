@@ -1,22 +1,61 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct Clipboard2iOSApp: App {
-    @State private var model = AppModel()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(model)
+                .environment(delegate.model)
         }
-        .onChange(of: scenePhase) { _, phase in
+        // `initial`: the app usually starts already active, and then there's no change to see.
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
-            case .active: model.becameActive()
-            case .background: model.resignedActive()
+            case .active: delegate.model.becameActive()
+            case .background: delegate.model.resignedActive()
             default: break
             }
         }
+    }
+}
+
+/// Push (PROTOCOL.md → Push): the APNs token, background wake-ups, and alerts while in front.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    let model = AppModel()
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        model.receivedPushToken(deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        Log.sync.notice("APNs registration failed: \(error.localizedDescription, privacy: .public)")
+    }
+
+    /// `content-available`: iOS may wake the app in the background to sync the copy.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async
+        -> UIBackgroundFetchResult {
+        await model.syncForPush()
+    }
+
+    /// In front, Copies already shows a copy as it arrives; others' copies still show.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions {
+        let push = CopyPush(userInfo: notification.request.content.userInfo)
+        if let push, push.spaceId == model.session?.personalSpaceId { return [] }
+        return [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await model.syncNow()
     }
 }
 

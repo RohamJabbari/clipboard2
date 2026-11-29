@@ -98,7 +98,7 @@ final class ShareModel {
             return
         }
         if let session, !session.expired {
-            let sync = MobileSync(session: session, store: store, vault: nil)
+            let sync = MobileSync(session: session, store: store, vault: nil, deviceName: UIDevice.current.name)
             let push = Task { try? await sync.pushPending() }
             let timeout = Task {
                 try? await Task.sleep(for: Self.pushTimeout)

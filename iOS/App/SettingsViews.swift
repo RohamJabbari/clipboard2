@@ -9,7 +9,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Sync") {
+                Section {
                     if let session = model.session {
                         LabeledContent("Account", value: session.username ?? session.email)
                         if session.expired {
@@ -32,11 +32,18 @@ struct SettingsView: View {
                         if let error = model.errorMessage {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
+                        Toggle("Notify About New Copies", isOn: Bindable(model).notifiesCopies)
                         Button("Sign Out", role: .destructive) { confirmSignOut = true }
                     } else {
                         Button("Sign In…") { showSignIn = true }
                         Text("Copies, Saved and Auth come from your Mac once you sign in with your Clipboard2 Sync account.")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Sync")
+                } footer: {
+                    if model.isSignedIn {
+                        Text("New copies from your other devices arrive by themselves while Clipboard2 is open. With notifications on, you're told about them when it isn't (“Meeting at 3” copied on your Mac); the preview is decrypted on this iPhone.")
                     }
                 }
 

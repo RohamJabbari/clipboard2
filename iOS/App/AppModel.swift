@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// The app's state: the session, the stores and sync.
 @Observable
@@ -18,9 +19,23 @@ final class AppModel {
     /// A short confirmation ("Copied"), cleared after a moment.
     var notice: String?
     private var sync: MobileSync?
-    private var pollTask: Task<Void, Never>?
+    /// The live sync while the app is in front (LiveSync).
+    private var liveTask: Task<Void, Never>?
+    private var isActive = false
+    /// One sync at a time; a request meanwhile makes it run once more (nothing is skipped).
+    private let syncs = CoalescingRunner()
+    /// The APNs token and the session it was registered with.
+    private var pushToken: String?
+    private var registeredPush: (token: String, session: String)?
 
-    static let pollInterval: Duration = .seconds(20)
+    /// Notifications about copies from other devices (Settings): off unregisters this device.
+    var notifiesCopies: Bool = SharedContainer.defaults.object(forKey: AppModel.notifiesCopiesKey) as? Bool ?? true {
+        didSet {
+            SharedContainer.defaults.set(notifiesCopies, forKey: Self.notifiesCopiesKey)
+            Task { await updatePush() }
+        }
+    }
+    static let notifiesCopiesKey = "notifiesCopies"
 
     init(store: MobileStore = MobileStore(), vault: MobileVault = MobileVault(), codes: SignInCodeStore = .shared,
          passwordless: any PasswordlessSignIn = PasswordlessSignInStub()) {
@@ -42,9 +57,11 @@ final class AppModel {
 
     private func adopt(_ session: MobileSession) {
         self.session = session
-        let sync = MobileSync(session: session, store: store, vault: vault)
+        let sync = MobileSync(session: session, store: store, vault: vault, deviceName: UIDevice.current.name)
         sync.onSessionChange = { [weak self] in self?.session = $0 }
         self.sync = sync
+        if isActive { startLive() }
+        Task { await updatePush() }
     }
 
     func signIn(email: String, password: String) async throws {
@@ -86,6 +103,9 @@ final class AppModel {
     /// Signs out on the server and deletes everything of the account here (PROTOCOL.md → Log out).
     /// Clips that never synced stay, as local ones.
     func signOut() async {
+        liveTask?.cancel()
+        try? await sync?.removePushToken()
+        registeredPush = nil
         await sync?.signOut()
         wipeAccountData()
         SessionKeychain.clear()
@@ -105,12 +125,18 @@ final class AppModel {
 
     // MARK: Sync
 
+    /// Syncs now. While a sync runs, it runs once more afterwards instead (a clip added during a
+    /// sync is pushed right after it, not at some later trigger); either way this returns once the
+    /// sync that covers the call is done.
     func syncNow() async {
-        guard let sync, !isSyncing, firstSync == nil, session?.expired == false else { return }
-        do {
-            try await run(sync)
-        } catch {
-            errorMessage = error.localizedDescription
+        guard sync != nil, firstSync == nil, session?.expired == false else { return }
+        await syncs.run { [weak self] in
+            guard let self, let sync = self.sync, self.firstSync == nil, self.session?.expired == false else { return }
+            do {
+                try await self.run(sync)
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -154,6 +180,7 @@ final class AppModel {
     /// Also Try Again after an error.
     func runFirstSync() async {
         // A background sync that started just before sign-in finishes first (it's short).
+        await syncs.wait()
         while isSyncing { try? await Task.sleep(for: .milliseconds(200)) }
         guard let sync, let current = firstSync else { return }
         firstSync = FirstSync(floor: current.fraction)
@@ -175,27 +202,92 @@ final class AppModel {
     func skipFirstSync() {
         firstSync = nil
         Task { await syncNow() }
+        if isActive { startLive() }
     }
 
-    /// While the app is in front: sync now and every `pollInterval`.
+    /// In front (also at launch): sync now and stay in step (LiveSync) until the app leaves.
     func becameActive() {
         Task { await authLock.becameActive() }
         codes.reload()
         store.reload()
-        pollTask?.cancel()
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.syncNow()
-                try? await Task.sleep(for: Self.pollInterval)
-            }
-        }
+        isActive = true
+        startLive()
+        Task { await updatePush() }
     }
 
     func resignedActive() {
         authLock.enteredBackground()
-        pollTask?.cancel()
-        pollTask = nil
+        isActive = false
+        liveTask?.cancel()
+        liveTask = nil
     }
+
+    private func startLive() {
+        liveTask?.cancel()
+        guard sync != nil else { return }
+        liveTask = Task { [weak self] in
+            await LiveSync.run(
+                heads: { rev in
+                    // Signed out, or the first sync still on screen (it reports its own progress).
+                    guard let self, let sync = self.sync, self.session?.expired == false else { throw CancellationError() }
+                    while self.firstSync != nil { try await Task.sleep(for: .milliseconds(300)) }
+                    return try await sync.heads(after: rev)
+                },
+                sync: { [weak self] in await self?.syncNow() })
+        }
+    }
+
+    /// A push woke the app (in the background, or with it in front): sync, then say what came.
+    func syncForPush() async -> UIBackgroundFetchResult {
+        let before = store.state.clips.count
+        await syncNow()
+        return store.state.clips.count != before ? .newData : .noData
+    }
+
+    // MARK: Push
+
+    /// Asks for notifications once and registers with APNs; the token goes to the server for this
+    /// session (PROTOCOL.md → Push). Turned off in Settings, the server forgets it.
+    func updatePush() async {
+        guard let sync, session?.expired == false else { return }
+        guard notifiesCopies else {
+            guard registeredPush != nil else { return }
+            try? await sync.removePushToken()
+            registeredPush = nil
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        UIApplication.shared.registerForRemoteNotifications()
+        if let pushToken { await register(pushToken) }
+    }
+
+    /// From the app delegate.
+    func receivedPushToken(_ token: Data) {
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        pushToken = hex
+        Task { await register(hex) }
+    }
+
+    private func register(_ token: String) async {
+        guard notifiesCopies, let sync, let current = session, !current.expired else { return }
+        if let registeredPush, registeredPush.token == token, registeredPush.session == current.token { return }
+        do {
+            _ = try await sync.registerPushToken(token, environment: Self.apsEnvironment)
+            registeredPush = (token, current.token)
+        } catch {
+            Log.sync.notice("Couldn't register for push: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Debug builds get sandbox tokens (aps-environment development), TestFlight and the App Store production ones.
+    #if DEBUG
+    static let apsEnvironment = "sandbox"
+    #else
+    static let apsEnvironment = "production"
+    #endif
 
     // MARK: Adding
 
