@@ -18,8 +18,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
-    MARKETING_VERSION: "1.12.2"
-    CURRENT_PROJECT_VERSION: "23"
+    MARKETING_VERSION: "1.12.3"
+    CURRENT_PROJECT_VERSION: "24"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and
@@ -79,7 +79,7 @@ targets:
             UTTypeConformsTo: [public.data]
         # Sparkle: hourly update checks against the appcast in the GitHub repo.
         SUFeedURL: https://raw.githubusercontent.com/RohamJabbari/clipboard2-macOS/main/appcast.xml
-        SUPublicEDKey: EYXl4+z6FlFfMyGuKf4+WHXcB3c8WHA6ThmEj4pPwwI=
+        SUPublicEDKey: HQtzvAyxBG77msZldXw45FxebXeVVE/h2dbkBvxX7kk=
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 3600
         SUAllowsAutomaticUpdates: true
