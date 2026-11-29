@@ -36,7 +36,7 @@ struct SaveDestinationPicker: View {
                             dismiss()
                         } label: {
                             PickerRow(title: destination.title, subtitle: subtitle(of: destination),
-                                      symbol: destination.symbol, isSelected: selection.id == destination.id)
+                                      badge: destination.badge, isSelected: selection.id == destination.id)
                         }
                     }
                 }
@@ -44,7 +44,7 @@ struct SaveDestinationPicker: View {
         }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search folders and groups")
         .overlay {
-            if sections.isEmpty { ContentUnavailableView.search(text: search) }
+            if sections.isEmpty { EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results") }
         }
         .navigationTitle("Save To")
         .navigationBarTitleDisplayMode(.inline)
@@ -73,10 +73,10 @@ struct SendTargetPicker: View {
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search contacts and groups")
         .overlay {
             if targets.isEmpty {
-                ContentUnavailableView("No contacts or groups", systemImage: "person.2",
-                                       description: Text("Add contacts and groups in Clipboard2 on your Mac."))
+                EmptyState(symbol: "person.2.fill", tint: Theme.Tint.group, title: "No Contacts or Groups",
+                           message: "Add contacts in Settings, and groups in Clipboard2 on your Mac.")
             } else if shown.isEmpty {
-                ContentUnavailableView.search(text: search)
+                EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results")
             }
         }
         .navigationTitle("Send To")
@@ -89,7 +89,7 @@ struct SendTargetPicker: View {
                 Button {
                     if selection.remove(target.id) == nil { selection.insert(target.id) }
                 } label: {
-                    PickerRow(title: target.name, subtitle: nil, symbol: target.symbol,
+                    PickerRow(title: target.name, subtitle: nil, badge: target.badge,
                               isSelected: selection.contains(target.id))
                 }
             }
@@ -108,19 +108,17 @@ struct SendTargetPicker: View {
     }
 }
 
-/// One row of a picker: symbol, title (and subtitle), and a checkmark when chosen.
+/// One row of a picker: the Mac's badge (blue folders, purple groups, teal contacts), title (and
+/// subtitle), and a checkmark when chosen.
 struct PickerRow: View {
     let title: String
     let subtitle: String?
-    let symbol: String
+    let badge: ContentBadge.Kind
     let isSelected: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(.tint)
-                .frame(minWidth: 28)
-                .accessibilityHidden(true)
+        HStack(spacing: Theme.Space.m) {
+            ContentBadge(kind: badge, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(.primary)
                 if let subtitle {
@@ -128,15 +126,25 @@ struct PickerRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.title3)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
+}
+
+extension SaveDestination {
+    var badge: ContentBadge.Kind {
+        if folderId != nil { return isGroup ? .symbol("folder.fill", Theme.Tint.group) : .folder }
+        return isGroup ? .group : .saved
+    }
+}
+
+extension SendTarget {
+    var badge: ContentBadge.Kind { space.isContact ? .contact : .group }
 }

@@ -94,46 +94,58 @@ struct AuthView: View {
 
     var body: some View {
         NavigationStack {
-            if model.authLock.isUnlocked {
-                unlocked.transition(.opacity)
-            } else {
-                AuthLockedView(lock: model.authLock)
-                    .navigationTitle("Auth")
-                    .transition(.opacity)
+            Group {
+                if model.authLock.isUnlocked {
+                    unlocked.transition(.opacity)
+                } else {
+                    AuthLockedView(lock: model.authLock).transition(.opacity)
+                }
             }
+            .navigationTitle("Auth")
         }
-        .animation(.easeOut(duration: 0.2), value: model.authLock.isUnlocked)
+        .motion(Motion.fade, value: model.authLock.isUnlocked)
         .onChange(of: model.authLock.isUnlocked) { _, unlocked in
             if !unlocked { search = "" }
         }
     }
 
     private var unlocked: some View {
-        Group {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let sections = sections(now: context.date)
-                List {
-                    ForEach(sections) { section in
-                        SwiftUI.Section(section.title) {
-                            ForEach(section.items) { entry in
-                                AuthRow(entry: entry, source: section.source, now: context.date)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let sections = sections(now: context.date)
+            List {
+                ForEach(sections) { section in
+                    SwiftUI.Section {
+                        ForEach(section.items) { entry in
+                            AuthRow(entry: entry, source: section.source, now: context.date, query: search)
+                        }
+                    } header: {
+                        SectionHeading(title: section.title) {
+                            if section.id == "messages" {
+                                ContentBadge(kind: .message, size: 22)
+                            } else if let source = section.source {
+                                SourceIcon(name: source.name, key: source.key, size: 22)
                             }
                         }
                     }
                 }
-                .overlay {
-                    if sections.isEmpty {
-                        ContentUnavailableView(search.isEmpty ? "Nothing in Auth yet" : "No results", systemImage: "key",
-                                               description: Text(search.isEmpty
-                                                                 ? "Passwords and authenticators from your Mac show up here, and codes from text messages once SMS codes are set up (Settings)."
-                                                                 : ""))
+            }
+            .listStyle(.plain)
+            .listSectionSeparator(.hidden)
+            .canvasBackground()
+            .overlay {
+                if sections.isEmpty {
+                    if search.isEmpty {
+                        EmptyState(symbol: "key.fill", tint: Theme.Tint.authenticator, title: "Nothing in Auth Yet",
+                                   message: "Passwords and authenticators from your Mac show up here, and codes from text messages once SMS codes are set up (Settings).")
+                    } else {
+                        EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results",
+                                   message: "No password or code matches “\(search)”.")
                     }
                 }
             }
-            .searchable(text: $search)
-            .refreshable { await model.syncNow() }
-            .navigationTitle("Auth")
         }
+        .searchable(text: $search, prompt: "Search sites, accounts and codes")
+        .refreshable { await model.syncNow() }
     }
 }
 
@@ -142,31 +154,56 @@ struct AuthLockedView: View {
     let lock: AuthLock
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Auth Is Locked", systemImage: "lock.fill")
-        } description: {
-            Text("Unlock with Face ID or your passcode to see your passwords and codes.")
-        } actions: {
-            if lock.state == .unlocking {
-                ProgressView()
-            } else {
-                Button {
-                    Task { await lock.unlock() }
-                } label: {
+        VStack(spacing: Theme.Space.l) {
+            Spacer()
+            ZStack {
+                Circle()
+                    .fill(Theme.brandGradient)
+                    .frame(width: 112, height: 112)
+                    .opacity(0.16)
+                BrandMark(size: 76, symbol: "lock.fill")
+            }
+            .padding(.bottom, Theme.Space.s)
+            VStack(spacing: Theme.Space.s) {
+                Text("Auth Is Locked")
+                    .font(.title2.weight(.bold))
+                Text("Unlock with Face ID or your passcode to see your passwords and codes.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                Task { await lock.unlock() }
+            } label: {
+                if lock.state == .unlocking {
+                    ProgressView().tint(.white)
+                } else {
                     Label("Unlock", systemImage: "faceid")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
             }
+            .buttonStyle(.prominent)
+            .disabled(lock.state == .unlocking)
+            .padding(.top, Theme.Space.s)
+            Spacer()
+            Label("Locks again when you leave Auth", systemImage: "lock.rotation")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
+        .padding(Theme.Space.xxl)
+        .frame(maxWidth: 440)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
     }
 }
 
+/// One entry of Auth as a card: the Mac's badge, name and subtitle, and the live code with its
+/// ring. A tap copies (Auth was unlocked on the way in, AuthLock: no prompt here).
 struct AuthRow: View {
     @Environment(AppModel.self) private var model
     let entry: AuthEntry
     let source: AuthSource?
     let now: Date
+    var query = ""
     @State private var revealed = false
     @State private var assigning = false
     @State private var assignSite = ""
@@ -180,37 +217,70 @@ struct AuthRow: View {
         }
     }
 
-    private func secretRow(_ secret: MobileSecret) -> some View {
-        Button {
-            copyPassword(secret)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(secret.payload.username ?? secret.payload.name).foregroundStyle(.primary)
-                Text(revealed ? secret.payload.value : String(repeating: "•", count: 10))
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(revealed ? nil : 1)
-                    .textSelection(.enabled)
+    /// The card around every entry.
+    private func row(badge: ContentBadge.Kind, title: String, accessibility: String,
+                     action: @escaping () -> Void,
+                     @ViewBuilder subtitle: () -> some View,
+                     @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
+        Button(action: action) {
+            HStack(spacing: Theme.Space.m) {
+                ContentBadge(kind: badge)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(SearchHighlight.text(title, query: query))
+                        .font(Theme.Font.rowTitle)
+                        .lineLimit(1)
+                        .foregroundStyle(.primary)
+                    HStack(spacing: 4) { subtitle() }
+                        .font(Theme.Font.rowSubtitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: Theme.Space.s)
+                trailing()
             }
+            .padding(Theme.Space.m)
+            .card()
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        }
+        .buttonStyle(CardPressStyle())
+        .cardRow()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibility)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Copies it")
+    }
+
+    private func secretRow(_ secret: MobileSecret) -> some View {
+        let p = secret.payload
+        return row(badge: .secret, title: p.username ?? p.name,
+                   accessibility: "Password \(p.name)" + (p.username.map { ", \($0)" } ?? ""),
+                   action: { copyPassword(secret) }) {
+            if p.username != nil { Text(p.name); Text("·") }
+            Text(revealed ? p.value : "••••••••")
+                .font(revealed ? Theme.Font.rowSubtitle.monospaced() : Theme.Font.rowSubtitle)
+                .textSelection(.enabled)
+        } trailing: {
+            Image(systemName: "doc.on.doc")
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
         }
         .contextMenu {
             Button("Copy Password", systemImage: "key") { copyPassword(secret) }
-            if let username = secret.payload.username {
+            if let username = p.username {
                 Button("Copy Username", systemImage: "person") {
                     UIPasteboard.general.string = username
                     RecentSites.record(source?.domain)
                 }
             }
             Button(revealed ? "Hide" : "Show", systemImage: revealed ? "eye.slash" : "eye") {
-                revealed.toggle()
+                withMotion { revealed.toggle() }
             }
-            if let site = secret.payload.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
+            if let site = p.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
                 Link(destination: url) { Label("Open \(source?.name ?? site)", systemImage: "safari") }
             }
         }
     }
 
-    /// Auth was unlocked on the way in (AuthLock): no prompt here.
     private func copyPassword(_ secret: MobileSecret) {
         model.copySensitive(secret.payload.value, label: "Password copied", source: source?.domain)
     }
@@ -220,53 +290,58 @@ struct AuthRow: View {
         let code = Base32.decode(p.secret).flatMap {
             TOTP.code(key: $0, time: now, algorithm: OTPAlgorithm(parsing: p.algorithm) ?? .sha1, digits: p.digits, period: p.period)
         }
-        return codeButton(title: entry.title, subtitle: p.issuer, code: code, period: p.period)
+        return codeCard(code: code, period: p.period) {
+            Text(p.issuer.isEmpty ? "Authenticator" : p.issuer)
+        }
     }
 
     private func sharedRow(_ shared: MobileSharedCodes) -> some View {
-        codeButton(title: entry.title, subtitle: "Shared by \(shared.ownerName)", code: shared.batch.code(at: now),
-                   period: shared.batch.period)
+        codeCard(code: shared.batch.code(at: now), period: shared.batch.period) {
+            Image(systemName: "person.2.fill").imageScale(.small).foregroundStyle(Theme.Tint.group)
+            Text("Shared by \(shared.ownerName)")
+                .fontWeight(.semibold)
+                .foregroundStyle(Theme.Tint.group)
+        }
     }
 
-    private func codeButton(title: String, subtitle: String, code: String?, period: Int) -> some View {
-        Button {
-            if let code { model.copySensitive(code, label: "Code copied", source: source?.domain) }
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(.primary)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+    /// An authenticator: the code large and monospaced, with the ring counting down (the Mac's `LiveCode`).
+    private func codeCard(code: String?, period: Int, @ViewBuilder subtitle: () -> some View) -> some View {
+        let seconds = TOTP.secondsRemaining(at: now, period: period)
+        return row(badge: .authenticator, title: entry.title,
+                   accessibility: "Authenticator \(entry.title), code \(code.map { $0.map(String.init).joined(separator: " ") } ?? "unavailable"), \(seconds) seconds left",
+                   action: { if let code { model.copySensitive(code, label: "Code copied", source: source?.domain) } },
+                   subtitle: subtitle) {
+            HStack(spacing: Theme.Space.s) {
+                Text(code.map(TOTP.grouped) ?? "––– –––")
+                    .font(Theme.Font.code)
+                    .monospacedDigit()
+                    .foregroundStyle(code == nil ? AnyShapeStyle(.tertiary)
+                                     : seconds <= 5 ? AnyShapeStyle(Theme.Tint.danger) : AnyShapeStyle(.primary))
+                    .contentTransition(.numericText())
+                    .motion(Motion.quick, value: code)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                if code != nil {
+                    CountdownRing(fraction: TOTP.fractionRemaining(at: now, period: period), secondsLeft: seconds, size: 26)
                 }
-                Spacer()
-                Text(code.map(TOTP.grouped) ?? "—")
-                    .font(.title3.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.primary)
-                Gauge(value: TOTP.fractionRemaining(at: now, period: period)) { EmptyView() }
-                    .gaugeStyle(.accessoryCircularCapacity)
-                    .scaleEffect(0.45)
-                    .frame(width: 24, height: 24)
             }
         }
     }
 
     private func codeRow(_ code: SignInCode) -> some View {
-        Button {
-            model.copySensitive(code.code, label: "Code copied", source: code.domain)
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(code.sender.map { "Message from \($0)" } ?? "Text message").foregroundStyle(.primary)
-                    HStack(spacing: 4) {
-                        Text(code.receivedAt, format: .relative(presentation: .named))
-                        if code.reason?.isGuess == true, let domain = code.domain { Text("· guessed \(domain)") }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(TOTP.grouped(code.code))
-                    .font(.title3.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.primary)
+        row(badge: .message, title: code.sender.map { "Message from \($0)" } ?? "Text message",
+            accessibility: "Code from \(code.sender ?? "a text message"), \(code.code.map(String.init).joined(separator: " "))",
+            action: { model.copySensitive(code.code, label: "Code copied", source: code.domain) }) {
+            Text(code.receivedAt.shortRelative)
+            if code.reason?.isGuess == true, let domain = code.domain {
+                TagLabel(text: "guessed \(domain)", symbol: "questionmark.circle", tint: Theme.Tint.warning)
             }
+        } trailing: {
+            Text(TOTP.grouped(code.code))
+                .font(Theme.Font.code)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .contextMenu {
             Button(code.domain == nil ? "Assign to Site…" : "Change Site…", systemImage: "globe") {

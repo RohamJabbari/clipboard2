@@ -125,24 +125,34 @@ struct ShareView: View {
             Form {
                 Section {
                     if model.loading {
-                        ProgressView("Loading…")
+                        SkeletonRow()
                             .frame(maxWidth: .infinity, minHeight: 120)
                     } else if model.previews.isEmpty {
-                        Text("Nothing Clipboard2 can keep.").foregroundStyle(.secondary)
+                        EmptyState(symbol: "questionmark.square.dashed", tint: .secondary, title: "Nothing to Keep",
+                                   message: "Clipboard2 keeps text, links, images and files.")
                     } else {
                         SharePreviewCarousel(items: model.previews)
-                            .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 8, trailing: 12))
                     }
                 }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+
                 Section {
-                    Toggle("Save", isOn: $model.save.animation(.snappy))
+                    Toggle(isOn: $model.save.animation(Motion.quick)) {
+                        TileLabel("Save", symbol: "bookmark.fill", tint: Theme.Tint.saved)
+                    }
                     if model.save {
                         TextField("Label (optional)", text: $model.label)
                         if model.destinations.count > 1 {
                             NavigationLink {
                                 SaveDestinationPicker(destinations: model.destinations, selection: $model.destination)
                             } label: {
-                                LabeledContent("Location", value: model.destination.title)
+                                LabeledContent {
+                                    Text(model.destination.title)
+                                } label: {
+                                    TileLabel("Location", symbol: model.destination.isGroup ? "person.2.fill" : "folder.fill",
+                                              tint: model.destination.isGroup ? Theme.Tint.group : Theme.Tint.folder)
+                                }
                             }
                         }
                     }
@@ -154,7 +164,11 @@ struct ShareView: View {
                         NavigationLink {
                             SendTargetPicker(targets: model.targets, selection: $model.sendTo)
                         } label: {
-                            LabeledContent("Send To", value: SendTargetPicker.summary(of: model.sendTo, in: model.targets) ?? "None")
+                            LabeledContent {
+                                Text(SendTargetPicker.summary(of: model.sendTo, in: model.targets) ?? "None")
+                            } label: {
+                                TileLabel("Send To", symbol: "paperplane.fill", tint: Theme.Tint.group)
+                            }
                         }
                     } footer: {
                         Text(model.footer)
@@ -163,10 +177,11 @@ struct ShareView: View {
                 if let error = model.error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Theme.Tint.danger)
                     }
                 }
             }
+            .motion(Motion.quick, value: model.error)
             .navigationTitle("Share to Clipboard2")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -178,6 +193,7 @@ struct ShareView: View {
                         ProgressView()
                     } else {
                         Button(model.finished ? "Done" : model.sendTo.isEmpty ? "Add" : "Send") { Task { await model.add() } }
+                            .fontWeight(.semibold)
                             .disabled(model.loading || model.contents.isEmpty)
                     }
                 }

@@ -11,7 +11,7 @@ final class AppModel {
     let vault: MobileVault
     let codes: SignInCodeStore
     /// Face ID before Auth opens (AuthLock).
-    let authLock = AuthLock()
+    let authLock: AuthLock
     /// New devices, recoveries and contact requests waiting for an answer here.
     let security = SecurityCenter()
     private(set) var session: MobileSession?
@@ -41,15 +41,25 @@ final class AppModel {
     /// Heads are checked this often while the app is in front, so approvals don't wait for a sync.
     static let securityInterval: Duration = .seconds(5)
 
-    init(store: MobileStore = MobileStore(), vault: MobileVault = MobileVault(), codes: SignInCodeStore = .shared) {
+    init(store: MobileStore = MobileStore(), vault: MobileVault = MobileVault(), codes: SignInCodeStore = .shared,
+         authLock: AuthLock = AuthLock()) {
         self.store = store
         self.vault = vault
         self.codes = codes
+        self.authLock = authLock
         security.context = { [weak self] in
             guard let self, let sync = self.sync, let session = self.session, !session.expired else { return nil }
             return (sync.api, session)
         }
         security.onAlert = { [weak self] in self?.show($0, for: .seconds(4)) }
+        #if DEBUG
+        if let demo = DemoData.launch {
+            // Screenshots: sample data and a session that never syncs (no `MobileSync`).
+            session = demo.session
+            firstSync = demo.firstSync
+            return
+        }
+        #endif
         if let session = SessionKeychain.load() {
             adopt(session)
         } else if let pending = RecoveryKeychain.load() {

@@ -198,6 +198,7 @@ targets:
     sources:
       - path: iOS/App
       - path: iOS/Shared
+      - path: iOS/Design
       - path: iOS/Resources
       - path: Core
       - path: Clipboard2/Resources/PublicSuffixList.dat
@@ -294,6 +295,7 @@ targets:
     sources:
       - path: iOS/ShareExtension
       - path: iOS/Shared
+      - path: iOS/Design
       - path: Core
     info:
       path: iOS/ShareExtension/Info.plist
