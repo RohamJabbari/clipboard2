@@ -283,7 +283,7 @@ struct PasswordlessAccountTests {
         await mac1.account.refreshSecurity()
         let request = try #require(mac1.account.deviceRequests.first)
         let wrong = first.number == 99 ? 98 : first.number + 1
-        await #expect(throws: SyncAccountError.numberMismatch) { try await mac1.account.approve(request, picked: wrong) }
+        await #expect(throws: PasswordlessError.numberMismatch) { try await mac1.account.approve(request, picked: wrong) }
         await waitUntil { mac2.account.deviceLogin?.status != .waiting }
         #expect(mac2.account.deviceLogin?.status == .mismatch)
         #expect(!mac2.account.isSignedIn)

@@ -2045,7 +2045,13 @@ final class AccountHarness {
     /// them (the app's container lives as long as the process), so keep every one alive.
     private static var keepAlive: [ModelContainer] = []
 
-    init(_ server: FakeSyncServer, credentials: MemoryCredentials = MemoryCredentials()) throws {
+    convenience init(_ server: FakeSyncServer, credentials: MemoryCredentials = MemoryCredentials()) throws {
+        try self.init(credentials: credentials) { token in FakeClient(server: server, token: token) }
+    }
+
+    /// Any API client (the live-server tests pass the real one).
+    init(credentials: MemoryCredentials = MemoryCredentials(),
+         makeService: @escaping (@escaping @Sendable () async throws -> String) -> any SyncService) throws {
         self.credentials = credentials
         container = try ModelContainer(for: AppEnvironment.schema,
                                        configurations: ModelConfiguration(schema: AppEnvironment.schema, isStoredInMemoryOnly: true))
@@ -2055,9 +2061,7 @@ final class AccountHarness {
         snippets = SnippetStore(context: container.mainContext)
         prefs = Preferences(defaults: try #require(UserDefaults(suiteName: "SyncAccountTests-\(UUID())")))
         account = SyncAccount(prefs: prefs, context: container.mainContext, store: store, snippets: snippets,
-                              secrets: FakeSecrets(), credentials: credentials) { token in
-            FakeClient(server: server, token: token)
-        }
+                              secrets: FakeSecrets(), credentials: credentials, makeService: makeService)
         // As AppEnvironment wires them: every commit is a possible local change.
         store.onCommit = { [account] in account.localChange() }
         snippets.onCommit = { [account] in account.localChange() }

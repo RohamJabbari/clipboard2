@@ -38,7 +38,7 @@ final class MobileSync {
         SyncAPI(base: SyncConfig.apiBase, transport: URLSessionTransport(), token: { token })
     }
 
-    private var api: any SyncService { makeAPI(session.token) }
+    var api: any SyncService { makeAPI(session.token) }
 
     private func report(_ change: (inout SyncProgress) -> Void) {
         guard let onProgress else { return }

@@ -15,6 +15,29 @@ nonisolated struct MobileSession: Codable, Equatable, Sendable {
     var spaceKeyPins: [String: String] = [:]
     /// The server ended the session (401): sign in again before syncing.
     var expired = false
+    /// This device's own P-256 key when it signed in without a password (approval or recovery).
+    var deviceKey: Data? = nil
+    /// When a passwordless sign-in ends (its window); nil for indefinitely and password sessions.
+    var expiresAt: Date? = nil
+
+    /// Signed in by approval or recovery: it ends at its window, and a 401 can't be fixed with a password.
+    var isDeviceSession: Bool { deviceKey != nil }
+
+    /// A passwordless sign-in whose window has ended: everything of the account leaves the device.
+    func isOver(at now: Date) -> Bool { isDeviceSession && SessionExpiry.isExpired(expiresAt, now: now) }
+
+    /// Opens the identity key of a fresh `Account` with its account key.
+    static func make(_ remote: RemoteSession, accountKey ak: Data, deviceKey: Data? = nil,
+                     previous: MobileSession? = nil) throws -> MobileSession {
+        let account = remote.account
+        // GCM authenticates: a wrong account key (a bad approval or recovery) fails here.
+        let priv = try SyncCrypto.open(account.wrappedPrivateKey, key: ak, aad: SyncCrypto.AAD.privateKey(uid: account.uid))
+        return MobileSession(uid: account.uid, email: account.email, token: remote.token, accountKey: ak, privateKey: priv,
+                             personalSpaceId: account.personalSpaceId, username: account.username,
+                             spaceKeyPins: previous?.uid == account.uid ? previous?.spaceKeyPins ?? [:] : [:],
+                             deviceKey: deviceKey,
+                             expiresAt: deviceKey == nil ? nil : remote.expiresAt.map(Date.init(syncMillis:)))
+    }
 }
 
 nonisolated enum SessionKeychain {
@@ -29,16 +52,16 @@ nonisolated enum SessionKeychain {
 
 nonisolated enum SignInError: LocalizedError, Equatable {
     case unsafePasswordSettings
-    case notAvailable
-    case approvalDenied
-    case approvalExpired
+    case passwordless
+    case acknowledgementNeeded
+    case invalidWindow
 
     var errorDescription: String? {
         switch self {
         case .unsafePasswordSettings: "The sync service asked for unsafe password settings. Sign-in was stopped."
-        case .notAvailable: "Signing in without a password isn't available yet."
-        case .approvalDenied: "Sign-in was declined on your other device."
-        case .approvalExpired: "The sign-in request expired. Try again."
+        case .passwordless: "This account signs in without a password. Use “Ask My Other Device”."
+        case .acknowledgementNeeded: "To stay signed in indefinitely, type the sentence exactly as shown."
+        case .invalidWindow: "Pick how long this iPhone stays signed in."
         }
     }
 }
@@ -66,38 +89,8 @@ nonisolated struct PasswordSignIn: Sendable {
     static func unlock(_ remote: RemoteSession, wrapKey: Data, previous: MobileSession? = nil) throws -> MobileSession {
         let account = remote.account
         // A passwordless account has no password-wrapped key: it signs in by approval from another device.
-        guard let wrappedAccountKey = account.wrappedAccountKey else { throw SignInError.notAvailable }
+        guard let wrappedAccountKey = account.wrappedAccountKey else { throw SignInError.passwordless }
         let ak = try SyncCrypto.open(wrappedAccountKey, key: wrapKey, aad: SyncCrypto.AAD.accountKey(uid: account.uid))
-        let priv = try SyncCrypto.open(account.wrappedPrivateKey, key: ak, aad: SyncCrypto.AAD.privateKey(uid: account.uid))
-        return MobileSession(uid: account.uid, email: account.email, token: remote.token, accountKey: ak, privateKey: priv,
-                             personalSpaceId: account.personalSpaceId, username: account.username,
-                             spaceKeyPins: previous?.uid == account.uid ? previous?.spaceKeyPins ?? [:] : [:])
+        return try MobileSession.make(remote, accountKey: ak, previous: previous)
     }
-}
-
-/// What another device shows to approve this one, and what this device shows to match it.
-nonisolated struct ApprovalRequest: Equatable, Sendable {
-    var id: String
-    /// Shown on both devices so the user can tell the request is theirs.
-    var matchCode: String
-    var expiresAt: Date
-}
-
-/// Passwordless sign-in with approval from a signed-in device (docs/features/passwordless.md,
-/// built on another branch). The sign-in screen only talks to this protocol, so the real flow
-/// drops in without UI changes: `begin` asks the server to notify the account's devices,
-/// `waitForApproval` returns the session once one approves (with the keys sealed to this device).
-protocol PasswordlessSignIn: AnyObject {
-    var isAvailable: Bool { get }
-    func begin(email: String, deviceName: String?) async throws -> ApprovalRequest
-    func waitForApproval(_ request: ApprovalRequest) async throws -> MobileSession
-    func cancel(_ request: ApprovalRequest) async
-}
-
-/// Until the passwordless protocol ships: not offered.
-final class PasswordlessSignInStub: PasswordlessSignIn {
-    var isAvailable: Bool { false }
-    func begin(email: String, deviceName: String?) async throws -> ApprovalRequest { throw SignInError.notAvailable }
-    func waitForApproval(_ request: ApprovalRequest) async throws -> MobileSession { throw SignInError.notAvailable }
-    func cancel(_ request: ApprovalRequest) async {}
 }

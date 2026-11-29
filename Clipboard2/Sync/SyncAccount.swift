@@ -26,17 +26,6 @@ nonisolated struct StoredSyncSession: Codable, Sendable, Equatable {
     var expiresAt: Date? = nil
 }
 
-/// A recovery this Mac started and is waiting out (kept across launches: it takes 72 hours).
-nonisolated struct PendingRecovery: Codable, Sendable, Equatable {
-    var recoveryId: String
-    var secret: String
-    var devicePrivateKey: Data
-    var identifier: String
-    var releaseAt: Date
-    var expiresAt: Date
-    var windowMs: Int64?
-}
-
 protocol SyncSessionStore: AnyObject {
     func load() -> StoredSyncSession?
     func save(_ session: StoredSyncSession)
@@ -219,10 +208,8 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
     case contactLimit(String)
     /// A passwordless account has no password to sign in with.
     case noPassword
-    case numberMismatch
     case acknowledgementNeeded
     case invalidWindow
-    case recoveryShareMissing
 
     var errorDescription: String? {
         switch self {
@@ -247,10 +234,8 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
         case .contactLimit(let message):
             message.isEmpty ? "You've reached the limit for contacts." : message.hasSuffix(".") ? message : message + "."
         case .noPassword: "This account signs in without a password. Use “Sign in with another device”."
-        case .numberMismatch: "That wasn't the number on the new device, so it wasn't let in. If you're signing in yourself, start again there."
         case .acknowledgementNeeded: "To stay signed in indefinitely, type the sentence exactly as shown."
         case .invalidWindow: "Pick a window between 15 minutes and 365 days."
-        case .recoveryShareMissing: "The recovery didn't include every share. Start it again."
         }
     }
 }
@@ -1922,71 +1907,6 @@ final class SyncAccount {
         }
     }
 }
-
-// MARK: - Passwordless (docs/features/passwordless.md)
-
-/// This Mac waiting for another device to let it in: the number to show, and how it went.
-nonisolated struct DeviceLoginProgress: Equatable, Sendable {
-    enum Status: Equatable, Sendable {
-        case waiting
-        case denied
-        case mismatch
-        case expired
-        case cancelled
-        case failed(String)
-    }
-    var requestId: String
-    var identifier: String
-    var number: Int
-    var expiresAt: Date
-    var window: SessionWindow
-    var status: Status = .waiting
-
-    var isWaiting: Bool { status == .waiting }
-}
-
-/// This Mac recovering an account: the number contacts must pick, and when the server lets go.
-nonisolated struct RecoveryProgress: Equatable, Sendable {
-    enum Status: Equatable, Sendable {
-        case waiting
-        case denied
-        case mismatch
-        case cancelled
-        case expired
-        case failed(String)
-    }
-    var recoveryId: String
-    var identifier: String
-    var number: Int
-    var releaseAt: Date
-    var approvals = 0
-    var needed = 1
-    var status: Status = .waiting
-}
-
-/// Words the passwordless UI shares.
-nonisolated enum PasswordlessText {
-    /// "Vienna, AT", "AT", or nil when unknown.
-    static func location(country: String?, city: String?) -> String? {
-        switch (city?.isEmpty == false ? city : nil, country?.isEmpty == false ? country : nil) {
-        case let (city?, country?): "\(city), \(country)"
-        case let (nil, country?): country
-        case let (city?, nil): city
-        default: nil
-        }
-    }
-
-    static func platform(_ platform: String?) -> String {
-        switch platform {
-        case "macos": "Mac"
-        case "windows": "Windows PC"
-        case "ios": "iPhone or iPad"
-        case let other?: other
-        case nil: "Unknown device"
-        }
-    }
-}
-
 extension SyncAccount {
     /// This Mac signs in without a password (its session ends at its window and wipes it).
     var isPasswordlessDevice: Bool { session?.isDeviceSession == true }
@@ -2126,27 +2046,21 @@ extension SyncAccount {
             case "approved":
                 await finishDeviceLogin(result, ticket: ticket, devicePrivateKey: devicePrivateKey)
                 return
-            case "denied": deviceLogin?.status = .denied
-            case "mismatch": deviceLogin?.status = .mismatch
-            case "cancelled": deviceLogin?.status = .cancelled
-            case "expired": deviceLogin?.status = .expired
-            default: deviceLogin?.status = .failed("This sign-in request can't be used any more. Start again.")
+            default: deviceLogin?.status = DeviceLoginProgress.Status(closed: result.status)
             }
             return
         }
     }
 
     private func finishDeviceLogin(_ result: DeviceLoginPoll, ticket: DeviceLoginTicket, devicePrivateKey: Data) async {
-        guard let token = result.token, let account = result.account, let wrapped = result.wrappedAccountKey else {
-            deviceLogin?.status = .failed("The approval was incomplete. Start again.")
-            return
-        }
         do {
-            let ak = try PasswordlessCrypto.unwrapAccountKey(wrapped, uid: account.uid, requestId: ticket.requestId,
-                                                             devicePrivateKey: devicePrivateKey)
-            try adopt(RemoteSession(token: token, expiresAt: result.expiresAt, account: account), accountKey: ak, device: devicePrivateKey)
+            let (remote, ak) = try PasswordlessCrypto.approvedAccountKey(result, requestId: ticket.requestId,
+                                                                        devicePrivateKey: devicePrivateKey)
+            try adopt(remote, accountKey: ak, device: devicePrivateKey)
             deviceLogin = nil
             notice = "This Mac is signed in."
+        } catch PasswordlessError.approvalIncomplete {
+            deviceLogin?.status = .failed(PasswordlessError.approvalIncomplete.localizedDescription)
         } catch {
             deviceLogin?.status = .failed("The approval couldn't be opened on this Mac. Start again.")
         }
@@ -2210,20 +2124,19 @@ extension SyncAccount {
     /// Mac derives from the new device's key, before the account key is wrapped to it.
     func approve(_ request: PendingDeviceRequest, picked number: Int) async throws {
         let session = try requireSession()
-        let correct = PasswordlessCrypto.matchNumber(requestId: request.id, devicePublicKey: request.devicePublicKey)
-        guard number == correct else {
+        guard let wrapped = try PasswordlessCrypto.approval(requestId: request.id, devicePublicKey: request.devicePublicKey,
+                                                            picked: number, accountKey: session.accountKey, uid: session.uid)
+        else {
             // Tell the server, which closes the request; then say so.
             try? await call { try await $0.api.approveDeviceRequest(id: request.id, number: number, wrappedAccountKey: nil) }
             deviceRequests.removeAll { $0.id == request.id }
-            throw SyncAccountError.numberMismatch
+            throw PasswordlessError.numberMismatch
         }
-        let wrapped = try PasswordlessCrypto.wrapAccountKey(session.accountKey, uid: session.uid, requestId: request.id,
-                                                            devicePublicKey: request.devicePublicKey)
         do {
             try await call { try await $0.api.approveDeviceRequest(id: request.id, number: number, wrappedAccountKey: wrapped) }
         } catch let error as SyncAPIError where error.code == "number_mismatch" {
             deviceRequests.removeAll { $0.id == request.id }
-            throw SyncAccountError.numberMismatch
+            throw PasswordlessError.numberMismatch
         }
         deviceRequests.removeAll { $0.id == request.id }
         Task { await refreshDevices() }
@@ -2400,18 +2313,13 @@ extension SyncAccount {
     /// The contact's side: check the number, open your share and wrap it to their new device.
     func approve(_ help: RecoveryHelpRequest, picked number: Int) async throws {
         let session = try requireSession()
-        let correct = PasswordlessCrypto.matchNumber(requestId: help.id, devicePublicKey: help.devicePublicKey)
-        guard number == correct else {
+        guard let rewrapped = try PasswordlessCrypto.recoveryApproval(help, picked: number, privateKey: session.privateKey,
+                                                                      uid: session.uid)
+        else {
             try? await call { try await $0.api.approveRecovery(id: help.id, number: number, wrappedShare: nil) }
             recoveryHelpRequests.removeAll { $0.id == help.id }
-            throw SyncAccountError.numberMismatch
+            throw PasswordlessError.numberMismatch
         }
-        let share = try PasswordlessCrypto.unwrap(help.wrappedShare, privateKey: session.privateKey,
-                                                  info: PasswordlessCrypto.shareInfo(setupId: help.setupId),
-                                                  aad: PasswordlessCrypto.shareAAD(setupId: help.setupId, contactUid: session.uid))
-        let rewrapped = try PasswordlessCrypto.wrap(share, to: help.devicePublicKey,
-                                                    info: PasswordlessCrypto.recoveredInfo(recoveryId: help.id),
-                                                    aad: PasswordlessCrypto.recoveredAAD(recoveryId: help.id, holder: session.uid))
         try await call { try await $0.api.approveRecovery(id: help.id, number: number, wrappedShare: rewrapped) }
         recoveryHelpRequests.removeAll { $0.id == help.id }
     }
@@ -2496,11 +2404,7 @@ extension SyncAccount {
             case "ready":
                 finishRecovery(result, pending: pending)
                 return
-            case "denied": recovery?.status = .denied
-            case "mismatch": recovery?.status = .mismatch
-            case "cancelled": recovery?.status = .cancelled
-            case "expired": recovery?.status = .expired
-            default: recovery?.status = .failed("This recovery can't be used any more.")
+            default: recovery?.status = RecoveryProgress.Status(closed: result.status)
             }
             credentials.savePendingRecovery(nil)
             return
@@ -2510,17 +2414,9 @@ extension SyncAccount {
     /// Opens every share with this Mac's key, puts the account key back together and signs in.
     private func finishRecovery(_ result: RecoveryPoll, pending: PendingRecovery) {
         do {
-            guard let token = result.token, let account = result.account, let escrow = result.escrowShare,
-                  let contactShares = result.shares, !contactShares.isEmpty else { throw SyncAccountError.recoveryShareMissing }
-            var shares = try contactShares.map {
-                try PasswordlessCrypto.unwrap($0.wrappedShare, privateKey: pending.devicePrivateKey,
-                                              info: PasswordlessCrypto.recoveredInfo(recoveryId: pending.recoveryId),
-                                              aad: PasswordlessCrypto.recoveredAAD(recoveryId: pending.recoveryId, holder: $0.uid))
-            }
-            shares.append(try PasswordlessCrypto.unwrap(escrow, privateKey: pending.devicePrivateKey,
-                                                        info: PasswordlessCrypto.recoveredInfo(recoveryId: pending.recoveryId),
-                                                        aad: PasswordlessCrypto.recoveredAAD(recoveryId: pending.recoveryId, holder: "server")))
-            let ak = PasswordlessCrypto.combine(shares)
+            guard let token = result.token, let account = result.account else { throw PasswordlessError.recoveryShareMissing }
+            let ak = try PasswordlessCrypto.recoveredAccountKey(result, recoveryId: pending.recoveryId,
+                                                                devicePrivateKey: pending.devicePrivateKey)
             try adopt(RemoteSession(token: token, expiresAt: result.expiresAt, account: account), accountKey: ak,
                       device: pending.devicePrivateKey)
             credentials.savePendingRecovery(nil)
