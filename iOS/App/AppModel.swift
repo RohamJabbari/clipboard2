@@ -12,7 +12,8 @@ final class AppModel {
     let codes: SignInCodeStore
     /// Face ID before Auth opens (AuthLock).
     let authLock = AuthLock()
-    let passwordless: any PasswordlessSignIn
+    /// New devices, recoveries and contact requests waiting for an answer here.
+    let security = SecurityCenter()
     private(set) var session: MobileSession?
     private(set) var isSyncing = false
     var errorMessage: String?
@@ -36,14 +37,24 @@ final class AppModel {
         }
     }
     static let notifiesCopiesKey = "notifiesCopies"
+    private var securityTask: Task<Void, Never>?
+    /// Heads are checked this often while the app is in front, so approvals don't wait for a sync.
+    static let securityInterval: Duration = .seconds(5)
 
-    init(store: MobileStore = MobileStore(), vault: MobileVault = MobileVault(), codes: SignInCodeStore = .shared,
-         passwordless: any PasswordlessSignIn = PasswordlessSignInStub()) {
+    init(store: MobileStore = MobileStore(), vault: MobileVault = MobileVault(), codes: SignInCodeStore = .shared) {
         self.store = store
         self.vault = vault
         self.codes = codes
-        self.passwordless = passwordless
-        if let session = SessionKeychain.load() { adopt(session) }
+        security.context = { [weak self] in
+            guard let self, let sync = self.sync, let session = self.session, !session.expired else { return nil }
+            return (sync.api, session)
+        }
+        security.onAlert = { [weak self] in self?.show($0, for: .seconds(4)) }
+        if let session = SessionKeychain.load() {
+            adopt(session)
+        } else if let pending = RecoveryKeychain.load() {
+            resume(pending)
+        }
     }
 
     var isSignedIn: Bool { session != nil }
@@ -58,7 +69,14 @@ final class AppModel {
     private func adopt(_ session: MobileSession) {
         self.session = session
         let sync = MobileSync(session: session, store: store, vault: vault, deviceName: UIDevice.current.name)
-        sync.onSessionChange = { [weak self] in self?.session = $0 }
+        sync.onSessionChange = { [weak self] changed in
+            // A passwordless iPhone signed out elsewhere can't sign in again with a password.
+            if changed.expired && changed.isDeviceSession {
+                self?.windowEnded(message: "This iPhone was signed out from another device, so it removed its synced data.")
+            } else {
+                self?.session = changed
+            }
+        }
         self.sync = sync
         if isActive { startLive() }
         Task { await updatePush() }
@@ -68,6 +86,159 @@ final class AppModel {
         let api = MobileSync.liveAPI(token: "")
         let fresh = try await PasswordSignIn(api: api).signIn(email: email, password: password, deviceName: UIDevice.current.name)
         finishSignIn(fresh)
+    }
+
+    // MARK: Signing in without a password
+
+    /// This iPhone asking a signed-in device to let it in (the number to show, and how it went).
+    private(set) var deviceLogin: PasswordlessSignIn.Request?
+    /// This iPhone recovering an account with its contacts (72 hours).
+    private(set) var recovery: RecoveryProgress?
+    private var deviceLoginTask: Task<Void, Never>?
+    private var recoveryTask: Task<Void, Never>?
+
+    private var passwordless: PasswordlessSignIn {
+        PasswordlessSignIn(api: MobileSync.liveAPI(token: ""), deviceName: UIDevice.current.name)
+    }
+
+    /// Asks the account's signed-in devices; polls every 2 s until one answers or it expires.
+    func startDeviceLogin(identifier: String, window: SessionWindow, acknowledgement: String) async throws {
+        cancelDeviceLogin()
+        let flow = passwordless
+        let request = try await flow.requestAccess(identifier: identifier, window: window, acknowledgement: acknowledgement)
+        deviceLogin = request
+        deviceLoginTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self, self.deviceLogin?.ticket == request.ticket else { return }
+                if Date.now > request.progress.expiresAt.addingTimeInterval(5) {
+                    self.deviceLogin?.progress.status = .expired
+                    return
+                }
+                let answer: PasswordlessSignIn.Answer
+                do {
+                    answer = try await flow.poll(request)
+                } catch let error as SyncAPIError where error.isRateLimited || error.isNetwork {
+                    continue
+                } catch {
+                    self.deviceLogin?.progress.status = .failed(error.localizedDescription)
+                    return
+                }
+                switch answer {
+                case .waiting: continue
+                case .approved(let session):
+                    self.deviceLogin = nil
+                    self.finishSignIn(session)
+                    self.show("This iPhone is signed in")
+                case .closed(let status):
+                    self.deviceLogin?.progress.status = status
+                }
+                return
+            }
+        }
+    }
+
+    /// Stops waiting (the other devices stop asking too).
+    func cancelDeviceLogin() {
+        deviceLoginTask?.cancel()
+        deviceLoginTask = nil
+        if let request = deviceLogin, request.progress.isWaiting {
+            let flow = passwordless
+            Task { await flow.cancel(request) }
+        }
+        deviceLogin = nil
+    }
+
+    /// Starts recovering with contacts. The wait survives quitting the app.
+    func startRecovery(identifier: String, window: SessionWindow, acknowledgement: String) async throws {
+        let pending = try await passwordless.startRecovery(identifier: identifier, window: window, acknowledgement: acknowledgement)
+        RecoveryKeychain.save(pending)
+        resume(pending)
+    }
+
+    private func resume(_ pending: PendingRecovery) {
+        guard Date.now <= pending.expiresAt else { return RecoveryKeychain.save(nil) }
+        recovery = PasswordlessSignIn.progress(of: pending)
+        recoveryTask?.cancel()
+        let flow = passwordless
+        recoveryTask = Task { [weak self] in
+            var first = true
+            while !Task.isCancelled {
+                if !first { try? await Task.sleep(for: .seconds(15)) }
+                first = false
+                guard !Task.isCancelled, let self, self.recovery?.recoveryId == pending.recoveryId else { return }
+                let answer: PasswordlessSignIn.RecoveryAnswer
+                do {
+                    answer = try await flow.poll(pending)
+                } catch let error as SyncAPIError where error.isRateLimited || error.isNetwork {
+                    continue
+                } catch {
+                    self.recovery?.status = .failed(error.localizedDescription)
+                    RecoveryKeychain.save(nil)
+                    return
+                }
+                switch answer {
+                case .waiting(let approvals, let needed, let releaseAt):
+                    self.recovery?.approvals = approvals
+                    self.recovery?.needed = needed
+                    if let releaseAt { self.recovery?.releaseAt = releaseAt }
+                    continue
+                case .ready(let session):
+                    RecoveryKeychain.save(nil)
+                    self.recovery = nil
+                    self.finishSignIn(session)
+                    self.show("Your account is recovered", for: .seconds(4))
+                case .closed(let status):
+                    RecoveryKeychain.save(nil)
+                    self.recovery?.status = status
+                }
+                return
+            }
+        }
+    }
+
+    /// Gives up on the recovery here (the server closes it too).
+    func cancelRecoveryHere() {
+        recoveryTask?.cancel()
+        if let pending = RecoveryKeychain.load() {
+            let flow = passwordless
+            Task { await flow.cancel(pending) }
+        }
+        RecoveryKeychain.save(nil)
+        recovery = nil
+    }
+
+    func dismissRecovery() {
+        recoveryTask?.cancel()
+        recovery = nil
+    }
+
+    /// The sign-in window of a passwordless iPhone ended (or another device signed it out):
+    /// sign out and remove everything of the account here, unsynced clips included.
+    func windowEnded(message: String = "This iPhone's sign-in window ended, so it signed out and removed its synced data. Sign in again to continue.") {
+        let sync = sync
+        Task { await sync?.signOut() }
+        vault.clear()
+        store.update { state in
+            for clip in state.clips { MobileStore.deleteFiles(of: clip) }
+            state = MobileState()
+        }
+        SessionKeychain.clear()
+        security.reset()
+        liveTask?.cancel()
+        registeredPush = nil
+        session = nil
+        self.sync = nil
+        firstSync = nil
+        errorMessage = message
+    }
+
+    /// Ends a passwordless session whose window is over; true when it did.
+    @discardableResult
+    func endIfOver(now: Date = .now) -> Bool {
+        guard session?.isOver(at: now) == true else { return false }
+        windowEnded()
+        return true
     }
 
     /// Stores a new session (from the password or the passwordless flow) and starts syncing: on
@@ -109,6 +280,7 @@ final class AppModel {
         await sync?.signOut()
         wipeAccountData()
         SessionKeychain.clear()
+        security.reset()
         session = nil
         sync = nil
     }
@@ -129,7 +301,7 @@ final class AppModel {
     /// sync is pushed right after it, not at some later trigger); either way this returns once the
     /// sync that covers the call is done.
     func syncNow() async {
-        guard sync != nil, firstSync == nil, session?.expired == false else { return }
+        guard !endIfOver(), sync != nil, firstSync == nil, session?.expired == false else { return }
         await syncs.run { [weak self] in
             guard let self, let sync = self.sync, self.firstSync == nil, self.session?.expired == false else { return }
             do {
@@ -210,9 +382,17 @@ final class AppModel {
         Task { await authLock.becameActive() }
         codes.reload()
         store.reload()
+        endIfOver()
         isActive = true
         startLive()
         Task { await updatePush() }
+        securityTask?.cancel()
+        securityTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if self?.endIfOver() == false, self?.isSignedIn == true { await self?.security.check() }
+                try? await Task.sleep(for: Self.securityInterval)
+            }
+        }
     }
 
     func resignedActive() {
@@ -220,6 +400,8 @@ final class AppModel {
         isActive = false
         liveTask?.cancel()
         liveTask = nil
+        securityTask?.cancel()
+        securityTask = nil
     }
 
     private func startLive() {
@@ -401,10 +583,10 @@ final class AppModel {
         show(label)
     }
 
-    private func show(_ message: String) {
+    private func show(_ message: String, for duration: Duration = .seconds(1.5)) {
         notice = message
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: duration)
             if self?.notice == message { self?.notice = nil }
         }
     }

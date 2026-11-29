@@ -88,6 +88,8 @@ final class AppEnvironment {
         // AutoFill builds: secrets and authenticators move to the shared Keychain first.
         if !Self.isRunningTests { KeychainLocation.prepare() }
         secrets = SecretStore(prefs: prefs)
+        // Tests never see a Touch ID sheet: opening Auth (and every other prompt) is answered yes.
+        if Self.isRunningTests { secrets.evaluator = { _ in true } }
         slots = QuickSlots(defaults: .standard, store: store, snippets: snippets, secrets: secrets)
         // Tests never touch the login keychain's authenticators.
         authenticators = AuthenticatorStore(backing: Self.isRunningTests ? MemoryAuthenticatorBacking() : KeychainAuthenticatorBacking())
@@ -385,17 +387,18 @@ final class AppEnvironment {
         paste.paste(text: expansion.text, into: target, cursorOffsetFromEnd: expansion.cursorOffsetFromEnd)
     }
 
-    /// Touch ID (unless recently unlocked), then a concealed paste that clears itself.
+    /// Touch ID (unless Auth is open, or a shortcut asked in the last 10 minutes), then a concealed
+    /// paste that clears itself.
     func pasteSecret(_ ref: SecretRef, into target: NSRunningApplication?) {
         Task {
-            guard let value = await secrets.reveal(ref, reason: "paste “\(ref.name)”") else { return }
+            guard let value = await secrets.reveal(ref, reason: "paste “\(ref.name)”", use: .shortcut) else { return }
             paste.pasteSecret(value, into: target ?? appTracker.targetApp, clearAfter: prefs.secretClearSeconds)
         }
     }
 
     func copySecret(_ ref: SecretRef) {
         Task {
-            guard let value = await secrets.reveal(ref, reason: "copy “\(ref.name)”") else { return }
+            guard let value = await secrets.reveal(ref, reason: "copy “\(ref.name)”", use: .shortcut) else { return }
             paste.writeSecret(value, clearAfter: prefs.secretClearSeconds)
         }
     }

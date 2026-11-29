@@ -10,7 +10,7 @@ same repo and xcodegen project.
 |---|---|
 | Shared code with the Mac app (`Core/`) | Done |
 | Copies (history), Saved (folders), Auth (read + copy), Settings | Done |
-| Sign-in with email and password, sign-in screen behind a passwordless protocol | Done (passwordless is a stub) |
+| Sign-in with email and password, or without one (approval from another device, recovery with contacts); approving devices and vouching for contacts | Done (recovery setup is Mac only) |
 | Sync: personal space (clips, folders, secrets), authenticator spaces, shared codes | Done, push of clips only |
 | Live sync in front (waiting heads poll), push notifications in the background ("“…” copied on Roham's Mac") | Done |
 | Share extension "Share to Clipboard2" (text, links, images, files; previews; Save with label and a searchable personal or group folder; Send To contacts and groups) | Done |
@@ -110,11 +110,28 @@ each space is measured by its `seq` range from the cursor to its head (`GET /v1/
 for this sync); without heads every page counts as half of what's left. The bar never goes back
 (not on a space reset, not on Try Again) and reaches 100 % only when everything is done. An error
 shows with **Try Again** and **Skip for Now** (later syncs carry on from the cursors). Thumbnails
-download six at a time. The screen also shows **Approve on My Mac Instead**, wired to
-the `PasswordlessSignIn` protocol (`begin` → `ApprovalRequest` with a match code → `waitForApproval`
-→ `MobileSession`). `PasswordlessSignInStub` reports it unavailable, so the button is disabled with a
-"Coming soon" note. When docs/features/passwordless.md lands, implement the protocol and pass it to
-`AppModel(passwordless:)`; `AppModel.finishSignIn(_:)` already adopts the resulting session.
+download six at a time.
+
+### Passwordless (docs/features/passwordless.md)
+The sign-in screen takes an email or username and offers both ways in; the password stays.
+- **Ask My Other Device** (`PasswordlessSignIn.requestAccess`): this iPhone makes its own P-256 key,
+  picks a window (1 hour, 1 day, 1 week, or Indefinitely with the typed sentence), shows the number
+  big with a countdown and polls every 2 s. A Mac or iPhone that's signed in approves it; the
+  account key comes back wrapped to this iPhone's key. The session is a device session: it ends at
+  its window (checked at launch, when the app comes to the front and every 5 s while it's there),
+  and a 401 means another device signed it out; either way the app signs out and removes everything
+  of the account, unsynced clips included.
+- **Recover with Contacts** (no signed-in device left): the same window, a number to tell the
+  recovery contacts, approvals and the release time (72 h); polled every 15 s, kept in the app's
+  Keychain across launches (`RecoveryKeychain`) until it's ready, refused or cancelled.
+- **Approving here** (`SecurityCenter`): heads (`security`, `contacts`) are checked every 5 s while
+  the app is in front. Settings shows **Needs Your Attention** at the top (and a badge on its tab):
+  new devices with three numbers (enabled after 3 s), **Not Now** and **This Wasn't Me**; a
+  recovery of this account with **Cancel Recovery**; a contact's recovery to vouch for (number
+  matching, the share re-wrapped to their new device); recovery invitations. The number check and
+  key wrapping are the Mac's (`PasswordlessCrypto.approval`, `.recoveryApproval`, `Core/Sync/PasswordlessFlow.swift`).
+- **Contacts** (Settings → Contacts): add by username, accept or decline requests, and see whom you
+  vouch for. Setting up your own recovery contacts stays on the Mac for now.
 
 ### Share extension
 Activates for text, one web URL, up to 10 images/movies/files. Each text, link or image becomes one
@@ -223,7 +240,7 @@ UI and the Shortcuts automation itself (manual, below).
 
 ## Next
 
-1. Passwordless sign-in: implement `PasswordlessSignIn` once the protocol lands.
+1. Setting up recovery contacts on the iPhone (today on the Mac).
 2. Sync SMS codes to the user's Macs (sealed like shared codes, short-lived) so a text on the phone
    fills on the Mac. This is where SMS codes pay off; it needs a protocol addition.
 3. Showing group items and a contact Inbox (sending works), send to device, snippets.

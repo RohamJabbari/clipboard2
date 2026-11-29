@@ -116,7 +116,7 @@ extension AppEnvironment {
     func fillPassword(_ ref: SecretRef, into target: NSRunningApplication?, remember site: String? = nil) {
         let target = target ?? appTracker.targetApp
         Task {
-            guard let value = await secrets.reveal(ref, reason: "fill the password for “\(ref.name)”") else { return }
+            guard let value = await secrets.reveal(ref, reason: "fill the password for “\(ref.name)”", use: .shortcut) else { return }
             if let site {
                 let urls = SiteMatch.remembering(ref.urls, site: site)
                 if urls != ref.urls { secrets.update(ref, urls: urls) }

@@ -97,6 +97,7 @@ struct RootView: View {
                 .tag(Tab.auth)
             SettingsView(showSignIn: $showSignIn)
                 .tabItem { Label("Settings", systemImage: "gear") }
+                .badge(model.security.attentionCount)
                 .tag(Tab.settings)
         }
         // Auth asks every time it's opened, and locks when left.
