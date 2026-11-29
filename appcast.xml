@@ -3,6 +3,24 @@
   <channel>
     <title>Clipboard2</title>
     <item>
+      <title>Version 1.13.0</title>
+      <pubDate>Sun, 29 Nov 2026 21:22:46 GMT</pubDate>
+      <sparkle:version>28</sparkle:version>
+      <sparkle:shortVersionString>1.13.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/RohamJabbari/clipboard2-macOS/releases/tag/v1.13.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/RohamJabbari/clipboard2-macOS/releases/download/v1.13.0/Clipboard2-1.13.0.zip" sparkle:edSignature="fDBj00Wr0AtoZt9+kPUMDGpOLqFeby7krRHUOom8Ho+h2zUvWbCdMX+6oYJS4yCMDhi4KbDKqbP2j3u00rW7AQ==" length="11377445" type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Version 1.12.3</title>
+      <pubDate>Sun, 29 Nov 2026 19:41:25 GMT</pubDate>
+      <sparkle:version>24</sparkle:version>
+      <sparkle:shortVersionString>1.12.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/RohamJabbari/clipboard2-macOS/releases/tag/v1.12.3</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/RohamJabbari/clipboard2-macOS/releases/download/v1.12.3/Clipboard2-1.12.3.zip" sparkle:edSignature="ARFkawcXC/qUQefMbgZLq5cpFKzzYPqFWQ0sO/lfDUg0VJxwkn7YiFs8u2pG9HFEIs0rtsu+O8pylf3rj7IPDg==" length="11349113" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Version 1.12.2</title>
       <pubDate>Thu, 26 Nov 2026 13:54:44 GMT</pubDate>
       <sparkle:version>23</sparkle:version>

@@ -10,11 +10,14 @@ same repo and xcodegen project.
 |---|---|
 | Shared code with the Mac app (`Core/`) | Done |
 | Copies (history), Saved (folders), Auth (read + copy), Settings | Done |
-| Sign-in with email and password, sign-in screen behind a passwordless protocol | Done (passwordless is a stub) |
+| Sign-in with email and password, or without one (approval from another device, recovery with contacts); approving devices and vouching for contacts | Done (recovery setup is Mac only) |
 | Sync: personal space (clips, folders, secrets), authenticator spaces, shared codes | Done, push of clips only |
-| Share extension "Share to Clipboard2" (text, links, images, files; optional Save with label and folder) | Done |
+| Live sync in front (waiting heads poll), push notifications in the background ("“…” copied on Roham's Mac") | Done |
+| Share extension "Share to Clipboard2" (text, links, images, files; previews; Save with label and a searchable personal or group folder; Send To contacts and groups) | Done |
+| First sync after sign-in on its own screen with a progress bar and percentage | Done |
+| Send To… on a clip (contacts and groups, searchable) | Done |
 | SMS codes: "Save Sign-in Code" App Intent + Settings → Set up SMS codes | Done |
-| Groups, contacts, snippets, editing passwords and authenticators, AutoFill | Next |
+| Showing group and contact items (Inbox), snippets, editing passwords and authenticators, AutoFill | Next |
 
 ## Layout
 
@@ -49,11 +52,26 @@ SwiftData models, `AuthSource.of(SecretRef)`, `CodeBatch.make(for: Authenticator
 - **Secrets, passwords, authenticator seeds, shared code batches:** the app's own Keychain (not shared
   with the extension).
 - **SMS codes:** the app's own Keychain, deleted after 10 minutes.
+- **Auth lock** (`AuthLock`): opening the Auth tab asks for Face ID, Touch ID or the passcode
+  (`.deviceOwnerAuthentication`), every time, and again when the app comes back from the background
+  while Auth shows. Until then Auth shows only "Auth Is Locked" and Unlock; cancelling stays locked.
+  Inside, passwords and codes show and copy without further prompts. Leaving the tab or going to
+  the background locks it. A device without a passcode isn't asked.
 
 ### Sync (`iOS/Shared/MobileSync.swift`)
 Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/payloads:
 - Pulls the personal space and every authenticator space (`changes` paging, `resetRequired`
-  restart with `full=1`), then `GET /v1/shared-codes`.
+  restart with `full=1`), then `GET /v1/shared-codes`. Each page is applied with one store write.
+- Groups: only their folders are kept (for Save into a group's folder); their clips and secrets
+  aren't shown on iOS yet. Groups and contacts (`direct` spaces) are stored with their names (a
+  group's decrypted, a contact's the other member's) and your Send access, for Save and Send To. A
+  group or contact whose key doesn't open is skipped without stopping the sync; one that went away
+  takes its local data along.
+- **Sending** (Send To, Save into a group) stores a copy with a new id in that space, made like the
+  Mac's share copy: a contact gets it without your label, a group keeps label and Save (at its top
+  level, or in the chosen group folder). Images and files are copied and uploaded again, since blobs
+  are sealed per space. Once uploaded, the copy leaves this device; a copy refused for good (no Send
+  access, quota) is reported ("Couldn't send to …") and dropped.
 - Applies upserts last-write-wins on `updatedAt`; rejects payloads whose `rev` doesn't match
   `updatedAt`; `user` tombstones delete; `trimmed` ones stop tracking a personal history item.
 - Space keys are pinned (SHA-256 per space id, like the Mac's `spaceKeyPins`): a swapped key is refused.
@@ -61,24 +79,80 @@ Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/p
   thumbnails and files as blobs first; deletes as tombstones. `409` applies the server's version.
 - Content hashes, previews and payload fields are made the same way as on the Mac, so sharing a text
   the Mac already has merges into one item.
-- Runs at launch, when the app comes to the front, every 20 s while it's in front, on pull-to-refresh
-  and after each local change. No background refresh yet.
+- **Live** (`LiveSync`): from launch and on every return to the front, the app asks for heads with
+  the `rev` it last synced at; the server holds the request until something is written
+  (PROTOCOL.md → Heads), the app syncs and asks again at once. A copy on the Mac is here about a
+  second later. Against a server without `rev`: every 20 s. Errors back off 2 s → 30 s.
+- Also on pull-to-refresh and after each local change. A sync asked for while one runs runs once
+  more right after (`CoalescingRunner`); before, it was skipped, and a clip pasted during a sync
+  waited for some later trigger.
+- **In the background** (PROTOCOL.md → Push): the app registers for remote notifications and sends
+  its APNs token for its session (`PUT /v1/push-token`, sandbox for Debug, production otherwise).
+  A copy on another device sends an alert with the sealed item; the **Clipboard2 Notifications**
+  extension (`iOS/NotificationService`) opens it with the pinned space key, shows
+  "“Meeting at 3” copied on Roham's Mac" (passwords and keys read "some text") and stores the clip.
+  `content-available` lets iOS wake the app to sync. In front, personal copies don't show a banner
+  (Copies updates by itself). Settings → **Notify About New Copies** off unregisters the device.
+- Copies lists history plus saved clips copied again since they were saved (with a bookmark): the
+  same text copied on the Mac merges into the saved clip, which used to stay in Saved only.
 - `401 unauthenticated` marks the session expired; Copies and Settings ask to sign in again.
 
 ### Sign-in
 `PasswordSignIn` is the existing flow (prelogin → PBKDF2 → login → unwrap AK and identity key), with
-the same KDF safety checks as the Mac. The screen also shows **Approve on My Mac Instead**, wired to
-the `PasswordlessSignIn` protocol (`begin` → `ApprovalRequest` with a match code → `waitForApproval`
-→ `MobileSession`). `PasswordlessSignInStub` reports it unavailable, so the button is disabled with a
-"Coming soon" note. When docs/features/passwordless.md lands, implement the protocol and pass it to
-`AppModel(passwordless:)`; `AppModel.finishSignIn(_:)` already adopts the resulting session.
+the same KDF safety checks as the Mac. Sessions are registered with `platform: "ios"`
+(`SyncConfig.platform`; the Mac sends `macos`).
+
+Sign-in finishes as soon as the keys are unlocked. When nothing was synced on this device yet, the
+app then shows the **first sync** on its own screen: a progress bar with a percentage and what it's
+doing ("Downloading items… 340", "Loading previews 12 of 60"). `SyncProgress` estimates it: 5 %
+connecting, 75 % items, 15 % previews, 5 % shared codes and push. The server doesn't count items, so
+each space is measured by its `seq` range from the cursor to its head (`GET /v1/heads`, fetched only
+for this sync); without heads every page counts as half of what's left. The bar never goes back
+(not on a space reset, not on Try Again) and reaches 100 % only when everything is done. An error
+shows with **Try Again** and **Skip for Now** (later syncs carry on from the cursors). Thumbnails
+download six at a time.
+
+### Passwordless (docs/features/passwordless.md)
+The sign-in screen takes an email or username and offers both ways in; the password stays.
+- **Ask My Other Device** (`PasswordlessSignIn.requestAccess`): this iPhone makes its own P-256 key,
+  picks a window (1 hour, 1 day, 1 week, or Indefinitely with the typed sentence), shows the number
+  big with a countdown and polls every 2 s. A Mac or iPhone that's signed in approves it; the
+  account key comes back wrapped to this iPhone's key. The session is a device session: it ends at
+  its window (checked at launch, when the app comes to the front and every 5 s while it's there),
+  and a 401 means another device signed it out; either way the app signs out and removes everything
+  of the account, unsynced clips included.
+- **Recover with Contacts** (no signed-in device left): the same window, a number to tell the
+  recovery contacts, approvals and the release time (72 h); polled every 15 s, kept in the app's
+  Keychain across launches (`RecoveryKeychain`) until it's ready, refused or cancelled.
+- **Approving here** (`SecurityCenter`): heads (`security`, `contacts`) are checked every 5 s while
+  the app is in front. Settings shows **Needs Your Attention** at the top (and a badge on its tab):
+  new devices with three numbers (enabled after 3 s), **Not Now** and **This Wasn't Me**; a
+  recovery of this account with **Cancel Recovery**; a contact's recovery to vouch for (number
+  matching, the share re-wrapped to their new device); recovery invitations. The number check and
+  key wrapping are the Mac's (`PasswordlessCrypto.approval`, `.recoveryApproval`, `Core/Sync/PasswordlessFlow.swift`).
+- **Contacts** (Settings → Contacts): add by username, accept or decline requests, and see whom you
+  vouch for. Setting up your own recovery contacts stays on the Mac for now.
 
 ### Share extension
 Activates for text, one web URL, up to 10 images/movies/files. Each text, link or image becomes one
-clip; files together become one file clip (at most 10, each ≤ 100 MB sealed). Options: **Save**, a
-label and a Saved folder. The clip is written to the shared store first, then pushed directly
-(up to 15 s); anything unfinished is pushed by the app next time. Signed out, clips stay on the
-device and join the personal space at sign-in. Folders (directories) aren't supported yet.
+clip; files together become one file clip (at most 10, each ≤ 100 MB sealed). The clip is written
+to the shared store first, then pushed directly (up to 15 s); anything unfinished is pushed by the
+app next time. Signed out, clips stay on the device and join the personal space at sign-in.
+Folders (directories) aren't supported yet.
+
+- **Preview:** one page per text, link, image and file, swiped like a photo carousel with page dots
+  and "2 of 5". Images and documents show real thumbnails (ImageIO for images, QuickLook thumbnails
+  for documents, so a PDF shows its first page), downsampled to the size shown to stay inside the
+  extension's ~120 MB. Tapping one opens QuickLook: every page, pinch zoom, swipe between files.
+- **Save:** a label and a **Location**, a searchable list (`SaveDestinationPicker`) of the personal
+  Saved and its folders, and of each group you may send to and its folders, shown by path
+  ("Family ▸ Recipes"). Every word typed must match a part of the path. Saving into a group stores
+  the item in that group's space (in that folder); your own copy goes to Copies.
+- **Send To** (signed in): contacts and groups with a search field (`SendTargetPicker`), several at
+  once; each gets a copy (see Sync → Sending). The button reads **Send** then. A copy refused by the
+  server keeps the sheet open with the reason.
+
+The app offers the same picker as **Send To…** in a clip's context menu.
 
 ### SMS codes
 iOS apps can't read text messages. Instead:
@@ -116,9 +190,12 @@ and isn't needed because the action ships with the app. So:
   XWTH2647FF**. Simulator builds are signed to run locally and need no provisioning profile
   (`make ios-build`, `make ios-test`). The Mac targets and `make build` / `make release` are unchanged:
   they only build the `Clipboard2` scheme, which doesn't include the iOS targets.
-- Bundle ids: app `at.softmaze.Clippy.ios`, share extension `at.softmaze.Clippy.ios.share`.
-- Capabilities (both ids): **App Groups** `group.at.softmaze.Clippy.ios`, **Keychain Sharing**
-  `at.softmaze.Clippy.ios.shared`. The entitlements files are generated from project.yml.
+- Bundle ids: app `at.softmaze.Clippy.ios`, share extension `at.softmaze.Clippy.ios.share`,
+  notification service extension `at.softmaze.Clippy.ios.notify`.
+- Capabilities (all three ids): **App Groups** `group.at.softmaze.Clippy.ios`, **Keychain Sharing**
+  `at.softmaze.Clippy.ios.shared`; the app also **Push Notifications** (`aps-environment`:
+  development in Debug, production in Release) and the **remote-notification** background mode.
+  The entitlements files are generated from project.yml.
 - `make ios-build` builds for the Simulator; `make ios-test` runs the tests on `IOS_SIM` (default
   "iPhone 17").
 
@@ -148,27 +225,43 @@ and isn't needed because the action ships with the app. So:
   everyday words; abbreviations; the code store's expiry, de-duplication and learning a sender.
 - `MobileSyncTests`: pulling sealed items, rollback and `rev` checks, last-write-wins against a
   local change, tombstones, merging duplicates, delete tombstones, password unlock, space-key pins.
+- `SyncProgressTests`: seq-range estimates with and without heads, resuming from a cursor, never
+  going backwards (resets, low estimates), previews, 100 % only when done.
+- `DestinationsTests`: folder paths (nesting, unknown parents, cycles, depth), Save destinations
+  and their search, send targets and their search, where each copy goes (Copies, personal folder,
+  group folder, contacts, groups, no Send access, one copy per space), naming groups and contacts,
+  the `ios` platform.
+- `SendingTests`: one clip per placement, copied files, copies without blobs and per-write fields,
+  refused copies reported and dropped, groups giving only their folders, gone groups, a group with
+  a changed key skipped.
 
 Not covered by automated tests: the network round trip against a real server, the share extension
 UI and the Shortcuts automation itself (manual, below).
 
 ## Next
 
-1. Passwordless sign-in: implement `PasswordlessSignIn` once the protocol lands.
+1. Setting up recovery contacts on the iPhone (today on the Mac).
 2. Sync SMS codes to the user's Macs (sealed like shared codes, short-lived) so a text on the phone
    fills on the Mac. This is where SMS codes pay off; it needs a protocol addition.
-3. Groups and contacts (spaces, Inbox, send to device), snippets.
+3. Showing group items and a contact Inbox (sending works), send to device, snippets.
 4. Editing passwords and authenticators, adding authenticators by QR code.
 5. AutoFill credential provider extension for passwords and one-time codes.
-6. Background refresh (`BGAppRefreshTask`) and push notifications instead of polling.
 7. A proper iOS app icon (the current one is the Mac icon cropped and flattened).
 8. Large file uploads from the share extension via a background `URLSession`.
 
 ## Manual test checklist
 
 1. `make ios-build`, run on a Simulator or device, sign in with a sync account → Copies/Saved/Auth fill.
-2. Copy text on the Mac → it appears in Copies within ~20 s while the app is open; tap → pasted on iPhone.
+2. Copy text on the Mac → it appears in Copies within about a second while the app is open; tap →
+   pasted on iPhone. With the app in the background or closed → a notification "“…” copied on ‹Mac›".
 3. Share a Safari link, a photo and a PDF to Clipboard2 (Save on, label, folder) → on the Mac in Saved.
-4. Auth: authenticator codes tick; tap a password → Face ID → "Password copied" (expires in 90 s).
-5. Settings → Set up SMS codes → follow the steps; send yourself "G-123456 is your Google
+   Share three photos and a PDF: swipe through the previews ("1 of 4"), tap the PDF → all pages, zoom.
+   Save → Location → search a group's folder → on the Mac in that group's folder. Send To a contact
+   and a group → in the contact's Inbox and in the group on the Mac.
+4. Sign in on a fresh install → the sheet closes at once and the first-sync screen counts up to
+   100 %; turn on Airplane Mode midway → the error with Try Again.
+5. Auth tab → Face ID → codes tick; tap a password → "Password copied" (expires in 90 s), no
+   prompt. Cancel Face ID → locked with Unlock. Switch tabs and back, or background the app on
+   Auth → asked again.
+6. Settings → Set up SMS codes → follow the steps; send yourself "G-123456 is your Google
    verification code" → Auth shows it under google.com for 10 minutes.

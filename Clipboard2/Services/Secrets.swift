@@ -207,6 +207,12 @@ final class SecretStore {
     /// When the last Touch ID / password prompt closed. macOS gives focus back to the previous app a
     /// moment after a password prompt, which mustn't close the panel that asked.
     @ObservationIgnored private(set) var authenticationEndedAt: Date?
+    /// Auth opened and unlocked, and the shortcut window (SecretAccess).
+    private(set) var access = SecretAccess()
+    /// The time source for the shortcut window (tests move it).
+    @ObservationIgnored var clock: () -> Date = { .now }
+    /// Touch ID itself (tests answer it).
+    @ObservationIgnored lazy var evaluator: (String) async -> Bool = { [unowned self] reason in await self.evaluateDevice(reason: reason) }
 
     nonisolated static let authenticationEnded = Notification.Name("at.softmaze.Clipboard2.authenticationEnded")
 
@@ -215,7 +221,10 @@ final class SecretStore {
         reload()
         // Forget the unlock window whenever the Mac sleeps or locks.
         let lock: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.lastAuthentication = nil }
+            MainActor.assumeIsolated {
+                self?.lastAuthentication = nil
+                self?.access.lock()
+            }
         }
         let workspace = NSWorkspace.shared.notificationCenter
         observers.append(workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: lock))
@@ -345,6 +354,23 @@ final class SecretStore {
     func lock() {
         lastAuthentication = nil
         unlockedUntil = nil
+        access.lock()
+    }
+
+    /// Opening Auth: asks once (unless left unlocked by hand). Cancelling keeps it locked.
+    @discardableResult
+    func openAuth() async -> Bool {
+        if access.authOpen { return true }
+        if !isManuallyUnlocked {
+            guard await evaluate(reason: "open Auth") else { return false }
+        }
+        access.openedAuth()
+        return true
+    }
+
+    /// Leaving Auth (another chip, or the panel closed): it asks again next time.
+    func leaveAuth() {
+        if access.authOpen { access.leftAuth() }
     }
 
     /// Always asks, even inside the unlock window (e.g. before exporting every secret at once).
@@ -359,6 +385,10 @@ final class SecretStore {
     }
 
     private func evaluate(reason: String) async -> Bool {
+        await evaluator(reason)
+    }
+
+    private func evaluateDevice(reason: String) async -> Bool {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
@@ -380,9 +410,24 @@ final class SecretStore {
         }
     }
 
-    /// Unlocks and returns the value, or nil if the user cancelled.
-    func reveal(_ ref: SecretRef, reason: String) async -> String? {
-        guard await authenticate(reason: reason) else { return nil }
+    /// Unlocks and returns the value, or nil if the user cancelled. Inside an open Auth nothing is
+    /// asked; a shortcut asks at most every 10 minutes; anything else follows the unlock window.
+    func reveal(_ ref: SecretRef, reason: String, use: SecretUse = .app) async -> String? {
+        guard await allow(use, reason: reason) else { return nil }
         return SecretVault.value(id: ref.id)
+    }
+
+    func allow(_ use: SecretUse, reason: String) async -> Bool {
+        let now = clock()
+        if access.allows(use, now: now) { return true }
+        switch use {
+        case .app:
+            return await authenticate(reason: reason)
+        case .shortcut:
+            if isManuallyUnlocked { return true }
+            guard await evaluate(reason: reason) else { return false }
+            access.granted(.shortcut, now: clock())
+            return true
+        }
     }
 }

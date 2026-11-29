@@ -1,6 +1,6 @@
 # Passwordless accounts (1.13)
 
-Server + Mac. Windows keeps using password accounts unchanged; nothing here breaks it (see
+Server, Mac and iOS (docs/features/ios.md → Passwordless; recovery setup is Mac only). Windows keeps using password accounts unchanged; nothing here breaks it (see
 [Existing password accounts](#existing-password-accounts)). Wire details live in
 [`docs/sync/PROTOCOL.md`](../sync/PROTOCOL.md) → *Passwordless*; this file is the design and the
 reasoning behind it.
@@ -189,8 +189,30 @@ controls this Gmail address".
 | Unverified email squatting | A verified claim takes the address over; the squatter is told to change it. Password login still works for the squatter by its old address. | None of note: emails are not used to unlock anything. |
 | Spoofed location headers | Only trusted when `GEO_HEADERS=1` (set only behind a load balancer that overwrites them). | Location is approximate and only advisory. |
 
+## Testing against a server
+
+The flows have fake-server tests on the Mac, and live tests on both platforms that run against a
+real server with throwaway accounts (`zz-` usernames). They're off unless `C2_LIVE_CONFIG` names a
+JSON file (`{"base", "codes": [sign-up codes], "accounts": {"a"|"b"|"c": {email, username, password}}}`),
+passed to xcodebuild as `TEST_RUNNER_C2_LIVE_CONFIG`. Phases run one at a time with
+`-only-testing:Clipboard2Tests/LiveServerTests/<phase>()` and `-only-testing:"Clipboard2 iOS Tests/LiveServerTests/<phase>()"`:
+
+| Phase | Mac | iPhone |
+|---|---|---|
+| 0 | create a, b, c; c and b become contacts; c makes b its recovery contact | b accepts the invitation (`phase2VouchingAccepted`) |
+| 1 | Mac approves Mac (wrong number closes the request, right one signs in with the same key, data syncs) | |
+| 2 | | iPhone approves iPhone (the same checks, a one-hour device session) |
+| 3 (together) | approves the iPhone's request, waits for its own second Mac | approves the Mac's request, waits for its own new iPhone |
+| 4 (together) | c's Mac sees the recovery, once vouched for, and cancels it | a new iPhone starts c's recovery, b's iPhone vouches, c's iPhone is told, the cancel arrives |
+| 5a/5b (together, `RECOVERY_WAIT_HOURS=0`) | b vouches / c recovers on a new Mac | c recovers on a new iPhone / b vouches |
+| 9 | deletes a, b and c | |
+
+Phase 5 needs a server without the 72-hour wait, so it runs against a local one. Mind the limits:
+5 device requests per account per 10 minutes, and a cancelled recovery pauses new ones for 24 h.
+
 ## Out of scope (now)
 - Windows support for device approval, passwordless sign-up and recovery.
+- Setting up recovery contacts and passwordless sign-up on iOS (the iPhone signs in, approves, vouches and recovers).
 - Mail sending (codes and the email recovery method stay behind `FEATURE_EMAIL_CODES`).
 - Push notifications; approvals arrive with the heads poll (2–10 s).
 - Rotating `AK` after recovery or after revoking a device (revocation is enforced by the server, as for

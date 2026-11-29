@@ -17,6 +17,8 @@ import { issueSignupCode } from "../src/auth.js";
 import { Semaphore } from "../src/rateLimit.js";
 import * as cc from "../src/clientCrypto.js";
 import { serverKeys } from "../src/keys.js";
+import type { PushMessage, PushResult, PushSender } from "../src/apns.js";
+import { vi } from "vitest";
 
 let embedded: EmbeddedPostgres;
 let dataDir: string;
@@ -40,9 +42,9 @@ const storage: BlobStorage = {
   },
 };
 
-function rebuild(overrides: Partial<Limits> = {}) {
+function rebuild(overrides: Partial<Limits> = {}, extra: { push?: PushSender; pushWindowMs?: number } = {}) {
   currentLimits = { ...defaultLimits(), ...overrides };
-  app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys });
+  app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, ...extra });
 }
 
 beforeAll(async () => {
@@ -53,7 +55,7 @@ beforeAll(async () => {
   await embedded.start();
   await embedded.createDatabase("c2test");
   pool = new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${port}/c2test`, max: 4 });
-  expect(await migrate(pool)).toEqual(["001_init.sql", "002_usernames.sql", "003_hardening.sql", "004_contacts.sql", "005_folders.sql", "006_authenticators.sql", "007_member_access.sql", "008_origins.sql", "009_passwordless.sql"]);
+  expect(await migrate(pool)).toEqual(["001_init.sql", "002_usernames.sql", "003_hardening.sql", "004_contacts.sql", "005_folders.sql", "006_authenticators.sql", "007_member_access.sql", "008_origins.sql", "009_passwordless.sql", "010_push.sql"]);
   expect(await migrate(pool)).toEqual([]);
 }, 120_000);
 
@@ -2497,5 +2499,134 @@ describe("heads", () => {
     const second = await logIn(alice.email, alice.password);
     expect((await call(second.body.token, "GET", "/v1/heads")).status).toBe(200);
     expect((await call(null, "GET", "/v1/heads")).status).toBe(401);
+  });
+});
+
+describe("push", () => {
+  /** Records what would go to APNs; answers each token as `answers` says (200 otherwise). */
+  function fakeApns(answers: Record<string, PushResult> = {}) {
+    const sent: PushMessage[] = [];
+    const sender: PushSender = {
+      async send(message) {
+        sent.push(message);
+        return answers[message.token] ?? { ok: true };
+      },
+      close() {},
+    };
+    return { sent, sender };
+  }
+  const TOKEN_A = "a".repeat(64);
+  const TOKEN_B = "b".repeat(64);
+  const body = (m: PushMessage) => (m.payload as { aps: { alert: { body: string } } }).aps.alert.body;
+  const data = (m: PushMessage) => (m.payload as { c2?: Record<string, unknown> }).c2;
+
+  /** A second device of the user, named. */
+  async function device(user: TestUser, name: string) {
+    const pre = await call(null, "POST", "/v1/auth/prelogin", { email: user.email });
+    const keys = cc.passwordKeys(user.password, Buffer.from(pre.body.kdf.salt, "base64"), pre.body.kdf.iterations);
+    const res = await call(null, "POST", "/v1/auth/login", { email: user.email, authKey: b64(keys.authKey), deviceName: name, platform: "ios" });
+    expect(res.status).toBe(200);
+    return { ...user, token: res.body.token as string };
+  }
+
+  it("registers a token per session, and says whether this server sends any", async () => {
+    const alice = await signUp("alice");
+    expect((await call(alice, "PUT", "/v1/push-token", { token: TOKEN_A })).body).toEqual({ enabled: false });
+    expect((await call(alice, "PUT", "/v1/push-token", { token: "not hex" })).status).toBe(400);
+    expect((await call(alice, "DELETE", "/v1/push-token")).status).toBe(204);
+    expect((await pool.query("SELECT push_token FROM sessions WHERE uid = $1", [alice.uid])).rows).toEqual([{ push_token: null }]);
+    rebuild({}, { push: fakeApns().sender });
+    expect((await call(alice, "PUT", "/v1/push-token", { token: TOKEN_A.toUpperCase(), environment: "sandbox" })).body).toEqual({ enabled: true });
+    expect((await pool.query("SELECT push_token, push_env FROM sessions WHERE uid = $1", [alice.uid])).rows).toEqual([{ push_token: TOKEN_A, push_env: "sandbox" }]);
+  });
+
+  it("alerts the account's other devices when a clip is copied, with the device name and the sealed item", async () => {
+    const apns = fakeApns();
+    rebuild({}, { push: apns.sender, pushWindowMs: 50 });
+    const mac = await signUp("alice");
+    const phone = await device(mac, "Roham's iPhone");
+    expect((await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B })).status).toBe(200);
+    // The writer never alerts itself, even with a token.
+    expect((await call(mac, "PUT", "/v1/push-token", { token: TOKEN_A })).status).toBe(200);
+    const put = await putItem(mac, mac.personalSpaceId, mac.personalKey);
+    expect(put.status).toBe(200);
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(1));
+    const [alert] = apns.sent;
+    expect(alert!.token).toBe(TOKEN_B);
+    expect(alert!.collapseId).toBe(put.id);
+    expect(body(alert!)).toBe("New copy from test");
+    const aps = (alert!.payload as { aps: Record<string, unknown> }).aps;
+    expect(aps["mutable-content"]).toBe(1);
+    expect(aps["content-available"]).toBe(1);
+    const c2 = data(alert!)!;
+    expect(c2).toMatchObject({ s: mac.personalSpaceId, i: put.id, c: "history", a: mac.uid, d: "test" });
+    // The payload only carries ciphertext: the device opens it with the space key.
+    const opened = cc.aeadOpen(cc.itemKey(mac.personalKey), Buffer.from(c2.x as string, "base64"), cc.aad.item(mac.personalSpaceId, put.id, "history"));
+    expect(JSON.parse(opened.toString()).text).toBe("hi");
+    // Phone to Mac: the Mac has its own live connection and no token, so nothing is sent.
+    await call(mac, "DELETE", "/v1/push-token");
+    await putItem(phone, mac.personalSpaceId, mac.personalKey);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(apns.sent).toHaveLength(1);
+  });
+
+  it("alerts only for news: not for edits, old history uploads or other kinds of items", async () => {
+    const apns = fakeApns();
+    rebuild({}, { push: apns.sender, pushWindowMs: 10 });
+    const mac = await signUp("alice");
+    const phone = await device(mac, "iPhone");
+    await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B });
+    const sortAt = Date.now();
+    const first = await putItem(mac, mac.personalSpaceId, mac.personalKey, { sortAt });
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 30));
+    // Labelled or saved: same sortAt, no alert. Copied again: a later sortAt, an alert.
+    await putItem(mac, mac.personalSpaceId, mac.personalKey, { id: first.id, sortAt, category: "pinned", updatedAt: Date.now() + 1 });
+    await putItem(mac, mac.personalSpaceId, mac.personalKey, { sortAt: Date.now() - 10 * 60_000 });
+    await putItem(mac, mac.personalSpaceId, mac.personalKey, { category: "snippet", payload: { v: 1, type: "snippet", name: "x", keyword: "x", body: "x" } });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(apns.sent).toHaveLength(1);
+    await putItem(mac, mac.personalSpaceId, mac.personalKey, { id: first.id, sortAt: sortAt + 5, category: "pinned", updatedAt: Date.now() + 2 });
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(2));
+  });
+
+  it("sums up a burst into one alert per device", async () => {
+    const apns = fakeApns();
+    rebuild({}, { push: apns.sender, pushWindowMs: 150 });
+    const mac = await signUp("alice");
+    const phone = await device(mac, "iPhone");
+    await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B });
+    for (let i = 0; i < 4; i++) await putItem(mac, mac.personalSpaceId, mac.personalKey);
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(2), { timeout: 2000 });
+    expect(body(apns.sent[0]!)).toBe("New copy from test");
+    expect(body(apns.sent[1]!)).toBe("3 new copies from test");
+    // A summary names no item, so it can't replace one.
+    expect(data(apns.sent[1]!)).toBeUndefined();
+    expect(apns.sent[1]!.collapseId).toBeUndefined();
+  });
+
+  it("alerts other members of a group by name, and forgets tokens APNs says are dead", async () => {
+    const apns = fakeApns({ [TOKEN_B]: { ok: false, status: 410, reason: "Unregistered", unregistered: true } });
+    rebuild({}, { push: apns.sender, pushWindowMs: 10 });
+    const alice = await signUp("alice", "pw-alice", { username: "alice" });
+    const bob = await signUp("bob");
+    const group = await createGroup(alice);
+    expect((await invite(alice, group, bob)).status).toBe(201);
+    await call(bob, "PUT", "/v1/push-token", { token: TOKEN_B });
+    await putItem(alice, group.id, group.sk);
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(1));
+    expect(body(apns.sent[0]!)).toBe("alice shared a copy");
+    await vi.waitFor(async () =>
+      expect((await pool.query("SELECT push_token FROM sessions WHERE uid = $1", [bob.uid])).rows).toEqual([{ push_token: null }]));
+  });
+
+  it("moves a token to the session that registers it last", async () => {
+    rebuild({}, { push: fakeApns().sender });
+    const alice = await signUp("alice");
+    const again = await device(alice, "iPhone");
+    await call(alice, "PUT", "/v1/push-token", { token: TOKEN_A });
+    await call(again, "PUT", "/v1/push-token", { token: TOKEN_A });
+    const { rows } = await pool.query("SELECT device_name, push_token FROM sessions WHERE uid = $1 ORDER BY device_name", [alice.uid]);
+    expect(rows).toEqual([{ device_name: "iPhone", push_token: TOKEN_A }, { device_name: "test", push_token: null }]);
   });
 });

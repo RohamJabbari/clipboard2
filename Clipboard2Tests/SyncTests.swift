@@ -2059,7 +2059,13 @@ final class AccountHarness {
     /// them (the app's container lives as long as the process), so keep every one alive.
     private static var keepAlive: [ModelContainer] = []
 
-    init(_ server: FakeSyncServer, credentials: MemoryCredentials = MemoryCredentials()) throws {
+    convenience init(_ server: FakeSyncServer, credentials: MemoryCredentials = MemoryCredentials()) throws {
+        try self.init(credentials: credentials) { token in FakeClient(server: server, token: token) }
+    }
+
+    /// Any API client (the live-server tests pass the real one).
+    init(credentials: MemoryCredentials = MemoryCredentials(),
+         makeService: @escaping (@escaping @Sendable () async throws -> String) -> any SyncService) throws {
         self.credentials = credentials
         container = try ModelContainer(for: AppEnvironment.schema,
                                        configurations: ModelConfiguration(schema: AppEnvironment.schema, isStoredInMemoryOnly: true))
@@ -2069,9 +2075,7 @@ final class AccountHarness {
         snippets = SnippetStore(context: container.mainContext)
         prefs = Preferences(defaults: try #require(UserDefaults(suiteName: "SyncAccountTests-\(UUID())")))
         account = SyncAccount(prefs: prefs, context: container.mainContext, store: store, snippets: snippets,
-                              secrets: FakeSecrets(), credentials: credentials) { token in
-            FakeClient(server: server, token: token)
-        }
+                              secrets: FakeSecrets(), credentials: credentials, makeService: makeService)
         // As AppEnvironment wires them: every commit is a possible local change.
         store.onCommit = { [account] in account.localChange() }
         snippets.onCommit = { [account] in account.localChange() }
@@ -2926,6 +2930,41 @@ struct SyncHardeningTests {
         _ = await mac2.account.poll()
         #expect(!mac2.account.serverWaits)
         #expect(mac2.account.pollInterval != .zero)
+    }
+
+    @Test func aCaptureIsPushedRightAwayAndLaterEditsDoNotHoldItBack() async throws {
+        let server = FakeSyncServer()
+        let mac = try AccountHarness(server)
+        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.settle()
+        let personal = try #require(mac.credentials.saved?.personalSpaceId)
+        let before = await server.live(space: personal).count
+        let started = ContinuousClock.now
+        // As the monitor does it: the store commits (the 3 s edit debounce), then the capture.
+        mac.store.ingest(.text("pushed at once"))
+        mac.account.capturedLocally()
+        // Another commit (image text, retention) right after must not push it back to 3 s.
+        mac.account.localChange()
+        while await server.live(space: personal).count == before, ContinuousClock.now - started < .seconds(5) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await server.live(space: personal).count == before + 1)
+        #expect(ContinuousClock.now - started < .milliseconds(1500))
+    }
+
+    @Test func wakingOrANewNetworkPollsAtOnceWithoutBackOff() async throws {
+        let server = FakeSyncServer()
+        await server.setWaits(true)
+        let mac = try AccountHarness(server)
+        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.settle()
+        _ = await mac.account.poll()
+        #expect(mac.account.pollInterval == .zero)
+        let ticks = mac.account.ticksStarted
+        mac.account.connectivityChanged()
+        await mac.settle()
+        #expect(mac.account.ticksStarted > ticks)
+        #expect(mac.account.pollInterval == .zero)
     }
 
     @Test func headsFallBackToFullSyncsOnAnOlderServer() async throws {

@@ -2,7 +2,6 @@ import Foundation
 
 /// Where sync talks to and the limits it plans around (docs/sync/PROTOCOL.md).
 nonisolated enum SyncConfig {
-    /// The self-hosted API on the origin server (branch origin-server). Tailnet only.
     static let defaultAPIBase = URL(string: "https://origin.tail9bf9d6.ts.net/clipboard2")!
 
     /// Debug builds can point at a local server: `defaults write <bundle id> syncAPIBase http://localhost:8080`.
@@ -14,6 +13,13 @@ nonisolated enum SyncConfig {
         #endif
         return defaultAPIBase
     }
+
+    /// The `platform` this client reports when it signs in (PROTOCOL.md → Auth and sessions).
+    #if os(iOS)
+    static let platform = "ios"
+    #else
+    static let platform = "macos"
+    #endif
 
     /// Keychain service holding the session token and the unwrapped keys.
     static let keychainService = (Bundle.main.bundleIdentifier ?? "at.softmaze.Clippy") + ".sync"
@@ -29,6 +35,8 @@ nonisolated enum SyncConfig {
     static let maxFilesPerItem = 10
     static let changesPageSize = 500
     static let debounce: Duration = .seconds(3)
+    /// A fresh copy is pushed this soon instead (PROTOCOL.md → Client sync rules, Tick).
+    static let captureDebounce: Duration = .milliseconds(300)
     /// Polling `GET /v1/heads` (PROTOCOL.md → Heads): while the quick panel is open or the user
     /// was active in the last `activeWindow` (a copy, paste, panel or menu), and otherwise. A full
     /// sync runs only when heads moved, or after `fullSyncInterval` regardless.

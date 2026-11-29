@@ -28,6 +28,29 @@ struct NotificationDiffTests {
                                            groupId: "g1", arrivalIn: .group("g1"))])
     }
 
+    @Test func copiesFromYourOtherDevicesNameTheDevice() {
+        func copy(_ text: String, from device: String?, id: String = UUID().uuidString) -> NotificationArrival {
+            NotificationArrival(entryID: "c-" + id, spaceId: "personal", authorUid: me, what: .text(text), isPersonal: true, fromDevice: device)
+        }
+        let one = NotificationDiff.events(from: base, to: base, arrivals: [copy("Meeting at 3\nRoom 2", from: "Roham's iPhone", id: "A")], me: me)
+        #expect(one == [AppNotification(kind: .otherDevices, title: "", body: "“Meeting at 3” copied on Roham's iPhone",
+                                        target: .copy(entryID: "c-A"), arrivalIn: .copies)])
+        // A burst is one notification; passwords never show.
+        let burst = NotificationDiff.events(from: base, to: base, arrivals: [copy("a", from: "iPhone"), copy("b", from: "iPhone"),
+                                                                             copy("c", from: "iPhone", id: "C")], me: me)
+        #expect(burst.map(\.body) == ["3 copies from iPhone"])
+        #expect(burst.first?.target == .copy(entryID: "c-C"))
+        let mixed = NotificationDiff.events(from: base, to: base, arrivals: [copy("a", from: "iPhone"), copy("b", from: nil)], me: me)
+        #expect(mixed.map(\.body) == ["2 copies from another device"])
+        let secret = NotificationDiff.events(from: base, to: base, arrivals: [copy("hT7#kq9!Lm2$xZ", from: "iPhone")], me: me)
+        #expect(secret.map(\.body) == ["Some text copied on iPhone"])
+        // Switched off, or the panel shows Copies already: nothing.
+        let settings = NotificationSettings(kinds: Set(NotificationKind.allCases).subtracting([.otherDevices]))
+        #expect(NotificationRules.delivery(of: one[0], settings: settings, allowed: true, showing: nil) == .drop)
+        #expect(NotificationRules.delivery(of: one[0], settings: NotificationSettings(), allowed: true, showing: .copies) == .drop)
+        #expect(NotificationRules.delivery(of: one[0], settings: NotificationSettings(), allowed: true, showing: nil) == .post)
+    }
+
     @Test func previewsNeverShowSecretsOrConcealedContent() {
         #expect(NotificationDiff.phrase(.image) == "an image")
         #expect(NotificationDiff.phrase(.secret) == "a secret")
@@ -400,6 +423,31 @@ struct NotificationSyncTests {
         await bob.settle()
         await bob.account.notifications?.settle()
         #expect(bobHeard.posted.last.map { "\($0.title): \($0.body)" } == "useralice: sent 2 items")
+    }
+}
+
+@MainActor
+struct OtherDeviceNotificationTests {
+    @Test func aCopyOnAnotherDeviceIsAnnouncedWithItsName() async throws {
+        let server = FakeSyncServer()
+        let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
+        let heard = notified(mac2), heardHere = notified(mac1)
+        await mac1.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac2.account.signIn(email: "a@x.at", password: "a password")
+        await mac1.settle()
+        await mac2.settle()
+        await mac2.settle()
+
+        mac1.store.ingest(.text("copied over there"))
+        await mac1.settle()
+        await mac2.settle()
+        await mac2.account.notifications?.settle()
+        await mac1.account.notifications?.settle()
+        let device = Host.current().localizedName ?? "another device"
+        #expect(heard.posted.map(\.body) == ["“copied over there” copied on \(device)"])
+        #expect(heard.posted.first?.kind == .otherDevices)
+        // The device that copied it isn't told.
+        #expect(heardHere.posted.isEmpty)
     }
 }
 

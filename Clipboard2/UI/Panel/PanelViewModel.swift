@@ -908,6 +908,9 @@ final class PanelViewModel {
             refresh(resetSelection: true)
             // Fetch what contacts sent since the last sync; the list refreshes when it lands.
             if filter == .inbox { env.sync.syncNow() }
+            // Auth asks each time it's opened, and locks when left.
+            if oldValue == .auth { env.secrets.leaveAuth() }
+            if filter == .auth { unlockAuth() }
         }
     }
     /// The group shown in the Groups chip (nil outside it, or without groups).
@@ -970,6 +973,16 @@ final class PanelViewModel {
 
     /// The list shows Auth: your secrets and authenticators.
     var isAuthView: Bool { selectionItem == nil && groupFilter == nil && filter == .auth }
+    /// Auth is showing but wasn't unlocked yet (or the prompt was cancelled): nothing of it shows.
+    var isAuthLocked: Bool { isAuthView && !env.secrets.access.authOpen }
+
+    /// Touch ID on the way into Auth, then its list.
+    func unlockAuth() {
+        Task {
+            guard await env.secrets.openAuth() else { return }
+            refresh(resetSelection: true)
+        }
+    }
 
     /// The list shows Saved: the Saved chip, or a group switched to Saved.
     var isSavedView: Bool {
@@ -1223,6 +1236,8 @@ final class PanelViewModel {
         focusToken &+= 1
         if atNewest { openToken &+= 1 }
         otpClock.start()
+        // Reopened on Auth: closing the panel locked it, so it asks again.
+        if isAuthLocked { unlockAuth() }
     }
 
     /// Copies' newest item as of the last open (`.none`: never opened yet; `.some(nil)`: Copies was empty).
@@ -1255,6 +1270,7 @@ final class PanelViewModel {
     @ObservationIgnored private var userMovedSelection = false
 
     func didClose() {
+        env.secrets.leaveAuth()
         flushEditor?()
         isEditingText = false
         selectionItem = nil
@@ -1507,8 +1523,9 @@ final class PanelViewModel {
         let savedView = isSavedView
         let authView = groupFilter == nil && filter == .auth
         // Codes from email (phase 4): live ones only, newest first.
-        let emailCodes = authView ? EmailCodeCenter.live(env.emailCodes.codes, at: .now) : []
-        if authView {
+        let authOpen = authView && env.secrets.access.authOpen
+        let emailCodes = authOpen ? EmailCodeCenter.live(env.emailCodes.codes, at: .now) : []
+        if authOpen {
             (secrets, authenticators) = authList()
         } else if savedView {
             // Saved: everything one space keeps, as a tree. Each level lists its folders (by name),
@@ -4290,6 +4307,7 @@ extension PanelViewModel {
     /// What new items the panel shows right now: a group's, or the Inbox's (nil for anything else).
     var arrivalPlaceShown: ArrivalPlace? {
         if let groupFilter { return .group(groupFilter) }
+        if filter == .copies && query.isEmpty { return .copies }
         return filter == .inbox && !contactsShowPeople ? .inbox : nil
     }
 
@@ -4339,6 +4357,9 @@ extension PanelViewModel {
         case .emailCode(let id):
             select(.chip(.auth))
             focus(env.emailCodes.code(id: id).map { PanelEntry.emailCode($0).id })
+        case .copy(let entryID):
+            select(.chip(.copies))
+            focus(entryID)
         }
     }
 

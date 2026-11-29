@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 /// "Share to Clipboard2" (docs/features/ios.md → Share extension): text, links, images and files
-/// go into Copies, or into Saved with a label and folder. Saved in the shared store first, then
-/// pushed right away when signed in; whatever doesn't make it is pushed by the app next time.
+/// go into Copies, or into Saved (yours or a group's) with a label and folder, and copies go to
+/// the contacts and groups picked under Send To. Saved in the shared store first, then pushed
+/// right away when signed in; whatever doesn't make it is pushed by the app next time.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -35,11 +36,15 @@ final class ShareModel {
     private let providers: [NSItemProvider]
     private let finish: ((any Error)?) -> Void
     private(set) var contents: [IncomingContent] = []
+    private(set) var previews: [SharePreviewItem] = []
     private(set) var loading = true
     private(set) var working = false
+    /// Stored, but some copies couldn't be sent: the sheet stays to say so, then closes on Done.
+    private(set) var finished = false
     var save = false
     var label = ""
-    var folderId: String?
+    var destination: SaveDestination
+    var sendTo: Set<String> = []
     var error: String?
     let store = MobileStore()
     let session = SessionKeychain.load()
@@ -50,57 +55,63 @@ final class ShareModel {
     init(providers: [NSItemProvider], finish: @escaping ((any Error)?) -> Void) {
         self.providers = providers
         self.finish = finish
+        destination = .personalRoot(session?.personalSpaceId ?? MobileState.localSpaceId)
         Task { await load() }
     }
 
-    var spaceId: String { session?.personalSpaceId ?? "local" }
+    var spaceId: String { session?.personalSpaceId ?? MobileState.localSpaceId }
+    var isSignedIn: Bool { session != nil }
 
-    var folders: [MobileFolder] {
-        store.state.folders.filter { $0.spaceId == spaceId }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    var destinations: [SaveDestination] {
+        Destinations.saveDestinations(personalSpaceId: spaceId, folders: store.state.folders, spaces: store.state.spaces)
     }
 
-    var summary: String {
-        guard !contents.isEmpty else { return loading ? "" : "Nothing Clipboard2 can keep." }
-        return contents.map { content in
-            switch content {
-            case .text(let text): TextPreview.make(text, limit: 140)
-            case .url(let url): url.absoluteString
-            case .image: "Image"
-            case .files(let urls): urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
-            }
-        }.joined(separator: "\n")
+    var targets: [SendTarget] { Destinations.sendTargets(store.state.spaces) }
+
+    var footer: String {
+        guard isSignedIn else { return "Kept on this iPhone. Sign in to Clipboard2 to sync it to your Mac." }
+        var parts = [save && destination.isGroup ? "Saved in \(destination.title) and added to your Copies."
+                     : save ? "Added to Saved on all your devices." : "Added to Copies on all your devices."]
+        if let names = SendTargetPicker.summary(of: sendTo, in: targets) { parts.append("A copy goes to \(names).") }
+        return parts.joined(separator: " ")
     }
 
     private func load() async {
         contents = await IncomingContentLoader.loadAll(providers)
+        previews = SharePreviewItem.items(for: contents)
         loading = false
     }
 
     func cancel() { finish(CocoaError(.userCancelled)) }
 
     func add() async {
+        if finished { return finish(nil) }
         working = true
         defer { working = false }
-        let options = SaveOptions(save: save, label: label, folderId: save ? folderId : nil)
+        let chosen = targets.filter { sendTo.contains($0.id) }
+        let placements = Destinations.placements(personalSpaceId: spaceId, save: SaveOptions(save: save, label: label),
+                                                 destination: save ? destination : nil, targets: chosen)
         do {
-            for content in contents {
-                let clip = try ClipImporter.makeClip(content, spaceId: spaceId, options: options)
-                store.add(clip, options: options)
-            }
+            for content in contents { try store.add(content, placements: placements) }
         } catch {
             self.error = error.localizedDescription
             return
         }
         if let session, !session.expired {
-            let sync = MobileSync(session: session, store: store, vault: nil)
-            let push = Task { try? await sync.pushPersonal() }
+            let sync = MobileSync(session: session, store: store, vault: nil, deviceName: UIDevice.current.name)
+            let push = Task { try? await sync.pushPending() }
             let timeout = Task {
                 try? await Task.sleep(for: Self.pushTimeout)
                 push.cancel()
             }
             _ = await push.value
             timeout.cancel()
+        }
+        let failures = store.takeSendFailures(personalSpaceId: spaceId)
+        guard failures.isEmpty else {
+            error = failures.joined(separator: "\n")
+            finished = true
+            return
         }
         finish(nil)
     }
@@ -114,46 +125,59 @@ struct ShareView: View {
             Form {
                 Section {
                     if model.loading {
-                        ProgressView()
+                        ProgressView("Loading…")
+                            .frame(maxWidth: .infinity, minHeight: 120)
+                    } else if model.previews.isEmpty {
+                        Text("Nothing Clipboard2 can keep.").foregroundStyle(.secondary)
                     } else {
-                        Text(model.summary)
-                            .lineLimit(6)
-                            .foregroundStyle(model.contents.isEmpty ? .secondary : .primary)
+                        SharePreviewCarousel(items: model.previews)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 8, trailing: 12))
                     }
                 }
                 Section {
-                    Toggle("Save", isOn: $model.save)
+                    Toggle("Save", isOn: $model.save.animation(.snappy))
                     if model.save {
                         TextField("Label (optional)", text: $model.label)
-                        if !model.folders.isEmpty {
-                            Picker("Folder", selection: $model.folderId) {
-                                Text("None").tag(String?.none)
-                                ForEach(model.folders) { folder in
-                                    Text(folder.name).tag(String?.some(folder.id))
-                                }
+                        if model.destinations.count > 1 {
+                            NavigationLink {
+                                SaveDestinationPicker(destinations: model.destinations, selection: $model.destination)
+                            } label: {
+                                LabeledContent("Location", value: model.destination.title)
                             }
                         }
                     }
                 } footer: {
-                    Text(model.session == nil
-                         ? "Kept on this iPhone. Sign in to Clipboard2 to sync it to your Mac."
-                         : model.save ? "Added to Saved on all your devices." : "Added to Copies on all your devices.")
+                    if !model.isSignedIn { Text(model.footer) }
+                }
+                if model.isSignedIn {
+                    Section {
+                        NavigationLink {
+                            SendTargetPicker(targets: model.targets, selection: $model.sendTo)
+                        } label: {
+                            LabeledContent("Send To", value: SendTargetPicker.summary(of: model.sendTo, in: model.targets) ?? "None")
+                        }
+                    } footer: {
+                        Text(model.footer)
+                    }
                 }
                 if let error = model.error {
-                    Text(error).foregroundStyle(.red)
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                    }
                 }
             }
             .navigationTitle("Share to Clipboard2")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.cancel() }
+                    if !model.finished { Button("Cancel") { model.cancel() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if model.working {
                         ProgressView()
                     } else {
-                        Button("Add") { Task { await model.add() } }
+                        Button(model.finished ? "Done" : model.sendTo.isEmpty ? "Add" : "Send") { Task { await model.add() } }
                             .disabled(model.loading || model.contents.isEmpty)
                     }
                 }

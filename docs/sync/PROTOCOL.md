@@ -488,11 +488,19 @@ membership, share and request rows.
 **Rate limit:** 90/min per session, counted apart from the 120/min per user for everything else,
 so polling never starves the syncs it triggers and several devices don't add up.
 
-**Client use (macOS):** every 2 s while the panel is open or the user was active in the last 5
-minutes, otherwise every 10 s. A full sync runs when `heads`, `spaces` or `codes` differ from the
-values seen at the start of the last successful sync (or at least every 5 minutes); `contacts`
-alone only reloads the contact lists. That is 30 requests a minute per active device and 6 when
-idle, each a few milliseconds of database time.
+**Client use (macOS):** against a server with `rev`, back to back: each poll waits on the `rev`
+of the last heads it acted on, and the next starts as soon as it's answered (at least 1 s apart),
+whether or not the panel is open. The app holds off App Nap while signed in (a waiting poll costs
+no CPU, but a napping menu bar app gets its network callbacks late), and starts polling over at
+once after waking from sleep or a network change, since a held request may hang on a connection
+that's gone. Against a server without `rev`: every 2 s while the panel is open or the user was
+active in the last 5 minutes, otherwise every 10 s. A full sync runs when `heads`, `spaces` or
+`codes` differ from the values seen at the start of the last successful sync (or at least every 5
+minutes); `contacts` alone only reloads the contact lists.
+
+**Client use (iOS):** the same back-to-back waiting poll while the app is in front (from launch,
+and again on every return to the foreground), plus pull to refresh; every 20 s against a server
+without `rev`. In the background iOS keeps no connection open: see [Push](#push).
 
 ### Items
 
@@ -531,6 +539,62 @@ Item = {"id","category":"history|pinned|snippet|secret|folder|otp|origin","seq",
 - `pinned`, `snippet`, `secret`, `folder`, `otp` and `origin` items stay until deleted.
 - After any `history` upsert, the server keeps the newest **200** `history` items in that space by `sortAt`, ties broken by `id`. All others become `trimmed` tombstones, their blobs are deleted, and the `PUT` response lists them.
 - Tombstones are kept for **90 days**. A `since` older than the space's purge horizon returns `{resetRequired: true}`, and the client re-syncs from `since=0`. While re-walking from 0, the client sends `full=1` so pages below the horizon don't ask for another reset.
+
+### Push
+
+iOS apps can't hold a connection in the background, so the server tells them with Apple Push
+(APNs). Mac and Windows don't register; they have the waiting heads poll.
+
+| Request | Response |
+|---|---|
+| `PUT /v1/push-token` `{token, environment: "production" \| "sandbox"}` | `200 {enabled}`. The calling session's APNs device token (hex); `enabled` is false on a server without an APNs key (it keeps the token anyway). A token registered by another session moves to this one. |
+| `DELETE /v1/push-token` | `204`: no more pushes to this session. Signing out drops it with the session. |
+
+**When:** after a `PUT` of a `history` or `pinned` item that is new to the space (or was a
+tombstone) or whose `sortAt` moved forward (copied again), and whose `sortAt` is at most 2 minutes
+old (so a device uploading its history doesn't alert). Saving, labelling, deleting and every other
+category don't alert. Every session with a token of every member of the space gets one, except the
+writing session.
+
+**Bursts:** one alert per device at once, then at most one per 2 s: what came meanwhile is summed
+up in one ("3 new copies from Roham's Mac", no item). The app syncs when it opens anyway.
+
+**Payload** (`apns-push-type: alert`, priority 10, expires after an hour, `apns-collapse-id` the item id):
+
+```jsonc
+{"aps": {"alert": {"body": "New copy from Roham's Mac"},   // or "sam shared a copy", "sam sent you a copy"
+         "sound": "default", "mutable-content": 1, "content-available": 1, "thread-id": "<space>:<writer>"},
+ "c2": {"s": "<space id>", "i": "<item id>", "c": "history|pinned", "u": <updatedAt>, "a": "<author uid>",
+        "d": "<writer's device name>", "n": "<writer's username, if any>", "x": "<item ciphertext, base64>"}}
+```
+
+- **The preview never reaches Apple or the server in the clear.** The server can't read the item; it
+  sends the device name (which it knows from the session) and the sealed item as stored, `x`, which
+  is left out when the payload would pass APNs' 4 KB limit. On the device a Notification Service
+  Extension opens `x` with the space key (only one matching the device's pin for that space),
+  replaces the body with `“Meeting at 3” copied on Roham's Mac` (or `sam shared “…”`; anything that
+  looks like a password or key reads "some text", an image "an image"), and stores a personal clip,
+  so Copies has it before the next sync (that sync applies it again; the cursor doesn't move). When
+  anything fails, the server's generic body stays.
+- `content-available` lets iOS wake the app in the background to sync (when it chooses to).
+- **Device names:** every client write puts its device name in the payload as `fromDevice`
+  (ignored unless `toDevice` matches the reader); the Mac names the device in its own notification
+  of copies from your other devices from it.
+
+**Server configuration**, all from the environment; with any of the first four missing nothing is sent:
+
+| Variable | Value |
+|---|---|
+| `APNS_KEY_ID` | The key's 10-character id |
+| `APNS_TEAM_ID` | `XWTH2647FF` |
+| `APNS_KEY_BASE64` | base64 of the `.p8` file (a PEM `-----BEGIN PRIVATE KEY-----`), on one line |
+| `APNS_TOPIC` | The app's bundle id, `at.softmaze.Clippy.ios` |
+| `APNS_ENV` | `production` (default) or `sandbox`, for tokens registered without `environment` |
+
+The key is an APNs authentication key (token-based, `.p8`), which works for both gateways; each
+token is sent to the gateway it was registered for (Debug builds: sandbox; TestFlight and the App
+Store: production). Tokens APNs reports as dead (`410`, `BadDeviceToken`, `Unregistered`) are
+removed.
 
 ### Blobs
 
@@ -679,6 +743,8 @@ RecoverySetup = {"id","method":"contacts|email","status":"pending|active|broken"
 - sign-up code hashes, who made and used each, and expiry
 - for about two minutes, auth attempt counts keyed by an HMAC of the IP or email
 - per item: category, `sortAt`, `updatedAt`, size, author, blob ids and sizes
+- per iOS session: its APNs device token; Apple sees, per push, the device token, the writer's device
+  or user name and the item's ciphertext (never its content)
 
 Request logs record method, URL and status only: no IPs or emails. Members see each other's
 username or email local part (`name`), never the email.
@@ -688,7 +754,7 @@ username or email local part (`name`), never the email.
 ## Client sync rules
 
 1. **State.** A local *sync meta* table holds `(localId, spaceId, category, fingerprint, remoteSeq, updatedAt)`. `fingerprint` is the SHA-256 of the canonical payload JSON last sent or received. Each space also has a `since` cursor.
-2. **Tick.** Triggered 3 s after a local store change (debounced), when the panel opens, on "Sync now", and when [`GET /v1/heads`](#heads) shows a change (polled every 2–10 s; at least every 5 minutes regardless). Against a server without heads, every 3/15/60 s (panel open / active / idle). One tick at a time.
+2. **Tick.** Triggered 0.3 s after a copy is captured, 3 s after any other local store change (debounced; a later edit never pushes a capture's tick back), when the panel opens, on "Sync now", and when [`GET /v1/heads`](#heads) shows a change (a waiting poll, or every 2–10 s against a server without `rev`; at least every 5 minutes regardless). Against a server without heads, every 3/15/60 s (panel open / active / idle). One tick at a time.
    1. Call `GET /v1/spaces` and unwrap any new space keys.
    2. For each space, pull before pushing.
 3. **Pull.** Page through `changes` and apply each item:

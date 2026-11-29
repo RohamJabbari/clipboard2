@@ -6,6 +6,7 @@ import { postgresChanges } from "./changes.js";
 import { gcsStorage } from "./services.js";
 import { migrateEmails, serverKeys } from "./keys.js";
 import { googleVerifier } from "./google.js";
+import { apnsConfig, apnsSender } from "./apns.js";
 
 const c = config();
 const l = limits();
@@ -18,6 +19,8 @@ const changes = await postgresChanges(pool, (error) => console.error("change fee
 
 // Cloud Run keeps blobs in a bucket; a self-hosted server keeps them on its own disk.
 const disk = c.blobDir ? diskStorage({ dir: c.blobDir, publicUrl: required("PUBLIC_URL", c.publicUrl), signingKey: required("BLOB_SIGNING_KEY", c.blobSigningKey), maxBytes: l.blobBytes }) : undefined;
+// Push to iOS devices only with an APNs key (PROTOCOL.md → Push); without one, nothing is sent.
+const apns = apnsConfig();
 const app = buildApp({
   pool,
   storage: disk?.storage ?? gcsStorage(c.bucket),
@@ -27,8 +30,10 @@ const app = buildApp({
   features: features(),
   google: googleVerifier({ clientIds: googleClientIds() }),
   changes,
+  push: apns && apnsSender(apns),
 });
 await disk?.routes(app);
+app.log.info(apns ? { push: "apns", environment: apns.environment } : { push: "off" }, "push notifications");
 if (applied.length) app.log.info({ applied }, "migrations applied");
 if (emails) app.log.info({ emails }, "emails encrypted");
 

@@ -25,7 +25,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Clipboard2 asks for Face ID before showing or copying a password.</string>
+	<string>Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Softmaze Solutions GmbH</string>
 	<key>UIApplicationSceneManifest</key>
@@ -33,6 +33,10 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
