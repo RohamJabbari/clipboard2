@@ -1,5 +1,8 @@
 import Foundation
 
+// Shared by the Mac and iOS apps: what a text clip is (a link, a colour, code, a credential…),
+// so both show the same icon and tint for it.
+
 /// What a text clip is, so its row gets a fitting icon and its preview fitting tools: a color
 /// gets a swatch, a link its address, JSON is formatted, a credential is hidden. Pure.
 nonisolated enum ClipContent: Equatable, Sendable {
@@ -49,7 +52,7 @@ nonisolated enum ClipContent: Equatable, Sendable {
             if isEmail(value) { return .email(value) }
         }
         if let first = value.first, let last = value.last, "{[".contains(first), "}]".contains(last),
-           value.count <= 200_000, let pretty = Transform.jsonPrettify.apply(value) {
+           value.count <= 200_000, let pretty = JSONFormatter.format(value, pretty: true) {
             return .json(pretty)
         }
         if isPhone(value) { return .phone(value) }
@@ -157,17 +160,67 @@ nonisolated struct RGBColor: Equatable, Sendable {
     static let black = RGBColor(red: 0, green: 0, blue: 0)
 }
 
-/// Rows ask for their content on every render; classifying once per content hash keeps that cheap.
-enum ClipContentCache {
-    private static var cache: [String: ClipContent] = [:]
+/// Reformats JSON without reordering keys or touching number formatting (JSONSerialization
+/// would do both), by re-emitting the token stream with new whitespace.
+nonisolated enum JSONFormatter {
+    static func format(_ input: String, pretty: Bool, indent: String = "  ") -> String? {
+        guard let data = input.data(using: .utf8),
+              (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) != nil
+        else { return nil }
 
-    static func content(of item: ClipItem) -> ClipContent {
-        guard item.kind.isTextual else { return .plain }
-        let key = item.contentHash.isEmpty ? item.id.uuidString : item.contentHash
-        if let cached = cache[key] { return cached }
-        let content = ClipContent.classify(item.text)
-        if cache.count > 2_000 { cache.removeAll() }
-        cache[key] = content
-        return content
+        let chars = Array(input)
+        var out = ""
+        out.reserveCapacity(chars.count)
+        var level = 0
+        var inString = false
+        var escaped = false
+        var i = 0
+
+        func newline() {
+            out.append("\n")
+            out.append(String(repeating: indent, count: max(0, level)))
+        }
+
+        while i < chars.count {
+            let c = chars[i]
+            if inString {
+                out.append(c)
+                if escaped { escaped = false }
+                else if c == "\\" { escaped = true }
+                else if c == "\"" { inString = false }
+                i += 1
+                continue
+            }
+            switch c {
+            case "\"":
+                inString = true
+                out.append(c)
+            case "{", "[":
+                var j = i + 1
+                while j < chars.count, chars[j].isWhitespace { j += 1 }
+                let closer: Character = c == "{" ? "}" : "]"
+                if j < chars.count, chars[j] == closer {
+                    out.append(c)
+                    out.append(closer)
+                    i = j + 1
+                    continue
+                }
+                out.append(c)
+                if pretty { level += 1; newline() }
+            case "}", "]":
+                if pretty { level -= 1; newline() }
+                out.append(c)
+            case ",":
+                out.append(c)
+                if pretty { newline() }
+            case ":":
+                out.append(c)
+                if pretty { out.append(" ") }
+            default:
+                if !c.isWhitespace { out.append(c) }
+            }
+            i += 1
+        }
+        return out
     }
 }

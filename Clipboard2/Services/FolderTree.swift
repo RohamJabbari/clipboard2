@@ -1,15 +1,5 @@
 import Foundation
 
-/// A folder row's caption: "3 folders · 12 items", leaving out a zero part.
-nonisolated enum FolderCaption {
-    static func text(folders: Int, items: Int) -> String {
-        var parts: [String] = []
-        if folders > 0 { parts.append(folders == 1 ? "1 folder" : "\(folders) folders") }
-        if items > 0 { parts.append(items == 1 ? "1 item" : "\(items) items") }
-        return parts.isEmpty ? "Empty folder" : parts.joined(separator: " · ")
-    }
-}
-
 /// The folders of one space as a tree (docs/features/nested-folders.md). A folder's stored
 /// parent counts only when it's a folder of the same space and walking up from the folder
 /// neither meets the folder again nor goes deeper than `maxDepth` levels; otherwise the folder
