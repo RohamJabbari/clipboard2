@@ -17,6 +17,20 @@ Build in phases; each phase ships on its own:
 - **Email codes:** phase 4.
 - **Personal info cards:** phase 2.
 
+### Touch ID (1.13.x)
+`SecretAccess` (Clipboard2/Services/SecretAccess.swift) decides when secrets ask:
+- **Opening Auth** (the chip, or reopening the panel on it) asks once. Until it's answered the list
+  shows only "Auth Is Locked" with Unlock; cancelling keeps it locked. While Auth stays open,
+  showing and copying passwords, secrets and codes ask nothing more. Leaving it (another chip, or
+  closing the panel) locks it; coming back asks again.
+- **Shortcut pastes** (slot shortcuts, the panel's Return and ⌘C on a secret, filling a password,
+  the services menu) ask at most every 10 minutes: after one was allowed, the next ones paste
+  without asking until 10 minutes have passed.
+- Everything else (editing, sharing, sending) keeps the unlock window from Settings. Leave Unlocked
+  For… covers all of it; sleep, screen lock and Lock Now end Auth and the shortcut window.
+
+The iPhone does the same for its Auth tab (docs/features/ios.md → Auth lock).
+
 ### Sources
 - Everything is grouped by **source**: the registrable domain (`accounts.google.com` and `mail.google.com` → `google.com`). Use the public suffix list, bundled.
 - A source row shows its icon (the site's favicon, fetched once and cached; otherwise its first letter) and name, with its items beneath:

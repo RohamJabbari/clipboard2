@@ -122,13 +122,15 @@ struct AuthGroupingTests {
         #expect(!otpText.contains("JBSWY3DPEHPK3PXP"))
     }
 
-    @Test func authSearchInThePanelNeverMatchesValues() throws {
+    @Test func authSearchInThePanelNeverMatchesValues() async throws {
         let env = AppEnvironment.shared
         let ref = try #require(env.secrets.add(name: "Clipboard2 search test", value: "zqxjvalue", username: "searcher",
                                                urls: ["search-test.example"]))
         defer { env.secrets.delete(ref) }
         let model = PanelViewModel(env: env)
         model.filter = .auth
+        await env.secrets.openAuth()   // Auth asks on the way in (answered yes in tests)
+        model.refresh()
         model.query = "zqxjvalue"
         model.refresh()
         #expect(!model.entries.contains { $0.id == "k-" + ref.id })

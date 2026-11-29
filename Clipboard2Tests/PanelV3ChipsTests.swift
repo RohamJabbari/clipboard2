@@ -86,7 +86,7 @@ struct PanelV3ChipTests {
         model.query = ""
     }
 
-    @Test func authListsYourAndYourGroupsSecretsNeverAContactsOrClips() throws {
+    @Test func authListsYourAndYourGroupsSecretsNeverAContactsOrClips() async throws {
         let tag = UUID().uuidString
         let group = SyncGroup(id: "group-\(tag)", name: "Team", isOwner: true, memberCount: 2)
         let contact = SyncContact(id: "contact-\(tag)", name: "sam", uid: "u-sam")
@@ -101,6 +101,8 @@ struct PanelV3ChipTests {
             env.store.delete(clip)
         }
         model.filter = .auth
+        await env.secrets.openAuth()   // Auth asks on the way in (answered yes in tests)
+        model.refresh()
         #expect(model.isAuthView && !model.isSavedView)
         let listed = model.authList().secrets.map(\.id)
         #expect(listed.contains(mine.id) && listed.contains(groups.id) && !listed.contains(contacts.id))

@@ -196,6 +196,17 @@ struct QuickPanelView: View {
         Group {
             if model.showsPeople {
                 PeopleListView(model: model)
+            } else if model.isAuthLocked {
+                ContentUnavailableView {
+                    Label("Auth Is Locked", systemImage: "lock.fill")
+                } description: {
+                    Text("Unlock with Touch ID or your password to see passwords, secrets and codes. Leaving Auth locks it again.")
+                } actions: {
+                    Button("Unlock") { model.unlockAuth() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+                .pinnedEmptyState()
             } else if model.entries.isEmpty && model.isSavedView && model.query.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing Saved Yet", systemImage: "bookmark")
