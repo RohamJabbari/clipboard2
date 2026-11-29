@@ -174,7 +174,7 @@ struct SignInView: View {
             approval = request
             let session = try await model.passwordless.waitForApproval(request)
             approval = nil
-            await model.finishSignIn(session)
+            model.finishSignIn(session)
             dismiss()
         } catch {
             approval = nil

@@ -12,9 +12,11 @@ same repo and xcodegen project.
 | Copies (history), Saved (folders), Auth (read + copy), Settings | Done |
 | Sign-in with email and password, sign-in screen behind a passwordless protocol | Done (passwordless is a stub) |
 | Sync: personal space (clips, folders, secrets), authenticator spaces, shared codes | Done, push of clips only |
-| Share extension "Share to Clipboard2" (text, links, images, files; optional Save with label and folder) | Done |
+| Share extension "Share to Clipboard2" (text, links, images, files; previews; Save with label and a searchable personal or group folder; Send To contacts and groups) | Done |
+| First sync after sign-in on its own screen with a progress bar and percentage | Done |
+| Send To… on a clip (contacts and groups, searchable) | Done |
 | SMS codes: "Save Sign-in Code" App Intent + Settings → Set up SMS codes | Done |
-| Groups, contacts, snippets, editing passwords and authenticators, AutoFill | Next |
+| Showing group and contact items (Inbox), snippets, editing passwords and authenticators, AutoFill | Next |
 
 ## Layout
 
@@ -53,7 +55,17 @@ SwiftData models, `AuthSource.of(SecretRef)`, `CodeBatch.make(for: Authenticator
 ### Sync (`iOS/Shared/MobileSync.swift`)
 Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/payloads:
 - Pulls the personal space and every authenticator space (`changes` paging, `resetRequired`
-  restart with `full=1`), then `GET /v1/shared-codes`.
+  restart with `full=1`), then `GET /v1/shared-codes`. Each page is applied with one store write.
+- Groups: only their folders are kept (for Save into a group's folder); their clips and secrets
+  aren't shown on iOS yet. Groups and contacts (`direct` spaces) are stored with their names (a
+  group's decrypted, a contact's the other member's) and your Send access, for Save and Send To. A
+  group or contact whose key doesn't open is skipped without stopping the sync; one that went away
+  takes its local data along.
+- **Sending** (Send To, Save into a group) stores a copy with a new id in that space, made like the
+  Mac's share copy: a contact gets it without your label, a group keeps label and Save (at its top
+  level, or in the chosen group folder). Images and files are copied and uploaded again, since blobs
+  are sealed per space. Once uploaded, the copy leaves this device; a copy refused for good (no Send
+  access, quota) is reported ("Couldn't send to …") and dropped.
 - Applies upserts last-write-wins on `updatedAt`; rejects payloads whose `rev` doesn't match
   `updatedAt`; `user` tombstones delete; `trimmed` ones stop tracking a personal history item.
 - Space keys are pinned (SHA-256 per space id, like the Mac's `spaceKeyPins`): a swapped key is refused.
@@ -67,7 +79,18 @@ Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/p
 
 ### Sign-in
 `PasswordSignIn` is the existing flow (prelogin → PBKDF2 → login → unwrap AK and identity key), with
-the same KDF safety checks as the Mac. The screen also shows **Approve on My Mac Instead**, wired to
+the same KDF safety checks as the Mac. Sessions are registered with `platform: "ios"`
+(`SyncConfig.platform`; the Mac sends `macos`).
+
+Sign-in finishes as soon as the keys are unlocked. When nothing was synced on this device yet, the
+app then shows the **first sync** on its own screen: a progress bar with a percentage and what it's
+doing ("Downloading items… 340", "Loading previews 12 of 60"). `SyncProgress` estimates it: 5 %
+connecting, 75 % items, 15 % previews, 5 % shared codes and push. The server doesn't count items, so
+each space is measured by its `seq` range from the cursor to its head (`GET /v1/heads`, fetched only
+for this sync); without heads every page counts as half of what's left. The bar never goes back
+(not on a space reset, not on Try Again) and reaches 100 % only when everything is done. An error
+shows with **Try Again** and **Skip for Now** (later syncs carry on from the cursors). Thumbnails
+download six at a time. The screen also shows **Approve on My Mac Instead**, wired to
 the `PasswordlessSignIn` protocol (`begin` → `ApprovalRequest` with a match code → `waitForApproval`
 → `MobileSession`). `PasswordlessSignInStub` reports it unavailable, so the button is disabled with a
 "Coming soon" note. When docs/features/passwordless.md lands, implement the protocol and pass it to
@@ -75,10 +98,24 @@ the `PasswordlessSignIn` protocol (`begin` → `ApprovalRequest` with a match co
 
 ### Share extension
 Activates for text, one web URL, up to 10 images/movies/files. Each text, link or image becomes one
-clip; files together become one file clip (at most 10, each ≤ 100 MB sealed). Options: **Save**, a
-label and a Saved folder. The clip is written to the shared store first, then pushed directly
-(up to 15 s); anything unfinished is pushed by the app next time. Signed out, clips stay on the
-device and join the personal space at sign-in. Folders (directories) aren't supported yet.
+clip; files together become one file clip (at most 10, each ≤ 100 MB sealed). The clip is written
+to the shared store first, then pushed directly (up to 15 s); anything unfinished is pushed by the
+app next time. Signed out, clips stay on the device and join the personal space at sign-in.
+Folders (directories) aren't supported yet.
+
+- **Preview:** one page per text, link, image and file, swiped like a photo carousel with page dots
+  and "2 of 5". Images and documents show real thumbnails (ImageIO for images, QuickLook thumbnails
+  for documents, so a PDF shows its first page), downsampled to the size shown to stay inside the
+  extension's ~120 MB. Tapping one opens QuickLook: every page, pinch zoom, swipe between files.
+- **Save:** a label and a **Location**, a searchable list (`SaveDestinationPicker`) of the personal
+  Saved and its folders, and of each group you may send to and its folders, shown by path
+  ("Family ▸ Recipes"). Every word typed must match a part of the path. Saving into a group stores
+  the item in that group's space (in that folder); your own copy goes to Copies.
+- **Send To** (signed in): contacts and groups with a search field (`SendTargetPicker`), several at
+  once; each gets a copy (see Sync → Sending). The button reads **Send** then. A copy refused by the
+  server keeps the sheet open with the reason.
+
+The app offers the same picker as **Send To…** in a clip's context menu.
 
 ### SMS codes
 iOS apps can't read text messages. Instead:
@@ -148,6 +185,15 @@ and isn't needed because the action ships with the app. So:
   everyday words; abbreviations; the code store's expiry, de-duplication and learning a sender.
 - `MobileSyncTests`: pulling sealed items, rollback and `rev` checks, last-write-wins against a
   local change, tombstones, merging duplicates, delete tombstones, password unlock, space-key pins.
+- `SyncProgressTests`: seq-range estimates with and without heads, resuming from a cursor, never
+  going backwards (resets, low estimates), previews, 100 % only when done.
+- `DestinationsTests`: folder paths (nesting, unknown parents, cycles, depth), Save destinations
+  and their search, send targets and their search, where each copy goes (Copies, personal folder,
+  group folder, contacts, groups, no Send access, one copy per space), naming groups and contacts,
+  the `ios` platform.
+- `SendingTests`: one clip per placement, copied files, copies without blobs and per-write fields,
+  refused copies reported and dropped, groups giving only their folders, gone groups, a group with
+  a changed key skipped.
 
 Not covered by automated tests: the network round trip against a real server, the share extension
 UI and the Shortcuts automation itself (manual, below).
@@ -157,7 +203,7 @@ UI and the Shortcuts automation itself (manual, below).
 1. Passwordless sign-in: implement `PasswordlessSignIn` once the protocol lands.
 2. Sync SMS codes to the user's Macs (sealed like shared codes, short-lived) so a text on the phone
    fills on the Mac. This is where SMS codes pay off; it needs a protocol addition.
-3. Groups and contacts (spaces, Inbox, send to device), snippets.
+3. Showing group items and a contact Inbox (sending works), send to device, snippets.
 4. Editing passwords and authenticators, adding authenticators by QR code.
 5. AutoFill credential provider extension for passwords and one-time codes.
 6. Background refresh (`BGAppRefreshTask`) and push notifications instead of polling.
@@ -169,6 +215,11 @@ UI and the Shortcuts automation itself (manual, below).
 1. `make ios-build`, run on a Simulator or device, sign in with a sync account → Copies/Saved/Auth fill.
 2. Copy text on the Mac → it appears in Copies within ~20 s while the app is open; tap → pasted on iPhone.
 3. Share a Safari link, a photo and a PDF to Clipboard2 (Save on, label, folder) → on the Mac in Saved.
-4. Auth: authenticator codes tick; tap a password → Face ID → "Password copied" (expires in 90 s).
-5. Settings → Set up SMS codes → follow the steps; send yourself "G-123456 is your Google
+   Share three photos and a PDF: swipe through the previews ("1 of 4"), tap the PDF → all pages, zoom.
+   Save → Location → search a group's folder → on the Mac in that group's folder. Send To a contact
+   and a group → in the contact's Inbox and in the group on the Mac.
+4. Sign in on a fresh install → the sheet closes at once and the first-sync screen counts up to
+   100 %; turn on Airplane Mode midway → the error with Try Again.
+5. Auth: authenticator codes tick; tap a password → Face ID → "Password copied" (expires in 90 s).
+6. Settings → Set up SMS codes → follow the steps; send yourself "G-123456 is your Google
    verification code" → Auth shows it under google.com for 10 minutes.

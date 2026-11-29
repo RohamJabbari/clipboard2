@@ -73,6 +73,8 @@ nonisolated struct MobileState: Codable, Equatable, Sendable {
     var cursors: [String: Int64] = [:]
     var deletes: [PendingDelete] = []
     var lastSync: Date?
+    /// Groups and contacts, for Save and Send to (names decrypted by sync).
+    var spaces: [MobileSpace] = []
 
     init() {}
 
@@ -83,7 +85,10 @@ nonisolated struct MobileState: Codable, Equatable, Sendable {
         cursors = try c.decodeIfPresent([String: Int64].self, forKey: .cursors) ?? [:]
         deletes = try c.decodeIfPresent([PendingDelete].self, forKey: .deletes) ?? []
         lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
+        spaces = try c.decodeIfPresent([MobileSpace].self, forKey: .spaces) ?? []
     }
+
+    func space(_ id: String) -> MobileSpace? { spaces.first { $0.id == id } }
 
     func clip(_ id: String) -> MobileClip? { clips.first { $0.id == id } }
 
@@ -104,12 +109,16 @@ nonisolated struct MobileState: Codable, Equatable, Sendable {
 
     /// Everything of one space (sign-out, or a space that went away).
     mutating func removeSpace(_ spaceId: String) {
+        spaces.removeAll { $0.id == spaceId }
         for clip in clips where clip.spaceId == spaceId { MobileStore.deleteFiles(of: clip) }
         clips.removeAll { $0.spaceId == spaceId }
         folders.removeAll { $0.spaceId == spaceId }
         deletes.removeAll { $0.spaceId == spaceId }
         cursors[spaceId] = nil
     }
+
+    /// Where clips made while signed out wait; they move into the personal space at sign-in.
+    static let localSpaceId = "local"
 
     /// Local history beyond this is dropped, oldest first (saved clips are kept).
     static let localHistoryLimit = 1000

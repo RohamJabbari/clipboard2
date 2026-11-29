@@ -2,8 +2,9 @@ import Foundation
 
 /// The iOS sync client (PROTOCOL.md → Client sync rules), on the shared `SyncAPI`, `SyncCrypto`
 /// and payloads. Smaller than the Mac engine on purpose: it pulls the personal and authenticator
-/// spaces and shared codes, and pushes clips made or changed on this device. Groups, contacts,
-/// snippets and editing secrets are Mac and Windows only for now (docs/features/ios.md → Next).
+/// spaces, the folders of groups (for Save) and shared codes, and pushes clips made or changed on
+/// this device, including copies sent to groups and contacts. Group and contact items aren't shown
+/// on iOS yet, so a sent copy leaves this device once it's uploaded (docs/features/ios.md → Next).
 final class MobileSync {
     let store: MobileStore
     let vault: MobileVault?
@@ -12,9 +13,16 @@ final class MobileSync {
     private let saveSession: (MobileSession) -> Void
     /// Space keys unwrapped this run, by space id.
     private var spaceKeys: [String: Data] = [:]
+    /// Groups: only their folders are kept here (for Save into a group's folder).
+    private(set) var groupSpaces: Set<String> = []
     var onSessionChange: ((MobileSession) -> Void)?
+    /// Set for the first sync after sign-in: heads are fetched to estimate it, and every step reports.
+    var onProgress: ((SyncProgress) -> Void)?
+    private var progress = SyncProgress()
 
     static let thumbnailsPerSync = 60
+    /// Thumbnails downloaded at the same time.
+    static let parallelDownloads = 6
 
     init(session: MobileSession, store: MobileStore, vault: MobileVault?,
          makeAPI: @escaping (String) -> any SyncService = MobileSync.liveAPI,
@@ -32,35 +40,52 @@ final class MobileSync {
 
     private var api: any SyncService { makeAPI(session.token) }
 
+    private func report(_ change: (inout SyncProgress) -> Void) {
+        guard let onProgress else { return }
+        change(&progress)
+        onProgress(progress)
+    }
+
     // MARK: Runs
 
     /// Pull, then push. The app's "Sync now", launch and foreground.
     func sync() async throws {
         do {
-            let spaces = try await api.spaces()
-            let wanted = spaces.filter { $0.isPersonal || $0.kind == "authenticator" }
-            for space in wanted {
-                let key = try spaceKey(for: space)
-                try await pull(spaceId: space.id, itemKey: SyncCrypto.itemKey(spaceKey: key))
+            progress = SyncProgress()
+            let spaces = try unlockSpaces(try await api.spaces())
+            let pulled = spaces.filter { !$0.isDirect }
+            if onProgress != nil {
+                let heads = try? await api.heads().heads
+                let cursors = Dictionary(pulled.map { ($0.id, store.state.cursors[$0.id] ?? 0) }, uniquingKeysWith: { a, _ in a })
+                report { $0.begin(cursors: cursors, heads: heads) }
             }
-            removeGoneAuthenticators(keeping: Set(wanted.map(\.id)))
+            for space in pulled {
+                guard let key = itemKey(space.id) else { continue }
+                try await pull(spaceId: space.id, itemKey: key)
+            }
+            removeGoneAuthenticators(keeping: Set(pulled.filter { $0.kind == "authenticator" }.map(\.id)))
+            await fetchThumbnails()
+            report { $0.beginFinishing() }
             try await pullSharedCodes()
             try await push()
-            await fetchThumbnails()
             store.update { $0.lastSync = .now }
+            report { $0.finish() }
         } catch let error as SyncAPIError where error.code == "unauthenticated" {
             expire()
             throw error
         }
     }
 
-    /// Only this device's changes to the personal space: the share extension.
-    func pushPersonal() async throws {
+    /// Only what waits to be pushed (the share extension): unlocks just the spaces it goes to.
+    func pushPending() async throws {
         do {
-            if spaceKeys[session.personalSpaceId] == nil {
-                let spaces = try await api.spaces()
-                guard let personal = spaces.first(where: { $0.id == session.personalSpaceId }) else { return }
-                _ = try spaceKey(for: personal)
+            let state = store.state
+            let needed = Set(state.clips.filter(\.needsPush).map(\.spaceId) + state.deletes.map(\.spaceId))
+                .filter { spaceKeys[$0] == nil }
+            if !needed.isEmpty {
+                for space in try await api.spaces() where needed.contains(space.id) {
+                    _ = try? spaceKey(for: space)
+                }
             }
             try await push()
         } catch let error as SyncAPIError where error.code == "unauthenticated" {
@@ -75,7 +100,32 @@ final class MobileSync {
         onSessionChange?(session)
     }
 
-    // MARK: Keys
+    // MARK: Spaces and keys
+
+    /// The spaces this client uses, with their keys unwrapped and pinned. A group or contact whose
+    /// key doesn't open (or changed) is left out rather than stopping the whole sync. Groups and
+    /// contacts are stored for Save and Send to; ones that went away take their local data along.
+    func unlockSpaces(_ spaces: [RemoteSpace]) throws -> [RemoteSpace] {
+        var unlocked: [RemoteSpace] = []
+        for space in spaces where ["personal", "authenticator", "group", "direct"].contains(space.kind) {
+            do {
+                _ = try spaceKey(for: space)
+                unlocked.append(space)
+            } catch where !space.isPersonal {
+                Log.sync.error("Skipping space \(space.id, privacy: .public): its key doesn't open")
+            }
+        }
+        groupSpaces = Set(unlocked.filter { $0.kind == "group" }.map(\.id))
+        let reachable = unlocked.compactMap { MobileSpace.make($0, uid: session.uid, spaceKey: spaceKeys[$0.id]) }
+        if store.state.spaces != reachable {
+            let ids = Set(reachable.map(\.id))
+            store.update { state in
+                for gone in state.spaces where !ids.contains(gone.id) { state.removeSpace(gone.id) }
+                state.spaces = reachable
+            }
+        }
+        return unlocked
+    }
 
     /// Unwraps a space key and pins it: the same space must always come with the same key.
     func spaceKey(for space: RemoteSpace) throws -> Data {
@@ -112,81 +162,98 @@ final class MobileSync {
                 // Past the purge horizon: walk the space from the start again.
                 since = 0
                 full = true
+                report { $0.restart(spaceId: spaceId) }
                 continue
             }
-            for item in page.items { apply(item, spaceId: spaceId, itemKey: itemKey) }
             since = max(since, page.nextSince)
+            apply(page.items, spaceId: spaceId, itemKey: itemKey, cursor: since)
             let cursor = since
-            store.update { $0.cursors[spaceId] = cursor }
+            report { $0.page(spaceId: spaceId, items: page.items.count, nextSince: cursor, hasMore: page.hasMore) }
             if !page.hasMore { break }
         }
     }
 
-    /// One remote item into the store or the vault: newer upserts replace, `user` tombstones
-    /// delete, `trimmed` ones stop tracking a personal history item.
+    /// One remote item into the store or the vault.
     func apply(_ remote: RemoteItem, spaceId: String, itemKey: Data, now: Date = .now) {
+        apply([remote], spaceId: spaceId, itemKey: itemKey, now: now)
+    }
+
+    /// A page of remote items into the store and the vault, one write each (with the space's new
+    /// cursor, if given): newer upserts replace, `user` tombstones delete, `trimmed` ones stop
+    /// tracking a personal history item. Groups contribute their folders only.
+    func apply(_ remotes: [RemoteItem], spaceId: String, itemKey: Data, cursor: Int64? = nil, now: Date = .now) {
         let isPersonal = spaceId == session.personalSpaceId
-        if let deleted = remote.deleted {
-            store.update { state in
-                if deleted == "trimmed", isPersonal, let index = state.clips.firstIndex(where: { $0.id == remote.id }) {
-                    state.clips[index].trimmed = true
-                    state.clips[index].fingerprint = nil
-                } else {
-                    state.remove(remote.id)
+        let foldersOnly = groupSpaces.contains(spaceId)
+        let opened: [(remote: RemoteItem, payload: SyncPayload?)] = remotes.map { remote in
+            (remote, remote.deleted == nil ? open(remote, spaceId: spaceId, itemKey: itemKey) : nil)
+        }
+        let arrived = now.syncMillis
+        store.update { state in
+            for (remote, payload) in opened {
+                if let deleted = remote.deleted {
+                    if deleted == "trimmed", isPersonal, let index = state.clips.firstIndex(where: { $0.id == remote.id }) {
+                        state.clips[index].trimmed = true
+                        state.clips[index].fingerprint = nil
+                    } else {
+                        state.remove(remote.id)
+                    }
+                    continue
+                }
+                switch payload {
+                case .clip(var clip)? where !foldersOnly:
+                    clip.createdAt = min(clip.createdAt, arrived)
+                    clip.lastCopiedAt = min(clip.lastCopiedAt, arrived)
+                    let previous = state.clip(remote.id)
+                    // Last write wins: a newer local version (pushed or not) stays.
+                    if let previous, previous.updatedAt > remote.updatedAt { continue }
+                    state.upsert(MobileClip(id: remote.id, spaceId: spaceId, payload: clip, updatedAt: remote.updatedAt,
+                                            fingerprint: try? payload?.fingerprint(), needsPush: false,
+                                            authorUid: remote.authorUid,
+                                            localImage: previous?.localImage, localThumb: previous?.localThumb))
+                case .folder(let folder)?:
+                    if let local = state.folders.first(where: { $0.id == remote.id }), local.updatedAt > remote.updatedAt { continue }
+                    state.upsert(MobileFolder(id: remote.id, spaceId: spaceId, payload: folder, updatedAt: remote.updatedAt))
+                default:
+                    break
                 }
             }
-            vault?.update { vault in
-                vault.secrets.removeAll { $0.id == remote.id }
-                vault.otps.removeAll { $0.id == remote.id }
-            }
-            return
+            if let cursor { state.cursors[spaceId] = cursor }
         }
-        guard let ciphertext = remote.ciphertext, let category = SyncCategory(rawValue: remote.category) else { return }
-        let payload: SyncPayload
+        guard let vault, !foldersOnly else { return }
+        vault.update { vault in
+            for (remote, payload) in opened {
+                switch payload {
+                case nil where remote.deleted != nil:
+                    vault.secrets.removeAll { $0.id == remote.id }
+                    vault.otps.removeAll { $0.id == remote.id }
+                case .secret(let secret)?:
+                    vault.secrets.removeAll { $0.id == remote.id }
+                    vault.secrets.append(MobileSecret(id: remote.id, spaceId: spaceId, payload: secret))
+                case .otp(let otp)?:
+                    vault.otps.removeAll { $0.id == remote.id }
+                    vault.otps.append(MobileOTP(id: remote.id, spaceId: spaceId, payload: otp))
+                default:
+                    // Snippets expand as you type on the Mac and origins (Mac 1.13) are edited
+                    // there; nothing to show on iOS yet.
+                    break
+                }
+            }
+        }
+    }
+
+    /// Decrypts an item; nil when it doesn't open or its `rev` doesn't match the server's
+    /// `updatedAt` (rollback protection).
+    private func open(_ remote: RemoteItem, spaceId: String, itemKey: Data) -> SyncPayload? {
+        guard let ciphertext = remote.ciphertext, let category = SyncCategory(rawValue: remote.category) else { return nil }
         do {
             let plaintext = try SyncCrypto.open(ciphertext, key: itemKey,
                                                 aad: SyncCrypto.AAD.item(spaceId: spaceId, itemId: remote.id, category: category.rawValue))
-            payload = try SyncPayload.decode(plaintext)
+            let payload = try SyncPayload.decode(plaintext)
+            if let rev = payload.rev, rev != remote.updatedAt { return nil }
+            return payload
         } catch {
             Log.sync.error("Can't open item \(remote.id, privacy: .public): \(String(describing: error), privacy: .public)")
-            return
-        }
-        // The writer's `rev` must match the server's `updatedAt` (rollback protection).
-        if let rev = payload.rev, rev != remote.updatedAt { return }
-        let fingerprint = try? payload.fingerprint()
-        let arrived = now.syncMillis
-
-        switch payload {
-        case .clip(var clip):
-            clip.createdAt = min(clip.createdAt, arrived)
-            clip.lastCopiedAt = min(clip.lastCopiedAt, arrived)
-            store.update { state in
-                // Last write wins: a newer local version (pushed or not) stays.
-                if let local = state.clip(remote.id), local.updatedAt > remote.updatedAt { return }
-                let previous = state.clip(remote.id)
-                state.upsert(MobileClip(id: remote.id, spaceId: spaceId, payload: clip, updatedAt: remote.updatedAt,
-                                        fingerprint: fingerprint, needsPush: false, authorUid: remote.authorUid,
-                                        localImage: previous?.localImage, localThumb: previous?.localThumb))
-            }
-        case .folder(let folder):
-            store.update { state in
-                if let local = state.folders.first(where: { $0.id == remote.id }), local.updatedAt > remote.updatedAt { return }
-                state.upsert(MobileFolder(id: remote.id, spaceId: spaceId, payload: folder, updatedAt: remote.updatedAt))
-            }
-        case .secret(let secret):
-            vault?.update { vault in
-                vault.secrets.removeAll { $0.id == remote.id }
-                vault.secrets.append(MobileSecret(id: remote.id, spaceId: spaceId, payload: secret))
-            }
-        case .otp(let otp):
-            vault?.update { vault in
-                vault.otps.removeAll { $0.id == remote.id }
-                vault.otps.append(MobileOTP(id: remote.id, spaceId: spaceId, payload: otp))
-            }
-        case .snippet:
-            break   // Snippets expand as you type on the Mac; nothing to show on iOS yet.
-        case .origin:
-            break   // Sites edited by hand (Mac 1.13); iOS still groups Auth by website.
+            return nil
         }
     }
 
@@ -276,6 +343,11 @@ final class MobileSync {
         let outcome = try await api.putItem(spaceId: clip.spaceId, itemId: clip.id,
                                             ItemUpload(category: category.rawValue, sortAt: payload.lastCopiedAt,
                                                        updatedAt: updatedAt, ciphertext: ciphertext, blobIds: payload.blobIds))
+        // A copy sent to a group or contact lives there now; this device doesn't show those yet.
+        if clip.spaceId != session.personalSpaceId {
+            store.update { $0.remove(clip.id) }
+            return
+        }
         switch outcome {
         case .saved(_, let trimmed):
             // Uploaded files keep their bytes here, renamed to their blob ids.
@@ -330,17 +402,28 @@ final class MobileSync {
 
     // MARK: Blobs
 
-    /// Thumbnails of the newest image clips that don't have one here yet.
+    /// Thumbnails of the newest image clips that don't have one here yet, a few at a time.
     private func fetchThumbnails() async {
         let missing = store.state.clips
-            .filter { $0.kind == .image && $0.payload.thumbBlob != nil && $0.thumbnailFile == nil }
+            .filter { $0.spaceId == session.personalSpaceId && $0.kind == .image && $0.payload.thumbBlob != nil && $0.thumbnailFile == nil }
             .sorted { $0.payload.lastCopiedAt > $1.payload.lastCopiedAt }
             .prefix(Self.thumbnailsPerSync)
-        for clip in missing {
-            guard let blob = clip.payload.thumbBlob else { continue }
-            _ = try? await downloadBlob(blob, spaceId: clip.spaceId)
+            .compactMap { clip in clip.payload.thumbBlob.map { (blob: $0, spaceId: clip.spaceId) } }
+        report { $0.beginPreviews(total: missing.count) }
+        guard !missing.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            var queue = missing.makeIterator()
+            func next() {
+                guard let thumb = queue.next() else { return }
+                group.addTask { _ = try? await self.downloadBlob(thumb.blob, spaceId: thumb.spaceId) }
+            }
+            for _ in 0..<Self.parallelDownloads { next() }
+            for await _ in group {
+                report { $0.previewDone() }
+                next()
+            }
         }
-        if !missing.isEmpty { store.reload() }
+        store.reload()
     }
 
     /// A blob's plaintext, cached in `blobsDirectory` under its id.

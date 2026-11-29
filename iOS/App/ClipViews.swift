@@ -157,6 +157,7 @@ struct FolderList: View {
 struct ClipRow: View {
     @Environment(AppModel.self) private var model
     let clip: MobileClip
+    @State private var sending = false
 
     var body: some View {
         Button {
@@ -188,6 +189,9 @@ struct ClipRow: View {
             if clip.kind.isTextual, let text = clip.payload.text {
                 ShareLink(item: text)
             }
+            if model.isSignedIn && !model.needsPassword {
+                Button("Send To…", systemImage: "paperplane") { sending = true }
+            }
             Button(clip.isSaved ? "Unsave" : "Save", systemImage: clip.isSaved ? "bookmark.slash" : "bookmark") {
                 model.store.setSaved(clip.id, !clip.isSaved)
                 Task { await model.syncNow() }
@@ -197,6 +201,7 @@ struct ClipRow: View {
                 Task { await model.syncNow() }
             }
         }
+        .sheet(isPresented: $sending) { SendSheet(clip: clip) }
     }
 
     @ViewBuilder private var thumbnail: some View {
@@ -212,6 +217,51 @@ struct ClipRow: View {
                 .foregroundStyle(.secondary)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
         }
+    }
+}
+
+/// Send To… on a clip: pick contacts and groups (searchable), then send a copy to each.
+struct SendSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let clip: MobileClip
+    @State private var selection: Set<String> = []
+    @State private var working = false
+
+    var body: some View {
+        let targets = model.sendTargets
+        NavigationStack {
+            SendTargetPicker(targets: targets, selection: $selection)
+                .safeAreaInset(edge: .top) {
+                    Text(clip.title)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.vertical, 6)
+                        .background(.bar)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        if working {
+                            ProgressView()
+                        } else {
+                            Button("Send") {
+                                working = true
+                                Task {
+                                    await model.send(clip, to: targets.filter { selection.contains($0.id) })
+                                    working = false
+                                    dismiss()
+                                }
+                            }
+                            .disabled(selection.isEmpty)
+                        }
+                    }
+                }
+        }
+        .interactiveDismissDisabled(working)
     }
 }
 

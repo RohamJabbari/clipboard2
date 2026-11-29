@@ -25,6 +25,24 @@ struct RootView: View {
     @State private var showSignIn = false
 
     var body: some View {
+        Group {
+            if let firstSync = model.firstSync {
+                FirstSyncView(state: firstSync)
+                    .transition(.opacity)
+            } else {
+                tabs.transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: model.firstSync == nil)
+        .sheet(isPresented: $showSignIn) {
+            SignInView()
+        }
+        .onAppear {
+            if !model.isSignedIn || model.needsPassword { showSignIn = true }
+        }
+    }
+
+    private var tabs: some View {
         TabView {
             CopiesView(showSignIn: $showSignIn)
                 .tabItem { Label("Copies", systemImage: "doc.on.clipboard") }
@@ -47,11 +65,5 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: model.notice)
-        .sheet(isPresented: $showSignIn) {
-            SignInView()
-        }
-        .onAppear {
-            if !model.isSignedIn || model.needsPassword { showSignIn = true }
-        }
     }
 }

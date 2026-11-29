@@ -68,19 +68,8 @@ nonisolated enum ClipImporter {
             let regular = urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
                 .prefix(SyncConfig.maxFilesPerItem)
             guard !regular.isEmpty else { throw ClipImporterError.noFiles }
+            let files = try storeFiles(Array(regular), id: id)
             let folder = SharedContainer.filesDirectory.appending(path: id, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var files: [LocalFile] = []
-            var used = Set<String>()
-            for url in regular {
-                var name = url.lastPathComponent
-                while !used.insert(name.lowercased()).inserted { name = "1 " + name }
-                let destination = folder.appending(path: name)
-                try? FileManager.default.removeItem(at: destination)
-                try FileManager.default.copyItem(at: url, to: destination)
-                let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                files.append(LocalFile(name: name, path: "\(id)/\(name)", size: size))
-            }
             let names = files.map(\.name)
             var payload = ClipPayload(kind: ClipKind.file.rawValue, text: names.joined(separator: "\n"),
                                       preview: names.count == 1 ? names[0] : "\(names.count) files: " + names.joined(separator: ", "),
@@ -93,6 +82,66 @@ nonisolated enum ClipImporter {
         apply(options, to: &clip.payload, now: now)
         clip.needsPush = true
         return clip
+    }
+
+    /// Copies files into `Files/<id>/`, under their names (a repeated name gets a "1 " in front).
+    private static func storeFiles(_ urls: [URL], id: String) throws -> [LocalFile] {
+        let folder = SharedContainer.filesDirectory.appending(path: id, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var files: [LocalFile] = []
+        var used = Set<String>()
+        for url in urls.prefix(SyncConfig.maxFilesPerItem) {
+            var name = url.lastPathComponent
+            while !used.insert(name.lowercased()).inserted { name = "1 " + name }
+            let destination = folder.appending(path: name)
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.copyItem(at: url, to: destination)
+            let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            files.append(LocalFile(name: name, path: "\(id)/\(name)", size: size))
+        }
+        return files
+    }
+
+    /// A copy of a clip for another space (Send to, Save into a group), like the Mac's share copy:
+    /// a new id and the same content, filed by `options`. Blobs are sealed per space, so the copy
+    /// gets its own image, thumbnail and files to upload again.
+    static func copy(_ clip: MobileClip, toSpace spaceId: String, options: SaveOptions, sources: ClipSources,
+                     now: Date = .now, id: String = SyncCrypto.newID()) throws -> MobileClip {
+        let ms = now.syncMillis
+        var payload = clip.payload
+        payload.imageBlob = nil
+        payload.thumbBlob = nil
+        payload.fileBlobs = nil
+        payload.isPinned = false
+        payload.pinnedAt = nil
+        payload.label = nil
+        payload.folder = nil
+        payload.rev = nil
+        payload.toDevice = nil
+        payload.fromDevice = nil
+        payload.copyCount = 1
+        payload.createdAt = ms
+        payload.lastCopiedAt = ms
+        var copy = MobileClip(id: id, spaceId: spaceId, payload: payload, updatedAt: ms)
+        switch clip.kind {
+        case .image:
+            guard let image = sources.image, let thumb = sources.thumb else { throw ClipImporterError.unreadableImage }
+            let full = "local-\(id).png", small = "local-\(id)-thumb.png"
+            for (from, name) in [(image, full), (thumb, small)] {
+                let to = SharedContainer.blobsDirectory.appending(path: name)
+                try? FileManager.default.removeItem(at: to)
+                try FileManager.default.copyItem(at: from, to: to)
+            }
+            copy.localImage = full
+            copy.localThumb = small
+        case .file where !sources.files.isEmpty:
+            copy.localFiles = try storeFiles(sources.files, id: id)
+        default:
+            break
+        }
+        apply(options, to: &copy.payload, now: now)
+        copy.needsPush = true
+        return copy
     }
 
     /// Camera photos (48 MP) decoded at full size would blow the share extension's memory limit
@@ -127,6 +176,20 @@ nonisolated enum ClipImporter {
     }
 }
 
+/// What a clip's copy is made from: its image, thumbnail and files, local or downloaded.
+nonisolated struct ClipSources: Sendable {
+    var image: URL?
+    var thumb: URL?
+    var files: [URL] = []
+
+    /// A clip made on this device that isn't uploaded yet.
+    static func local(of clip: MobileClip) -> ClipSources {
+        ClipSources(image: clip.localImage.map { SharedContainer.blobsDirectory.appending(path: $0) },
+                    thumb: clip.localThumb.map { SharedContainer.blobsDirectory.appending(path: $0) },
+                    files: (clip.localFiles ?? []).map { SharedContainer.filesDirectory.appending(path: $0.path) })
+    }
+}
+
 // MARK: - Local changes
 
 extension MobileStore {
@@ -152,6 +215,32 @@ extension MobileStore {
             state.upsert(clip)
             state.trimHistory()
             return clip
+        }
+    }
+
+    /// One shared or pasted thing into each placement (Destinations.placements): made once, then
+    /// copied for the other spaces before anything is stored (adding may merge the original away).
+    @discardableResult
+    func add(_ content: IncomingContent, placements: [ClipPlacement], now: Date = .now) throws -> [MobileClip] {
+        guard let first = placements.first else { return [] }
+        let original = try ClipImporter.makeClip(content, spaceId: first.spaceId, options: first.options, now: now)
+        let sources = ClipSources.local(of: original)
+        let copies = try placements.dropFirst().map { placement in
+            (try ClipImporter.copy(original, toSpace: placement.spaceId, options: placement.options, sources: sources, now: now),
+             placement.options)
+        }
+        return [add(original, options: first.options, now: now)] + copies.map { add($0.0, options: $0.1, now: now) }
+    }
+
+    /// Copies of a clip that couldn't be sent (refused for good), taken out of the store; the
+    /// caller says so. Each is named by where it was going.
+    func takeSendFailures(personalSpaceId: String) -> [String] {
+        update { state in
+            let failed = state.clips.filter { $0.spaceId != personalSpaceId && $0.pushError != nil && !$0.needsPush }
+            for clip in failed { state.remove(clip.id) }
+            return failed.map { clip in
+                "Couldn't send to \(state.space(clip.spaceId)?.name ?? "a contact or group"): \(clip.pushError ?? "")"
+            }
         }
     }
 

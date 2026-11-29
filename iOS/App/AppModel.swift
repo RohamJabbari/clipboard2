@@ -35,7 +35,7 @@ final class AppModel {
     /// Where new clips go: the personal space, or (signed out) a local-only placeholder that's
     /// moved into the personal space at sign-in.
     var personalSpaceId: String { session?.personalSpaceId ?? Self.localSpace }
-    static let localSpace = "local"
+    static let localSpace = MobileState.localSpaceId
 
     // MARK: Session
 
@@ -49,11 +49,12 @@ final class AppModel {
     func signIn(email: String, password: String) async throws {
         let api = MobileSync.liveAPI(token: "")
         let fresh = try await PasswordSignIn(api: api).signIn(email: email, password: password, deviceName: UIDevice.current.name)
-        await finishSignIn(fresh)
+        finishSignIn(fresh)
     }
 
-    /// Stores a new session (from the password or the passwordless flow) and syncs.
-    func finishSignIn(_ newSession: MobileSession) async {
+    /// Stores a new session (from the password or the passwordless flow) and starts syncing: on
+    /// the first-sync screen when nothing was synced here yet, else in the background.
+    func finishSignIn(_ newSession: MobileSession) {
         var fresh = newSession
         if let previous = session, previous.uid != fresh.uid {
             wipeAccountData()
@@ -63,7 +64,11 @@ final class AppModel {
         SessionKeychain.save(fresh)
         adopt(fresh)
         claimLocalClips()
-        await syncNow()
+        if store.state.lastSync == nil {
+            startFirstSync()
+        } else {
+            Task { await syncNow() }
+        }
     }
 
     /// Clips added while signed out join the personal space.
@@ -100,18 +105,75 @@ final class AppModel {
     // MARK: Sync
 
     func syncNow() async {
-        guard let sync, !isSyncing, session?.expired == false else { return }
+        guard let sync, !isSyncing, firstSync == nil, session?.expired == false else { return }
+        do {
+            try await run(sync)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// One sync. Copies that couldn't be sent to a contact or group are reported and dropped.
+    /// Cancelling isn't an error.
+    private func run(_ sync: MobileSync) async throws {
         isSyncing = true
         defer { isSyncing = false }
         store.reload()
         do {
             try await sync.sync()
-            errorMessage = nil
         } catch is CancellationError {
+            return
         } catch let error as URLError where error.code == .cancelled {
-        } catch {
-            errorMessage = error.localizedDescription
+            return
         }
+        let failures = store.takeSendFailures(personalSpaceId: personalSpaceId)
+        errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
+
+    // MARK: First sync
+
+    /// The first sync after signing in, shown on its own screen with a progress bar.
+    struct FirstSync: Equatable {
+        var progress = SyncProgress()
+        /// What the bar showed before a retry: it never goes back.
+        var floor: Double = 0
+        var error: String?
+
+        var fraction: Double { max(progress.fraction, floor) }
+        var percent: Int { max(progress.percent, Int((floor * 100).rounded(.down))) }
+    }
+
+    private(set) var firstSync: FirstSync?
+
+    func startFirstSync() {
+        firstSync = FirstSync()
+        Task { await runFirstSync() }
+    }
+
+    /// Also Try Again after an error.
+    func runFirstSync() async {
+        // A background sync that started just before sign-in finishes first (it's short).
+        while isSyncing { try? await Task.sleep(for: .milliseconds(200)) }
+        guard let sync, let current = firstSync else { return }
+        firstSync = FirstSync(floor: current.fraction)
+        sync.onProgress = { [weak self] progress in self?.firstSync?.progress = progress }
+        defer { sync.onProgress = nil }
+        do {
+            try await run(sync)
+            firstSync = nil
+        } catch {
+            if session?.expired == true {
+                firstSync = nil   // Copies asks to sign in again.
+            } else {
+                firstSync?.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Into the app without waiting; the next syncs carry on where this one stopped.
+    func skipFirstSync() {
+        firstSync = nil
+        Task { await syncNow() }
     }
 
     /// While the app is in front: sync now and every `pollInterval`.
@@ -196,6 +258,44 @@ final class AppModel {
             urls.append(named)
         }
         return urls
+    }
+
+    func thumbnailFile(of clip: MobileClip) async throws -> URL {
+        if let url = clip.thumbnailFile { return url }
+        guard let blob = clip.payload.thumbBlob, let sync else { throw CocoaError(.fileNoSuchFile) }
+        return try await sync.downloadBlob(blob, spaceId: clip.spaceId)
+    }
+
+    // MARK: Sending
+
+    /// Contacts and groups this account can send to.
+    var sendTargets: [SendTarget] { Destinations.sendTargets(store.state.spaces) }
+
+    /// Puts a copy of the clip in each contact's or group's space, as the Mac's Send to Contact
+    /// and Share to Group do; the next sync uploads them.
+    func send(_ clip: MobileClip, to targets: [SendTarget]) async {
+        guard !targets.isEmpty else { return }
+        do {
+            let sources = try await sources(of: clip)
+            let source = SaveOptions(save: clip.isSaved, label: clip.payload.label)
+            for target in targets {
+                let options = Destinations.sendOptions(for: target.space, source: source)
+                store.add(try ClipImporter.copy(clip, toSpace: target.id, options: options, sources: sources), options: options)
+            }
+            show(Destinations.sentText(to: targets.map(\.name)))
+            Task { await syncNow() }
+        } catch {
+            errorMessage = "Couldn't send: \(error.localizedDescription)"
+        }
+    }
+
+    /// The image, thumbnail or files a copy of the clip needs, downloaded if they aren't here.
+    private func sources(of clip: MobileClip) async throws -> ClipSources {
+        switch clip.kind {
+        case .image: ClipSources(image: try await imageFile(of: clip), thumb: try await thumbnailFile(of: clip))
+        case .file: ClipSources(files: try await files(of: clip))
+        case .text, .richText: ClipSources()
+        }
     }
 
     /// A password, secret or code: only on this device's clipboard, and gone after 90 seconds.
