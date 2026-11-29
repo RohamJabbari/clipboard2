@@ -6,11 +6,12 @@ import Foundation
 
 /// The four switches in Settings → Sync → Notifications.
 nonisolated enum NotificationKind: String, CaseIterable, Identifiable, Codable, Sendable {
-    case groupActivity, groupMembers, contacts, authenticators
+    case groupActivity, groupMembers, contacts, authenticators, otherDevices
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .otherDevices: "Your other devices"
         case .groupActivity: "Group activity"
         case .groupMembers: "Group members"
         case .contacts: "Contacts"
@@ -20,6 +21,7 @@ nonisolated enum NotificationKind: String, CaseIterable, Identifiable, Codable, 
 
     var summary: String {
         switch self {
+        case .otherDevices: "What you copy on your iPhone and other devices (passwords and keys never show)."
         case .groupActivity: "New items in your groups, and renamed groups."
         case .groupMembers: "People joining or leaving your groups, and changes to what you can do in them."
         case .contacts: "Contact requests, new contacts and what they send you."
@@ -42,6 +44,8 @@ nonisolated enum NotificationTarget: Codable, Equatable, Hashable, Sendable {
     case authenticator(spaceId: String)
     /// Auth, with this email code selected (phase 4).
     case emailCode(id: String)
+    /// Copies, with this entry selected (a copy from your other devices).
+    case copy(entryID: String)
 
     /// Round trip through a notification's `userInfo`.
     var encoded: String {
@@ -58,6 +62,7 @@ nonisolated enum NotificationTarget: Codable, Equatable, Hashable, Sendable {
 nonisolated enum ArrivalPlace: Equatable, Hashable, Sendable {
     case group(String)
     case inbox
+    case copies
 }
 
 /// One notification, before it's posted.
@@ -122,6 +127,9 @@ nonisolated struct NotificationArrival: Equatable, Sendable {
     var spaceId: String
     var authorUid: String
     var what: What
+    /// Personal space: a copy from one of your other devices, which named itself (or didn't).
+    var isPersonal = false
+    var fromDevice: String? = nil
     /// Secrets and snippets live in a group's Saved, not its Copies.
     var isSaved: Bool { if case .secret = what { true } else if case .snippet = what { true } else { false } }
 }
@@ -200,8 +208,18 @@ nonisolated enum NotificationDiff {
             }
         }
 
+        // Your other devices: one notification per sync, "“Meeting at 3” copied on Roham's iPhone".
+        let mine = arrivals.filter(\.isPersonal)
+        if let last = mine.last {
+            let devices = Set(mine.map { $0.fromDevice ?? "" })
+            let body = mine.count == 1 ? CopyPreview.copiedOn(phrase(last.what), device: last.fromDevice)
+                                       : CopyPreview.copies(mine.count, device: devices.count == 1 ? last.fromDevice : nil)
+            events.append(AppNotification(kind: .otherDevices, title: "", body: body, target: .copy(entryID: last.entryID),
+                                          arrivalIn: .copies))
+        }
+
         // Items, batched per group and author, and per contact.
-        let others = arrivals.filter { $0.authorUid != me }
+        let others = arrivals.filter { $0.authorUid != me && !$0.isPersonal }
         var groupBatches: [(key: String, items: [NotificationArrival])] = []
         var contactBatches: [(key: String, items: [NotificationArrival])] = []
         for arrival in others {
@@ -286,18 +304,10 @@ nonisolated enum NotificationDiff {
         case .image: return "an image"
         case .secret: return "a secret"
         case .files(let names): return names.count == 1 ? "“\(names[0])”" : "\(names.count) files"
-        case .labelled(let label): return "“\(shorten(label))”"
-        case .snippet(let name): return "“\(shorten(name))”"
-        case .text(let text):
-            if SensitiveText.detect(text) != nil { return "some text" }
-            let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?
-                .trimmingCharacters(in: .whitespaces) ?? ""
-            return line.isEmpty ? "some text" : "“\(shorten(line))”"
+        case .labelled(let label): return CopyPreview.quoted(label)
+        case .snippet(let name): return CopyPreview.quoted(name)
+        case .text(let text): return CopyPreview.text(text)
         }
-    }
-
-    private static func shorten(_ line: String) -> String {
-        line.count > 40 ? line.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : line
     }
 
     /// What an item is, for the preview. Concealed items are only ever "an image".

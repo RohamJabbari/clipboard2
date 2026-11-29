@@ -4290,6 +4290,7 @@ extension PanelViewModel {
     /// What new items the panel shows right now: a group's, or the Inbox's (nil for anything else).
     var arrivalPlaceShown: ArrivalPlace? {
         if let groupFilter { return .group(groupFilter) }
+        if filter == .copies && query.isEmpty { return .copies }
         return filter == .inbox && !contactsShowPeople ? .inbox : nil
     }
 
@@ -4339,6 +4340,9 @@ extension PanelViewModel {
         case .emailCode(let id):
             select(.chip(.auth))
             focus(env.emailCodes.code(id: id).map { PanelEntry.emailCode($0).id })
+        case .copy(let entryID):
+            select(.chip(.copies))
+            focus(entryID)
         }
     }
 

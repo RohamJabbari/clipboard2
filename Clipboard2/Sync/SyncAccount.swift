@@ -354,6 +354,8 @@ final class SyncAccount {
     /// The 3 s debounce after local changes (and the wait out of a rate limit). Cancelling it
     /// never touches a running tick.
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    /// The pending debounce is a capture's short one: later edits don't push it back.
+    @ObservationIgnored private var debounceIsUrgent = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var isTicking = false
     /// A tick task was created and hasn't started yet.
@@ -1116,6 +1118,23 @@ final class SyncAccount {
         requestTick(after: SyncConfig.debounce)
     }
 
+    /// A copy was just captured: pushed after `captureDebounce`, not the edit debounce, so other
+    /// devices show it about a second later.
+    func capturedLocally() {
+        reportActivity()
+        guard engine != nil else { return }
+        requestTick(after: SyncConfig.captureDebounce, urgent: true)
+    }
+
+    /// The Mac woke from sleep or the network changed: a poll held open may hang on a connection
+    /// that's gone, so polling starts over at once (no back-off from the outage) and a sync runs.
+    func connectivityChanged() {
+        guard engine != nil else { return }
+        headsFailures = 0
+        restartPolling()
+        requestTick(after: .zero)
+    }
+
     /// Panel opens (and a manual nudge): sync now unless a tick is already running.
     func periodicSync() {
         guard engine != nil, !isTicking else { return }
@@ -1291,16 +1310,21 @@ final class SyncAccount {
         }
     }
 
-    private func requestTick(after delay: Duration) {
+    /// `urgent` (a capture): later, longer debounces don't push it back.
+    private func requestTick(after delay: Duration, urgent: Bool = false) {
         guard delay > .zero else {
             startTick()
             return
         }
+        if debounceIsUrgent, !urgent, let pending = debounceTask, !pending.isCancelled { return }
         debounceTask?.cancel()
+        debounceIsUrgent = urgent
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.startTick()
+            guard !Task.isCancelled, let self else { return }
+            self.debounceTask = nil
+            self.debounceIsUrgent = false
+            self.startTick()
         }
     }
 
@@ -1883,7 +1907,8 @@ final class SyncAccount {
         case .folder, .otp, .origin:
             return nil
         }
-        return NotificationArrival(entryID: entryID, spaceId: arrival.spaceId, authorUid: arrival.authorUid, what: what)
+        return NotificationArrival(entryID: entryID, spaceId: arrival.spaceId, authorUid: arrival.authorUid, what: what,
+                                   isPersonal: arrival.isPersonal, fromDevice: arrival.fromDevice)
     }
 
     /// What notifications compare from one sync to the next.

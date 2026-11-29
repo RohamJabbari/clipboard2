@@ -2928,6 +2928,41 @@ struct SyncHardeningTests {
         #expect(mac2.account.pollInterval != .zero)
     }
 
+    @Test func aCaptureIsPushedRightAwayAndLaterEditsDoNotHoldItBack() async throws {
+        let server = FakeSyncServer()
+        let mac = try AccountHarness(server)
+        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.settle()
+        let personal = try #require(mac.credentials.saved?.personalSpaceId)
+        let before = await server.live(space: personal).count
+        let started = ContinuousClock.now
+        // As the monitor does it: the store commits (the 3 s edit debounce), then the capture.
+        mac.store.ingest(.text("pushed at once"))
+        mac.account.capturedLocally()
+        // Another commit (image text, retention) right after must not push it back to 3 s.
+        mac.account.localChange()
+        while await server.live(space: personal).count == before, ContinuousClock.now - started < .seconds(5) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await server.live(space: personal).count == before + 1)
+        #expect(ContinuousClock.now - started < .milliseconds(1500))
+    }
+
+    @Test func wakingOrANewNetworkPollsAtOnceWithoutBackOff() async throws {
+        let server = FakeSyncServer()
+        await server.setWaits(true)
+        let mac = try AccountHarness(server)
+        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.settle()
+        _ = await mac.account.poll()
+        #expect(mac.account.pollInterval == .zero)
+        let ticks = mac.account.ticksStarted
+        mac.account.connectivityChanged()
+        await mac.settle()
+        #expect(mac.account.ticksStarted > ticks)
+        #expect(mac.account.pollInterval == .zero)
+    }
+
     @Test func headsFallBackToFullSyncsOnAnOlderServer() async throws {
         let server = FakeSyncServer()
         await server.setSupportsHeads(false)

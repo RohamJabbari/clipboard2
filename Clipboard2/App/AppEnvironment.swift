@@ -36,6 +36,8 @@ final class AppEnvironment {
     /// Auth's origins: sites edited by hand, with notes and documents (docs/features/auth-autofill.md → Origins).
     let origins: OriginStore
     let sync: SyncAccount
+    /// Sleep, network changes and App Nap, for the live sync.
+    let syncLiveness: SyncLiveness
     /// System notifications for what syncs bring (docs/features/notifications-contacts.md).
     let notifications: NotificationHub
     /// Codes from email accounts (docs/features/auth-autofill.md, phase 4). Never synced.
@@ -95,6 +97,7 @@ final class AppEnvironment {
         sync = SyncAccount(prefs: prefs, context: container.mainContext, store: store, snippets: snippets, secrets: secrets,
                            authenticators: authenticators)
         sync.origins = origins
+        syncLiveness = SyncLiveness(sync: sync)
         notifications = NotificationHub(prefs: prefs)
         sync.notifications = notifications
         // Tests never touch the Keychain or any mail account.
@@ -149,7 +152,7 @@ final class AppEnvironment {
             return OTPAuthURI.isSecretLink(capture.text) || self.secrets.valueHashes.contains(capture.hash)
         }
         monitor.onCapture = { [weak self] item in
-            self?.sync.reportActivity()
+            self?.sync.capturedLocally()
             self?.imageText.enqueue(item)
         }
         monitor.onAuthenticatorLink = { [weak self] link in self?.authenticatorLinkFound(link, inImage: false) }
@@ -173,7 +176,11 @@ final class AppEnvironment {
         // Retention only stops tracking items (ClipStore drops their sync metadata itself), so
         // they're never deleted on other devices.
         restoreSendToGroupDefault()
-        sync.onSessionChange = { [weak self] active in self?.setSendToGroupShortcut(active: active) }
+        sync.onSessionChange = { [weak self] active in
+            self?.setSendToGroupShortcut(active: active)
+            self?.syncLiveness.setSignedIn(active)
+        }
+        syncLiveness.start()
         sync.onItemSentHere = { device in HUD.show("Sent from \(device)", symbol: "arrow.down.circle.fill") }
         sync.onSecurityAlert = { [weak self] text in self?.notifications.postSecurityAlert(text) }
         // System notifications; the HUD bubbles for contacts only when they're off or not allowed.

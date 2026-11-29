@@ -468,7 +468,8 @@ final class SyncEngine {
         let spaceId = space.id
         var received = false
         commitsDeferred += 1
-        announcingSpace = announcesArrivals && (space.isDirect || space.isGroup) && !space.resyncing ? spaceId : nil
+        // Personal too: copies made on your other devices ("… copied on Roham's iPhone").
+        announcingSpace = announcesArrivals && !space.isAuthenticator && !space.resyncing ? spaceId : nil
         defer {
             commitsDeferred -= 1
             announcingSpace = nil
@@ -1022,13 +1023,18 @@ final class SyncEngine {
                    seq: remote.seq, updatedAt: remote.updatedAt, blobIds: blobIds, fileBlobs: fileBlobs,
                    localStamp: dirty ? "" : Self.stamp(item), authorUid: remote.authorUid)
         if forThisDevice { onSentToThisDevice?(uuid, payload.fromDevice) }
-        if existing == nil { noteArrival(remote, spaceId: spaceId, category: payload.category) }
+        // Sent to this Mac: the HUD says so already.
+        if existing == nil && !forThisDevice { noteArrival(remote, spaceId: spaceId, category: payload.category, fromDevice: payload.fromDevice) }
     }
 
-    /// A new item from someone else in the space being announced.
-    private func noteArrival(_ remote: RemoteItem, spaceId: String, category: SyncCategory) {
-        guard announcingSpace == spaceId, let author = remote.authorUid, author != identity.uid else { return }
-        arrivals.append(SyncArrival(itemID: remote.id, spaceId: spaceId, authorUid: author, category: category))
+    /// A new item in the space being announced: from someone else, or (personal space) a clip
+    /// from one of your other devices. A personal item new to this Mac can only come from elsewhere.
+    private func noteArrival(_ remote: RemoteItem, spaceId: String, category: SyncCategory, fromDevice: String? = nil) {
+        guard announcingSpace == spaceId, let author = remote.authorUid else { return }
+        let personal = spaceId == identity.personalSpaceId
+        guard personal ? category.isClip : author != identity.uid else { return }
+        arrivals.append(SyncArrival(itemID: remote.id, spaceId: spaceId, authorUid: author, category: category,
+                                    fromDevice: fromDevice, isPersonal: personal))
     }
 
     private func announceArrivals() {
@@ -1575,10 +1581,9 @@ final class SyncEngine {
         var clip = pushPayload(item, blobIds: blobIds, fileBlobs: fileBlobs)
         let fingerprint = (try? SyncPayload.clip(clip).fingerprint()) ?? ""
         if item.kind == .file { blobIds = clip.blobIds }
-        if let toDevice {
-            clip.toDevice = toDevice
-            clip.fromDevice = deviceName
-        }
+        // Every write names this Mac, so other devices can say where a copy came from.
+        clip.fromDevice = deviceName
+        if let toDevice { clip.toDevice = toDevice }
         let updatedAt = max(nowMs, (meta?.updatedAt ?? 0) + 1)
         clip.rev = updatedAt
         let payload = SyncPayload.clip(clip)
@@ -2080,6 +2085,10 @@ nonisolated struct SyncArrival: Sendable, Equatable {
     var spaceId: String
     var authorUid: String
     var category: SyncCategory
+    /// The writer's device (`fromDevice`), when it said.
+    var fromDevice: String? = nil
+    /// In the personal space: one of your other devices copied it.
+    var isPersonal = false
 }
 
 /// A synced clip whose image or files are still downloading ("Receiving report.pdf, 12 of 80 MB").
