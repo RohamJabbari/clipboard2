@@ -215,6 +215,9 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Only Apple's CryptoKit and CommonCrypto (exempt): builds skip App Store Connect's export
+        # compliance question and go straight to TestFlight testers.
+        ITSAppUsesNonExemptEncryption: false
         NSFaceIDUsageDescription: Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.
         # Pushes about new copies wake the app to sync (PROTOCOL.md → Push).
         UIBackgroundModes: [remote-notification]
