@@ -6,7 +6,7 @@ import Foundation
 nonisolated struct DeviceInfo: Codable, Sendable, Equatable {
     var publicKey: Data
     var name: String?
-    var platform: String? = "macos"
+    var platform: String? = SyncConfig.platform
 }
 
 /// `POST /v1/auth/passwordless/signup`: like `SignupRequest`, without a password or wrapped AK.
@@ -232,7 +232,7 @@ extension SyncAPI {
     nonisolated private struct RequestsBody<T: Codable>: Codable { var requests: [T] }
     nonisolated private struct ApproveBody: Codable { var number: Int; var wrappedAccountKey: Data? }
     nonisolated private struct DenyBody: Codable { var block: Bool }
-    nonisolated private struct SwitchBody: Codable { var authKey: Data; var devicePublicKey: Data; var platform = "macos"; var retirePassword: Bool }
+    nonisolated private struct SwitchBody: Codable { var authKey: Data; var devicePublicKey: Data; var platform = SyncConfig.platform; var retirePassword: Bool }
     nonisolated private struct EmailChange: Codable { var email: String?; var googleIdToken: String? }
     nonisolated private struct ConfirmBody: Codable { var confirm: String }
     nonisolated private struct SetupBody: Codable { var setup: RecoverySetupState? }

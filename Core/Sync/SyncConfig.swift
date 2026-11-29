@@ -14,6 +14,13 @@ nonisolated enum SyncConfig {
         return defaultAPIBase
     }
 
+    /// The `platform` this client reports when it signs in (PROTOCOL.md → Auth and sessions).
+    #if os(iOS)
+    static let platform = "ios"
+    #else
+    static let platform = "macos"
+    #endif
+
     /// Keychain service holding the session token and the unwrapped keys.
     static let keychainService = (Bundle.main.bundleIdentifier ?? "at.softmaze.Clippy") + ".sync"
 

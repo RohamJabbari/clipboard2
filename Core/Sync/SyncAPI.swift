@@ -528,7 +528,7 @@ nonisolated struct SyncAPI: SyncService {
     nonisolated private struct RenameBody: Codable { var encryptedName: Data }
     nonisolated private struct EmailBody: Codable { var email: String }
     nonisolated private struct PreloginBody: Codable { var kdf: KDFParams }
-    nonisolated private struct LoginBody: Codable { var email: String; var authKey: Data; var deviceName: String?; var platform: String? = "macos" }
+    nonisolated private struct LoginBody: Codable { var email: String; var authKey: Data; var deviceName: String?; var platform: String? = SyncConfig.platform }
     nonisolated private struct AuthKeyBody: Codable { var authKey: Data }
     nonisolated private struct InviteBody: Codable { var inviteId: String; var sealedKey: Data }
     nonisolated private struct InvitesBody: Codable { var invites: [PendingInvite] }
