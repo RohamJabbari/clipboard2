@@ -5,6 +5,7 @@ import { postgresChanges } from "./changes.js";
 import { gcsStorage } from "./services.js";
 import { migrateEmails, serverKeys } from "./keys.js";
 import { googleVerifier } from "./google.js";
+import { apnsConfig, apnsSender } from "./apns.js";
 
 const c = config();
 // Fails before anything listens: emails and recovery escrow shares are encrypted with it.
@@ -13,6 +14,8 @@ const { pool, close } = await openPool();
 const applied = await migrate(pool);
 const emails = await migrateEmails(pool, keys);
 const changes = await postgresChanges(pool, (error) => console.error("change feed:", error));
+// Push to iOS devices only with an APNs key (PROTOCOL.md → Push); without one, nothing is sent.
+const apns = apnsConfig();
 const app = buildApp({
   pool,
   storage: gcsStorage(c.bucket),
@@ -22,7 +25,9 @@ const app = buildApp({
   features: features(),
   google: googleVerifier({ clientIds: googleClientIds() }),
   changes,
+  push: apns && apnsSender(apns),
 });
+app.log.info(apns ? { push: "apns", environment: apns.environment } : { push: "off" }, "push notifications");
 if (applied.length) app.log.info({ applied }, "migrations applied");
 if (emails) app.log.info({ emails }, "emails encrypted");
 

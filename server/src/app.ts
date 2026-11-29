@@ -12,6 +12,8 @@ import type { GoogleVerifier } from "./google.js";
 import { registerPasswordless, type Geo, sessionJson, SESSION_COLUMNS, INDEFINITE_YEARS, SECURITY_REVISION } from "./passwordless.js";
 import { RateLimiter, Semaphore } from "./rateLimit.js";
 import { localChanges, type ChangeFeed } from "./changes.js";
+import type { PushSender } from "./apns.js";
+import { pushNotifier } from "./push.js";
 import {
   burnScrypt,
   FAKE_KDF_ITERATIONS,
@@ -55,6 +57,10 @@ export interface Deps {
   geo?: (request: FastifyRequest) => Geo | null;
   /** Wakes heads requests waiting for a change; one process only when not given. */
   changes?: ChangeFeed;
+  /** APNs: alerts a space's other iOS devices when a clip is written. None: no push. */
+  push?: PushSender;
+  /** Push grouping, for tests: alerts to one device within this many ms are summed up. */
+  pushWindowMs?: number;
 }
 
 declare module "fastify" {
@@ -374,6 +380,9 @@ async function dropBlobs(db: Queryable, spaceId: string, blobIds: string[]): Pro
 export function buildApp(deps: Deps): FastifyInstance {
   const { pool, storage, limits, keys } = deps;
   const changes = deps.changes ?? localChanges();
+  const push = deps.push
+    ? pushNotifier({ pool, sender: deps.push, windowMs: deps.pushWindowMs, log: (message, error) => app.log.warn({ error }, message) })
+    : undefined;
   const feature = { emailCodes: false, geoHeaders: false, ...deps.features };
   // Request logs carry method and URL only: no IPs, and no route takes an email in its URL.
   const logger = deps.logger
@@ -814,6 +823,26 @@ export function buildApp(deps: Deps): FastifyInstance {
 
   // MARK: Sessions
 
+  /**
+   * Push (PROTOCOL.md → Push): an iOS session registers its APNs device token. A token moves to the
+   * session that registers it last, so a reinstalled app never gets alerts twice.
+   */
+  const pushTokenBody = z.object({ token: z.string().regex(/^[0-9a-f]{32,200}$/i), environment: z.enum(["production", "sandbox"]).default("production") });
+  app.put("/v1/push-token", async (request) => {
+    const body = pushTokenBody.parse(request.body);
+    const token = body.token.toLowerCase();
+    await tx(pool, async (db) => {
+      await db.query("UPDATE sessions SET push_token = NULL, push_env = NULL WHERE push_token = $1 AND token_hash <> $2", [token, request.caller.tokenHash]);
+      await db.query("UPDATE sessions SET push_token = $1, push_env = $2 WHERE token_hash = $3", [token, body.environment, request.caller.tokenHash]);
+    });
+    return { enabled: push !== undefined };
+  });
+
+  app.delete("/v1/push-token", async (request, reply) => {
+    await pool.query("UPDATE sessions SET push_token = NULL, push_env = NULL WHERE token_hash = $1", [request.caller.tokenHash]);
+    return reply.status(204).send();
+  });
+
   app.get("/v1/sessions", async (request) => {
     const { rows } = await pool.query(
       `SELECT ${SESSION_COLUMNS}, token_hash = $2 AS current FROM sessions
@@ -1026,6 +1055,7 @@ export function buildApp(deps: Deps): FastifyInstance {
   // Shutting down: waiting heads requests answer at once instead of holding app.close() up.
   const closing = new AbortController();
   app.addHook("preClose", async () => closing.abort());
+  app.addHook("onClose", async () => push?.close());
   app.get("/v1/heads", async (request, reply) => {
     const { wait, rev } = headsQuery.parse(request.query);
     const { uid } = request.caller;
@@ -1745,13 +1775,19 @@ export function buildApp(deps: Deps): FastifyInstance {
           )),
         );
       }
-      return { seq: saved[0]!.seq, trimmed, paths };
+      // News for the other devices: a clip new to the space, or copied again (its sortAt moved on).
+      const fresh = !wasLive || !existing || body.sortAt > Number(existing.sort_at);
+      return { seq: saved[0]!.seq, trimmed, paths, fresh };
     });
 
     if ("conflict" in outcome) {
       return reply.status(409).send({ error: "conflict", message: "A newer version exists", current: itemJson(outcome.conflict!) });
     }
     await deleteObjects(outcome.paths, request);
+    if (outcome.fresh && !outcome.trimmed.includes(itemId)) {
+      push?.itemWritten({ spaceId, itemId, category: body.category, sortAt: body.sortAt, updatedAt: body.updatedAt, ciphertext: body.ciphertext,
+        writer: { uid, sessionId: request.caller.sessionId } });
+    }
     return { seq: outcome.seq, trimmed: outcome.trimmed };
   });
 
