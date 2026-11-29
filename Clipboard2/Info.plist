@@ -88,7 +88,7 @@
 	<key>SUFeedURL</key>
 	<string>https://raw.githubusercontent.com/RohamJabbari/clipboard2-macOS/main/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>EYXl4+z6FlFfMyGuKf4+WHXcB3c8WHA6ThmEj4pPwwI=</string>
+	<string>HQtzvAyxBG77msZldXw45FxebXeVVE/h2dbkBvxX7kk=</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>3600</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>
