@@ -212,10 +212,18 @@ documented URL for the Automation tab or a new automation (its URL scheme opens 
 shortcut, or a new empty shortcut). An iCloud shortcut link only adds a shortcut, not an automation,
 and isn't needed because the action ships with the app. So:
 - **One tap:** Settings → **Set up SMS codes** → **Open Shortcuts** (`shortcuts://`).
-- **Not one tap (six steps, once, shown inline):** Automation → + → Message (Any Sender) → Run
-  Immediately, Notify When Run off → New Blank Automation → Add Action "Save Sign-in Code" → Message =
-  Shortcut Input, Sender = Shortcut Input → Sender → Done.
-- The setup screen has a test box: paste a message and see the code and site it would save.
+- **Not one tap (a guide, one step per page with a drawn picture of Shortcuts, `SMSSetupView`,
+  `SMSSetupSteps`, `SMSSetupPictures`):** on iOS 27 an automation is a shortcut whose first step is
+  the trigger. Automation → + → Automation → Message → open "When I receive a message where" →
+  change **Sender** to **Message** and type a single space, remove "Message contains code" →
+  Automation on, Confirm Before Run off → Search "Save Sign-in Code" → Message = Shortcut Input,
+  Sender = Shortcut Input → Sender → Done. On iOS 26 and earlier each page also shows the older
+  wording (Automation tab, Run Immediately, Notify When Run, New Blank Automation).
+- **Why a space:** Sender only offers contacts, and the automation can't be turned on until Sender
+  is set, so a Sender condition would miss banks and short codes. "Message contains" a space
+  matches every text of more than one word, whatever it calls the code (code, PIN, TAN, OTP or
+  nothing); only a one-word text such as a bare "482913" is missed. The extractor ignores the rest.
+- The last page is a test: paste a message and see the code and site it would save.
 - Note: iOS already suggests SMS codes above the keyboard. This feature puts them in Auth under their
   site; it becomes much more useful once codes sync to the Mac (see Next).
 
@@ -256,7 +264,8 @@ and isn't needed because the action ships with the app. So:
 - `SMSCodeTests`: 25 message samples (Google `G-`, origin-bound, German "Ihr Code lautet", mTAN with
   amount and IBAN, Freigabe-TAN, Raiffeisen/BAWAG/George/DKB, PayPal, Revolut, N26, WhatsApp,
   Microsoft, iMessage from an email address, a learned sender, and non-codes: tracking numbers,
-  promo codes, appointments, chat) for the code and the site; reasons in order; sender keys;
+  promo codes, appointments, chat) for the code and the site; 11 codes in texts that never say
+  "code" (PIN, mTAN, OTP, "Use 9921 to verify", Einmalkennwort…); reasons in order; sender keys;
   everyday words; abbreviations; the code store's expiry, de-duplication and learning a sender.
 - `MobileSyncTests`: pulling sealed items, rollback and `rev` checks, last-write-wins against a
   local change, tombstones, merging duplicates, delete tombstones, password unlock, space-key pins.
