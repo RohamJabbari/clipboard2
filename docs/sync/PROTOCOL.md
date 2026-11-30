@@ -547,14 +547,15 @@ iOS apps can't hold a connection in the background, so the server tells them wit
 
 | Request | Response |
 |---|---|
-| `PUT /v1/push-token` `{token, environment: "production" \| "sandbox"}` | `200 {enabled}`. The calling session's APNs device token (hex); `enabled` is false on a server without an APNs key (it keeps the token anyway). A token registered by another session moves to this one. |
+| `PUT /v1/push-token` `{token, environment: "production" \| "sandbox", off?: ["devices" \| "groups" \| "contacts"]}` | `200 {enabled}`. The calling session's APNs device token (hex); `enabled` is false on a server without an APNs key (it keeps the token anyway). A token registered by another session moves to this one. `off` lists the sources this session gets no alerts from (each registration replaces it; missing means none). Older servers ignore `off`. |
 | `DELETE /v1/push-token` | `204`: no more pushes to this session. Signing out drops it with the session. |
 
 **When:** after a `PUT` of a `history` or `pinned` item that is new to the space (or was a
 tombstone) or whose `sortAt` moved forward (copied again), and whose `sortAt` is at most 2 minutes
 old (so a device uploading its history doesn't alert). Saving, labelling, deleting and every other
 category don't alert. Every session with a token of every member of the space gets one, except the
-writing session.
+writing session and sessions that switched the write's source off: `devices` (a write by your own
+account, from another session), `contacts` (a contact's space) or `groups`.
 
 **Bursts:** one alert per device at once, then at most one per 2 s: what came meanwhile is summed
 up in one ("3 new copies from Roham's Mac", no item). The app syncs when it opens anyway.
@@ -563,7 +564,9 @@ up in one ("3 new copies from Roham's Mac", no item). The app syncs when it open
 
 ```jsonc
 {"aps": {"alert": {"body": "New copy from Roham's Mac"},   // or "sam shared a copy", "sam sent you a copy"
-         "sound": "default", "mutable-content": 1, "content-available": 1, "thread-id": "<space>:<writer>"},
+         "sound": "default", "mutable-content": 1, "content-available": 1,
+         "thread-id": "devices",          // or "contacts", "groups:<space id>"
+         "category": "c2.devices"},       // or "c2.contacts", "c2.groups"; a summary "c2.<source>.open"
  "c2": {"s": "<space id>", "i": "<item id>", "c": "history|pinned", "u": <updatedAt>, "a": "<author uid>",
         "d": "<writer's device name>", "n": "<writer's username, if any>", "x": "<item ciphertext, base64>"}}
 ```
@@ -577,6 +580,8 @@ up in one ("3 new copies from Roham's Mac", no item). The app syncs when it open
   so Copies has it before the next sync (that sync applies it again; the cursor doesn't move). When
   anything fails, the server's generic body stays.
 - `content-available` lets iOS wake the app in the background to sync (when it chooses to).
+- **Category and thread** are the app's own (`Core/Notifications/NotificationSource.swift`): one item
+  gets Copy and Open; a summary gets Open only and `"interruption-level": "passive"`.
 - **Device names:** every client write puts its device name in the payload as `fromDevice`
   (ignored unless `toDevice` matches the reader); the Mac names the device in its own notification
   of copies from your other devices from it.

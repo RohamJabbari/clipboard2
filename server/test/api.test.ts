@@ -55,7 +55,7 @@ beforeAll(async () => {
   await embedded.start();
   await embedded.createDatabase("c2test");
   pool = new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${port}/c2test`, max: 4 });
-  expect(await migrate(pool)).toEqual(["001_init.sql", "002_usernames.sql", "003_hardening.sql", "004_contacts.sql", "005_folders.sql", "006_authenticators.sql", "007_member_access.sql", "008_origins.sql", "009_passwordless.sql", "010_push.sql"]);
+  expect(await migrate(pool)).toEqual(["001_init.sql", "002_usernames.sql", "003_hardening.sql", "004_contacts.sql", "005_folders.sql", "006_authenticators.sql", "007_member_access.sql", "008_origins.sql", "009_passwordless.sql", "010_push.sql", "011_push_sources.sql"]);
   expect(await migrate(pool)).toEqual([]);
 }, 120_000);
 
@@ -2562,6 +2562,10 @@ describe("push", () => {
     const aps = (alert!.payload as { aps: Record<string, unknown> }).aps;
     expect(aps["mutable-content"]).toBe(1);
     expect(aps["content-available"]).toBe(1);
+    // The app's category (Copy and Open) and thread for copies from your other devices.
+    expect(aps.category).toBe("c2.devices");
+    expect(aps["thread-id"]).toBe("devices");
+    expect(aps["interruption-level"]).toBeUndefined();
     const c2 = data(alert!)!;
     expect(c2).toMatchObject({ s: mac.personalSpaceId, i: put.id, c: "history", a: mac.uid, d: "test" });
     // The payload only carries ciphertext: the device opens it with the space key.
@@ -2604,9 +2608,12 @@ describe("push", () => {
     await vi.waitFor(() => expect(apns.sent).toHaveLength(2), { timeout: 2000 });
     expect(body(apns.sent[0]!)).toBe("New copy from test");
     expect(body(apns.sent[1]!)).toBe("3 new copies from test");
-    // A summary names no item, so it can't replace one.
+    // A summary names no item, so it can't replace one or be copied, and it's quiet.
     expect(data(apns.sent[1]!)).toBeUndefined();
     expect(apns.sent[1]!.collapseId).toBeUndefined();
+    const aps = (apns.sent[1]!.payload as { aps: Record<string, unknown> }).aps;
+    expect(aps.category).toBe("c2.devices.open");
+    expect(aps["interruption-level"]).toBe("passive");
   });
 
   it("alerts other members of a group by name, and forgets tokens APNs says are dead", async () => {
@@ -2620,8 +2627,38 @@ describe("push", () => {
     await putItem(alice, group.id, group.sk);
     await vi.waitFor(() => expect(apns.sent).toHaveLength(1));
     expect(body(apns.sent[0]!)).toBe("alice shared a copy");
+    const aps = (apns.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
+    expect(aps.category).toBe("c2.groups");
+    expect(aps["thread-id"]).toBe(`groups:${group.id}`);
     await vi.waitFor(async () =>
       expect((await pool.query("SELECT push_token FROM sessions WHERE uid = $1", [bob.uid])).rows).toEqual([{ push_token: null }]));
+  });
+
+  it("leaves out the sources a device switched off", async () => {
+    const apns = fakeApns();
+    rebuild({}, { push: apns.sender, pushWindowMs: 10 });
+    const alice = await signUp("alice", "pw-alice", { username: "alice" });
+    const phone = await device(alice, "iPhone");
+    const bob = await signUp("bob", "pw-bob", { username: "bob" });
+    const group = await createGroup(bob);
+    expect((await invite(bob, group, alice)).status).toBe(201);
+    expect((await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B, off: ["groups", "nonsense"] })).status).toBe(400);
+    expect((await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B, off: ["groups", "groups"] })).status).toBe(200);
+    expect((await pool.query("SELECT push_off FROM sessions WHERE push_token = $1", [TOKEN_B])).rows).toEqual([{ push_off: ["groups"] }]);
+    // Groups off: bob's copy in the group isn't sent; alice's own copy on her Mac is.
+    await putItem(bob, group.id, group.sk);
+    await putItem(alice, alice.personalSpaceId, alice.personalKey);
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(apns.sent.map(body)).toEqual(["New copy from test"]);
+    // Registering again without `off` turns everything back on.
+    await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B, off: ["devices"] });
+    await putItem(alice, alice.personalSpaceId, alice.personalKey);
+    await putItem(bob, group.id, group.sk);
+    await vi.waitFor(() => expect(apns.sent).toHaveLength(2));
+    expect(body(apns.sent[1]!)).toBe("bob shared a copy");
+    await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B });
+    expect((await pool.query("SELECT push_off FROM sessions WHERE push_token = $1", [TOKEN_B])).rows).toEqual([{ push_off: [] }]);
   });
 
   it("moves a token to the session that registers it last", async () => {

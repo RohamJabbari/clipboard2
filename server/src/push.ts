@@ -5,6 +5,15 @@ import type { PushEnvironment, PushSender } from "./apns.js";
 // read the item, so the alert names the device or person only; the item's ciphertext rides along
 // (when it fits) for the app's notification extension to open and show a preview on the device.
 
+/** Where an alert comes from; a session can switch each off (`PUT /v1/push-token` → `off`). */
+export const PUSH_SOURCES = ["devices", "groups", "contacts"] as const;
+export type PushSource = (typeof PUSH_SOURCES)[number];
+
+/** The source of a write, for a recipient: their own other device, a group, or a contact. */
+export function pushSource(mine: boolean, spaceKind: string): PushSource {
+  return mine ? "devices" : spaceKind === "direct" ? "contacts" : "groups";
+}
+
 export interface ItemWrite {
   spaceId: string;
   itemId: string;
@@ -27,6 +36,7 @@ interface Alert {
   token: string;
   environment: PushEnvironment;
   body: string;
+  source: PushSource;
   thread: string;
   /** The writer's device, or person (another member), for a summary. */
   from: string;
@@ -63,7 +73,11 @@ export function pushNotifier(options: {
   };
 
   const deliver = async (alert: Alert, body = alert.body, data: Record<string, unknown> | null = alert.data) => {
-    const aps = { alert: { body }, sound: "default", "mutable-content": 1, "content-available": 1, "thread-id": alert.thread };
+    // The app's categories: Copy and Open for one item, Open alone for a summary (which is quiet).
+    const aps = {
+      alert: { body }, sound: "default", "mutable-content": 1, "content-available": 1, "thread-id": alert.thread,
+      category: `c2.${alert.source}${data ? "" : ".open"}`, ...(data ? {} : { "interruption-level": "passive" }),
+    };
     let payload: object = data ? { aps, c2: data } : { aps };
     if (data && Buffer.byteLength(JSON.stringify(payload)) > MAX_PAYLOAD) {
       const { x: _dropped, ...rest } = data;
@@ -108,8 +122,8 @@ export function pushNotifier(options: {
   };
 
   const fanOut = async (write: ItemWrite) => {
-    const { rows: recipients } = await pool.query<{ id: string; uid: string; push_token: string; push_env: PushEnvironment | null }>(
-      `SELECT s.id, s.uid, s.push_token, s.push_env FROM sessions s JOIN space_members m ON m.uid = s.uid
+    const { rows: recipients } = await pool.query<{ id: string; uid: string; push_token: string; push_env: PushEnvironment | null; push_off: string[] }>(
+      `SELECT s.id, s.uid, s.push_token, s.push_env, s.push_off FROM sessions s JOIN space_members m ON m.uid = s.uid
        WHERE m.space_id = $1 AND s.push_token IS NOT NULL AND s.id <> $2 AND s.expires_at > now()`,
       [write.spaceId, write.writer.sessionId],
     );
@@ -135,12 +149,16 @@ export function pushNotifier(options: {
     };
     for (const r of recipients) {
       const mine = r.uid === write.writer.uid;
+      const source = pushSource(mine, info.kind);
+      if (r.push_off.includes(source)) continue;
       const body = mine ? `New copy from ${device}` : info.kind === "direct" ? `${person} sent you a copy` : `${person} shared a copy`;
       enqueue(r.id, {
         token: r.push_token,
         environment: r.push_env ?? "production",
         body,
-        thread: `${write.spaceId}:${mine ? write.writer.sessionId : write.writer.uid}`,
+        source,
+        // One thread per source, and one per group (as the apps thread their own).
+        thread: source === "groups" ? `groups:${write.spaceId}` : source,
         from: mine ? device : person,
         data,
         collapseId: write.itemId,

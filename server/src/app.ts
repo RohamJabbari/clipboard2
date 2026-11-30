@@ -13,7 +13,7 @@ import { registerPasswordless, type Geo, sessionJson, SESSION_COLUMNS, INDEFINIT
 import { RateLimiter, Semaphore } from "./rateLimit.js";
 import { localChanges, type ChangeFeed } from "./changes.js";
 import type { PushSender } from "./apns.js";
-import { pushNotifier } from "./push.js";
+import { PUSH_SOURCES, pushNotifier } from "./push.js";
 import {
   burnScrypt,
   FAKE_KDF_ITERATIONS,
@@ -824,16 +824,22 @@ export function buildApp(deps: Deps): FastifyInstance {
   // MARK: Sessions
 
   /**
-   * Push (PROTOCOL.md → Push): an iOS session registers its APNs device token. A token moves to the
-   * session that registers it last, so a reinstalled app never gets alerts twice.
+   * Push (PROTOCOL.md → Push): an iOS session registers its APNs device token, and the sources it
+   * doesn't want alerts from. A token moves to the session that registers it last, so a reinstalled
+   * app never gets alerts twice.
    */
-  const pushTokenBody = z.object({ token: z.string().regex(/^[0-9a-f]{32,200}$/i), environment: z.enum(["production", "sandbox"]).default("production") });
+  const pushTokenBody = z.object({
+    token: z.string().regex(/^[0-9a-f]{32,200}$/i),
+    environment: z.enum(["production", "sandbox"]).default("production"),
+    off: z.array(z.enum(PUSH_SOURCES)).max(PUSH_SOURCES.length).default([]),
+  });
   app.put("/v1/push-token", async (request) => {
     const body = pushTokenBody.parse(request.body);
     const token = body.token.toLowerCase();
     await tx(pool, async (db) => {
-      await db.query("UPDATE sessions SET push_token = NULL, push_env = NULL WHERE push_token = $1 AND token_hash <> $2", [token, request.caller.tokenHash]);
-      await db.query("UPDATE sessions SET push_token = $1, push_env = $2 WHERE token_hash = $3", [token, body.environment, request.caller.tokenHash]);
+      await db.query("UPDATE sessions SET push_token = NULL, push_env = NULL, push_off = '{}' WHERE push_token = $1 AND token_hash <> $2", [token, request.caller.tokenHash]);
+      await db.query("UPDATE sessions SET push_token = $1, push_env = $2, push_off = $3 WHERE token_hash = $4",
+        [token, body.environment, [...new Set(body.off)], request.caller.tokenHash]);
     });
     return { enabled: push !== undefined };
   });
