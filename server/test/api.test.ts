@@ -405,6 +405,10 @@ describe("auth", () => {
     const alice = await signUp("alice");
     for (let i = 0; i < 3; i++) expect((await call(alice, "GET", "/v1/account")).status).toBe(200);
     expect((await call(alice, "GET", "/v1/account")).status).toBe(429);
+    // Another device of the same account has its own allowance.
+    const second = await logIn(alice.email, alice.password, "10.0.0.9");
+    expect(second.status).toBe(200);
+    expect((await call(second.body.token, "GET", "/v1/account")).status).toBe(200);
   });
 });
 
