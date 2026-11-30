@@ -17,25 +17,19 @@ struct SettingsView: View {
                 AccountSection(showSignIn: $showSignIn)
 
                 if let session = model.session {
-                    Section {
-                        Toggle(isOn: Bindable(model).notifiesCopies) {
-                            TileLabel("Notify About New Copies", symbol: "bell.badge.fill", tint: .red)
-                        }
-                        if session.isDeviceSession {
+                    NotificationsSection()
+                    if session.isDeviceSession {
+                        Section("Sync") {
                             LabeledContent {
                                 Text(SessionExpiry.describe(session.expiresAt, now: .now))
                             } label: {
                                 TileLabel("Signed in", symbol: "clock.fill", tint: .gray)
                             }
                         }
-                    } header: {
-                        Text("Sync")
-                    } footer: {
-                        Text("New copies from your other devices arrive by themselves while Clipboard2 is open. With notifications on, you're told about them when it isn't (“Meeting at 3” copied on your Mac); the preview is decrypted on this iPhone.")
                     }
                 }
 
-                if model.isSignedIn && !model.needsPassword {
+                if model.canSend {
                     Section {
                         NavigationLink {
                             ContactsView()
@@ -45,11 +39,21 @@ struct SettingsView: View {
                                     Text("\(model.security.contactRequests.incoming.count) waiting")
                                 }
                             } label: {
-                                TileLabel("Contacts", symbol: "person.2.fill", tint: Theme.Tint.contact)
+                                TileLabel("Contacts", symbol: "person.crop.circle.fill", tint: Theme.Tint.contact)
+                            }
+                        }
+                        NavigationLink {
+                            GroupsView()
+                        } label: {
+                            LabeledContent {
+                                let count = model.store.state.spaces.filter { $0.kind == .group }.count
+                                if count > 0 { Text("\(count)") }
+                            } label: {
+                                TileLabel("Groups", symbol: "person.2.fill", tint: Theme.Tint.group)
                             }
                         }
                     } footer: {
-                        Text("Send items to contacts, and vouch for them when they recover their account.")
+                        Text("Send items to contacts and groups, manage your groups, and vouch for contacts when they recover their account.")
                     }
                 }
 
@@ -72,10 +76,6 @@ struct SettingsView: View {
                     } label: {
                         TileLabel("Version", symbol: "info.circle.fill", tint: .gray)
                     }
-                    Link(destination: URL(string: "https://github.com/RohamJabbari/clipboard2-macOS")!) {
-                        TileLabel("Sync protocol and privacy", symbol: "lock.doc.fill", tint: Theme.Tint.code)
-                    }
-                    .foregroundStyle(.primary)
                 }
 
                 if model.isSignedIn {
@@ -121,19 +121,7 @@ private struct AccountSection: View {
                 .padding(.vertical, Theme.Space.xs)
                 .accessibilityElement(children: .combine)
                 if session.expired {
-                    Button("Sign In Again…") { showSignIn = true }
-                } else {
-                    Button {
-                        Task { await model.syncNow() }
-                    } label: {
-                        HStack {
-                            TileLabel("Sync Now", symbol: "arrow.triangle.2.circlepath", tint: Theme.accent)
-                            Spacer()
-                            if model.isSyncing { ProgressView() }
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .disabled(model.isSyncing)
+                    Button("Sign in again…") { showSignIn = true }
                 }
                 if let error = model.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -167,6 +155,18 @@ private struct AccountSection: View {
             if session.expired {
                 Label("Signed out by the server", systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(Theme.Tint.warning)
+            } else if model.pendingUploads > 0 {
+                // Everything here that isn't on the server yet, deletions included.
+                let count = model.pendingUploads
+                let failing = (model.pushProblem?.failures ?? 0) >= UploadState.failingAfter
+                Label(failing ? "\(count) \(count == 1 ? "change" : "changes") not uploaded"
+                              : "Waiting to upload \(count) \(count == 1 ? "change" : "changes")",
+                      systemImage: failing ? "exclamationmark.arrow.circlepath" : "arrow.up.circle")
+                    .foregroundStyle(failing ? AnyShapeStyle(Theme.Tint.warning) : AnyShapeStyle(.secondary))
+                if failing {
+                    Button("Retry now") { model.retryUpload() }
+                        .font(.caption.weight(.semibold))
+                }
             } else if model.isSyncing {
                 Label("Syncing…", systemImage: "arrow.triangle.2.circlepath")
                     .foregroundStyle(.secondary)

@@ -37,14 +37,11 @@ struct EmailAccountsSection: View {
             if let addError {
                 Text(addError).font(.callout).foregroundStyle(.orange)
             }
-            Toggle("Notify when a code arrives", isOn: Binding(get: { center.notifies }, set: { center.notifies = $0 }))
-            Toggle("Show codes in notifications", isOn: Binding(get: { center.showsCodeInNotification },
-                                                               set: { center.showsCodeInNotification = $0 }))
-                .disabled(!center.notifies)
+            MessagesCodesRow(reader: env.messagesCodes)
         } header: {
-            Text("Email accounts")
+            Text("Email and Messages codes")
         } footer: {
-            Text("Clipboard2 reads only mail from the last 10 minutes, on this Mac. It keeps the code, the sender's site and the time for 10 minutes, never the message. Nothing is synced or sent anywhere.")
+            Text("Clipboard2 reads only mail and texts from the last 10 minutes, on this Mac. It keeps the code, the sender's site and the time for 10 minutes, never the message. Nothing is synced or sent anywhere. Notifications for codes are in Settings → General.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -72,6 +69,26 @@ struct EmailAccountsSection: View {
                 // The user closed the sheet.
             } catch {
                 addError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+}
+
+/// "Find codes in Messages", and Full Disk Access when it's missing (never a dialog).
+private struct MessagesCodesRow: View {
+    @Bindable var reader: MessagesCodeReader
+
+    var body: some View {
+        Toggle(isOn: $reader.isOn) {
+            Text("Find codes in Messages")
+            Text("Sign-in codes from texts this Mac receives. Needs Full Disk Access to read Messages.")
+        }
+        if reader.status == .needsAccess {
+            HStack {
+                Label("Clipboard2 needs Full Disk Access to read Messages", systemImage: "lock.fill")
+                    .foregroundStyle(.orange)
+                Spacer()
+                Button("Open System Settings…") { MessagesCodeReader.openPrivacySettings() }
             }
         }
     }

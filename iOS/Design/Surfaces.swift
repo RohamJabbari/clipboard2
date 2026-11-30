@@ -21,6 +21,17 @@ extension View {
     func canvasBackground() -> some View {
         scrollContentBackground(.hidden).background(Theme.canvas)
     }
+
+    /// The app's confirmation before something is deleted or left: a sheet of choices with the
+    /// consequence spelled out, never a plain alert.
+    func confirmDelete(_ isPresented: Binding<Bool>, title: String, action: String = "Delete", message: String,
+                       perform: @escaping () -> Void) -> some View {
+        confirmationDialog(title, isPresented: isPresented, titleVisibility: .visible) {
+            Button(action, role: .destructive, action: perform)
+        } message: {
+            Text(message)
+        }
+    }
 }
 
 /// "Today", "Yesterday", a site: the Mac's `SectionHeading`, above a run of cards.

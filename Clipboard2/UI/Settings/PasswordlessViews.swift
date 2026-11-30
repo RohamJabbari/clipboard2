@@ -749,7 +749,7 @@ struct DeviceWindowRow: View {
 extension NotificationHub {
     /// New devices and recoveries always notify (they aren't one of the per-kind switches).
     func postSecurityAlert(_ text: String) {
-        let notification = AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: text, target: nil, groupId: "security")
+        let notification = AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: text, target: nil, threadID: "security")
         let poster = self.poster
         Task {
             var permission = await poster.permission()

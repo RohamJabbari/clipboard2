@@ -13,8 +13,15 @@ nonisolated struct MobileSpace: Codable, Identifiable, Equatable, Hashable, Send
     var name: String
     /// Your own Send access (groups; always true for contacts).
     var canSend: Bool
+    /// Groups (optional, so spaces stored by earlier builds still decode): whether you own it,
+    /// may see its secrets, and how many are in it.
+    var isOwner: Bool?
+    var canSeeSecrets: Bool?
+    var memberCount: Int?
 
     var isContact: Bool { kind == .direct }
+    var owns: Bool { isOwner == true }
+    var seesSecrets: Bool { owns || canSeeSecrets != false }
 
     /// From `GET /v1/spaces`; nil for spaces that aren't groups or contacts.
     static func make(_ space: RemoteSpace, uid: String, spaceKey: Data?) -> MobileSpace? {
@@ -23,8 +30,10 @@ nonisolated struct MobileSpace: Codable, Identifiable, Equatable, Hashable, Send
             let name = space.encryptedName.flatMap { sealed in
                 spaceKey.flatMap { try? SyncCrypto.decryptGroupName(sealed, spaceKey: $0, spaceId: space.id) }
             }
+            let owner = space.role == "owner"
             return MobileSpace(id: space.id, kind: .group, name: name?.isEmpty == false ? name! : "Group",
-                               canSend: space.canSend ?? true)
+                               canSend: owner || space.canSend != false, isOwner: owner,
+                               canSeeSecrets: owner || space.canSeeSecrets != false, memberCount: space.memberCount)
         case "direct":
             let other = space.members?.first { $0.uid != uid }?.name
             return MobileSpace(id: space.id, kind: .direct, name: other ?? "Contact", canSend: true)

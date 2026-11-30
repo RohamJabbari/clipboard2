@@ -4,28 +4,40 @@ import Foundation
 // each sync brings with what was known before. This file is the pure part: snapshots, the diff
 // that turns two of them into events, and the rules that decide how an event is delivered.
 
-/// The four switches in Settings → Sync → Notifications.
+/// The switches in Settings → General → Notifications. Most are a `NotificationSource` shared
+/// with iOS; group members and authenticators are the Mac's own.
 nonisolated enum NotificationKind: String, CaseIterable, Identifiable, Codable, Sendable {
-    case groupActivity, groupMembers, contacts, authenticators, otherDevices
+    case otherDevices, groupActivity, groupMembers, contacts, messages, email, authenticators
     var id: String { rawValue }
+
+    /// The shared source: its category and thread, and its title in Settings.
+    var source: NotificationSource? {
+        switch self {
+        case .otherDevices: .devices
+        case .groupActivity, .groupMembers: .groups
+        case .contacts: .contacts
+        case .messages: .messages
+        case .email: .email
+        case .authenticators: nil
+        }
+    }
+
+    /// Needs a Clipboard2 Sync account (codes are found on this Mac).
+    var needsSync: Bool { self != .messages && self != .email }
 
     var title: String {
         switch self {
-        case .otherDevices: "Your other devices"
-        case .groupActivity: "Group activity"
         case .groupMembers: "Group members"
-        case .contacts: "Contacts"
         case .authenticators: "Authenticators"
+        default: source?.title ?? rawValue
         }
     }
 
     var summary: String {
         switch self {
-        case .otherDevices: "What you copy on your iPhone and other devices (passwords and keys never show)."
-        case .groupActivity: "New items in your groups, and renamed groups."
         case .groupMembers: "People joining or leaving your groups, and changes to what you can do in them."
-        case .contacts: "Contact requests, new contacts and what they send you."
         case .authenticators: "Authenticators shared with you or handed over to you."
+        default: source?.summary ?? ""
         }
     }
 }
@@ -46,6 +58,15 @@ nonisolated enum NotificationTarget: Codable, Equatable, Hashable, Sendable {
     case emailCode(id: String)
     /// Copies, with this entry selected (a copy from your other devices).
     case copy(entryID: String)
+
+    /// The panel entry it selects, if any.
+    var entryID: String? {
+        switch self {
+        case .groupItem(_, let entryID, _), .copy(let entryID): entryID
+        case .inbox(let entryID): entryID
+        case .group, .people, .authenticator, .emailCode: nil
+        }
+    }
 
     /// Round trip through a notification's `userInfo`.
     var encoded: String {
@@ -78,8 +99,45 @@ nonisolated struct AppNotification: Equatable, Sendable {
     /// The bubble shown instead when notifications are off or not allowed. Contacts only, as before.
     var hudText: String? = nil
     var hudSymbol = "tray.and.arrow.down.fill"
-    /// Notifications of one thread are grouped by the system.
-    var thread: String { groupId ?? kind.rawValue }
+    /// The items it's about (panel entry ids, or a code's id): told once (`NotificationLedger`).
+    var itemIDs: [String] = []
+    var urgency: NotificationUrgency = .active
+    /// Offers Copy: one clip or one code.
+    var copyable = false
+    /// Its own thread instead of its source's (security alerts).
+    var threadID: String? = nil
+
+    init(kind: NotificationKind, text: NotificationText, target: NotificationTarget?, groupId: String? = nil,
+         arrivalIn: ArrivalPlace? = nil, hudText: String? = nil, hudSymbol: String = "tray.and.arrow.down.fill",
+         itemIDs: [String] = [], urgency: NotificationUrgency = .active, copyable: Bool = false, threadID: String? = nil) {
+        self.kind = kind
+        title = text.title
+        body = text.body
+        self.target = target
+        self.groupId = groupId
+        self.arrivalIn = arrivalIn
+        self.hudText = hudText
+        self.hudSymbol = hudSymbol
+        self.itemIDs = itemIDs
+        self.urgency = urgency
+        self.copyable = copyable
+        self.threadID = threadID
+    }
+
+    init(kind: NotificationKind, title: String, body: String, target: NotificationTarget?, groupId: String? = nil,
+         arrivalIn: ArrivalPlace? = nil, hudText: String? = nil, hudSymbol: String = "tray.and.arrow.down.fill",
+         threadID: String? = nil) {
+        self.init(kind: kind, text: NotificationText(title: title, body: body), target: target, groupId: groupId,
+                  arrivalIn: arrivalIn, hudText: hudText, hudSymbol: hudSymbol, threadID: threadID)
+    }
+
+    /// Notifications of one thread are grouped by the system: one per source, and one per group.
+    var thread: String {
+        threadID ?? kind.source?.thread(group: groupId) ?? kind.rawValue
+    }
+
+    /// The category, which decides the buttons.
+    var category: String? { kind.source?.category(copyable: copyable) }
 }
 
 /// What notifications compare between syncs. Persisted, so changes while the Mac was off are noticed.
@@ -130,6 +188,8 @@ nonisolated struct NotificationArrival: Equatable, Sendable {
     /// Personal space: a copy from one of your other devices, which named itself (or didn't).
     var isPersonal = false
     var fromDevice: String? = nil
+    /// A clip (history or saved), which a notification can copy.
+    var isClip: Bool { entryID.hasPrefix("c-") }
     /// Secrets and snippets live in a group's Saved, not its Copies.
     var isSaved: Bool { if case .secret = what { true } else if case .snippet = what { true } else { false } }
 }
@@ -212,10 +272,12 @@ nonisolated enum NotificationDiff {
         let mine = arrivals.filter(\.isPersonal)
         if let last = mine.last {
             let devices = Set(mine.map { $0.fromDevice ?? "" })
-            let body = mine.count == 1 ? CopyPreview.copiedOn(phrase(last.what), device: last.fromDevice)
-                                       : CopyPreview.copies(mine.count, device: devices.count == 1 ? last.fromDevice : nil)
-            events.append(AppNotification(kind: .otherDevices, title: "", body: body, target: .copy(entryID: last.entryID),
-                                          arrivalIn: .copies))
+            let text = mine.count == 1 ? NotificationText.copied(phrase(last.what), device: last.fromDevice)
+                                       : NotificationText.copies(mine.count, device: devices.count == 1 ? last.fromDevice : nil)
+            events.append(AppNotification(kind: .otherDevices, text: text, target: .copy(entryID: last.entryID),
+                                          arrivalIn: .copies, itemIDs: mine.map(\.entryID),
+                                          urgency: NotificationSource.devices.urgency(count: mine.count),
+                                          copyable: mine.count == 1 && last.isClip))
         }
 
         // Items, batched per group and author, and per contact.
@@ -244,10 +306,13 @@ nonisolated enum NotificationDiff {
             let first = batch.items[0]
             guard let group = new.groups[first.spaceId] else { continue }
             let name = group.members[first.authorUid] ?? old.groups[first.spaceId]?.members[first.authorUid] ?? "Someone"
-            let what = batch.items.count == 1 ? phrase(first.what) : "\(batch.items.count) items"
-            events.append(AppNotification(kind: .groupActivity, title: group.name, body: "\(name) shared \(what)",
+            let text = batch.items.count == 1 ? NotificationText.group(group.name, member: name, phrase: phrase(first.what))
+                                              : NotificationText.group(group.name, member: name, count: batch.items.count)
+            events.append(AppNotification(kind: .groupActivity, text: text,
                                           target: .groupItem(spaceId: first.spaceId, entryID: first.entryID, saved: first.isSaved),
-                                          groupId: first.spaceId, arrivalIn: .group(first.spaceId)))
+                                          groupId: first.spaceId, arrivalIn: .group(first.spaceId), itemIDs: batch.items.map(\.entryID),
+                                          urgency: NotificationSource.groups.urgency(count: batch.items.count),
+                                          copyable: batch.items.count == 1 && first.isClip))
         }
 
         // New contacts: a request you made was accepted, or someone used your code.
@@ -260,10 +325,14 @@ nonisolated enum NotificationDiff {
         for batch in contactBatches {
             let first = batch.items[0]
             guard let contact = new.contacts[first.spaceId] else { continue }
-            let what = batch.items.count == 1 ? phrase(first.what) : "\(batch.items.count) items"
-            events.append(AppNotification(kind: .contacts, title: contact.name, body: "sent \(what)",
-                                          target: .inbox(entryID: first.entryID), arrivalIn: .inbox,
-                                          hudText: "\(contact.name) sent you \(what)"))
+            let count = batch.items.count
+            let what = count == 1 ? phrase(first.what) : "\(count) items"
+            let text = count == 1 ? NotificationText.contact(contact.name, phrase: what)
+                                  : NotificationText.contact(contact.name, count: count)
+            events.append(AppNotification(kind: .contacts, text: text, target: .inbox(entryID: first.entryID), arrivalIn: .inbox,
+                                          hudText: "\(contact.name) sent you \(what)", itemIDs: batch.items.map(\.entryID),
+                                          urgency: NotificationSource.contacts.urgency(count: count),
+                                          copyable: count == 1 && first.isClip))
         }
 
         // Authenticators: handed over to you, or shared with you (once its name is known).
@@ -288,6 +357,16 @@ nonisolated enum NotificationDiff {
         return isOn ? on : off
     }
 
+    /// A sign-in code found on this Mac: "Code 482913 from paypal.com", with Copy. `detail` is the
+    /// mail account or the text's sender.
+    static func codeEvent(_ code: EmailCode, detail: String?, showingCode: Bool) -> AppNotification {
+        let channel = code.channel ?? .email
+        return AppNotification(kind: channel == .messages ? .messages : .email,
+                               text: .code(code.code, from: code.source, channel: channel, detail: detail, showingCode: showingCode),
+                               target: .emailCode(id: code.id), itemIDs: ["e-" + code.id], urgency: channel.source.urgency(),
+                               copyable: true)
+    }
+
     /// New incoming contact requests (already filtered to ones not seen before).
     static func requestEvents(_ requests: [ContactRequest]) -> [AppNotification] {
         requests.map {
@@ -302,7 +381,7 @@ nonisolated enum NotificationDiff {
     static func phrase(_ what: NotificationArrival.What) -> String {
         switch what {
         case .image: return "an image"
-        case .secret: return "a secret"
+        case .secret: return CopyPreview.sensitive
         case .files(let names): return names.count == 1 ? "“\(names[0])”" : "\(names.count) files"
         case .labelled(let label): return CopyPreview.quoted(label)
         case .snippet(let name): return CopyPreview.quoted(name)
@@ -329,7 +408,7 @@ nonisolated enum NotificationDelivery: Equatable, Sendable {
     case drop
 }
 
-/// The user's choices (Settings → Sync → Notifications).
+/// The user's choices (Settings → General → Notifications).
 nonisolated struct NotificationSettings: Equatable, Sendable {
     var enabled = true
     var kinds: Set<NotificationKind> = Set(NotificationKind.allCases)

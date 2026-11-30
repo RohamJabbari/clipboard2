@@ -6,9 +6,12 @@ nonisolated enum CopyPreview {
     /// At most this many characters of a line are shown.
     static let maxLength = 40
 
-    /// "“first line”", or "some text" for something that looks secret (or is empty).
+    /// Said instead of the text of anything that looks like a password, key or code.
+    static let sensitive = "sensitive text"
+
+    /// "“first line”", "sensitive text" for something that looks secret, or "some text" when empty.
     static func text(_ text: String) -> String {
-        if SensitiveText.detect(text) != nil { return "some text" }
+        if SensitiveText.detect(text) != nil { return sensitive }
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         return line.isEmpty ? "some text" : quoted(line)

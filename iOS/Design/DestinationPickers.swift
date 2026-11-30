@@ -20,7 +20,7 @@ struct SaveDestinationPicker: View {
         }
         return order.map { id in
             let items = bySpace[id] ?? []
-            let title = items.first.map { $0.isGroup ? ($0.path.first ?? "Group") : "Personal" } ?? ""
+            let title = items.first.map { $0.isGroup ? ($0.path.first ?? "Group") : SpaceSections.meTitle } ?? ""
             return (id, title, items)
         }
     }

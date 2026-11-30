@@ -19,7 +19,7 @@ settings:
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
     MARKETING_VERSION: "1.13.1"
-    CURRENT_PROJECT_VERSION: "31"
+    CURRENT_PROJECT_VERSION: "33"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and

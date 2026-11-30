@@ -81,6 +81,24 @@ struct SMSCodeExtractionTests {
         #expect(SMSCodeExtractor.extract(sample.message)?.code == sample.code)
     }
 
+    /// The setup guide catches every text, not only ones saying "code": these must still be found.
+    @Test(arguments: [
+        ("Your PIN is 4821", "4821"),
+        ("Ihre mTAN lautet 123456", "123456"),
+        ("123456 ist Ihr Bestätigungscode", "123456"),
+        ("OTP: 556677", "556677"),
+        ("Use 9921 to verify", "9921"),
+        ("Your one-time password is 703915. It expires in 5 minutes.", "703915"),
+        ("Ihre TAN: 993311", "993311"),
+        ("Dein Einmalkennwort: 662301", "662301"),
+        ("Passcode 220044 for your login", "220044"),
+        ("Ihr Sicherheitscode: 4410", "4410"),
+        ("Verification: 448812", "448812"),
+    ])
+    func findsCodesWithoutTheWordCode(_ message: String, _ code: String) {
+        #expect(SMSCodeExtractor.extract(message)?.code == code)
+    }
+
     @Test func originBoundNeedsTheLastLine() {
         let result = SMSCodeExtractor.extract("@example.com #123456 is not at the end\nYour code is 654321")
         #expect(result?.code == "654321")

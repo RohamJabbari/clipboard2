@@ -9,15 +9,19 @@ same repo and xcodegen project.
 | Area | Status |
 |---|---|
 | Shared code with the Mac app (`Core/`) | Done |
-| Copies (history), Saved (folders), Auth (read + copy), Settings | Done |
+| Copies (history), Saved (folders, slim rows), Auth, Settings; "Me" and each group as sections and chips in Saved and Auth | Done |
+| Preview on tap (QuickLook for images and files, full text, links with Open; swipe between items) | Done |
+| Item actions: Share (system share sheet with the real image or files), Send to, Save to, Delete (confirmed); same swipes and long-press everywhere; folders rename and delete | Done |
+| Editing Auth by hand: logins, secrets, authenticators (setup key or otpauth:// link), notes on a site | Done |
+| Groups: create, rename, members and their Send/Secrets access, invite codes, join, leave, delete | Done |
 | Sign-in with email and password, or without one (approval from another device, recovery with contacts); approving devices and vouching for contacts | Done (recovery setup is Mac only) |
-| Sync: personal space (clips, folders, secrets), authenticator spaces, shared codes | Done, push of clips only |
+| Sync: personal space (clips, folders, secrets, origins), authenticator spaces, groups' Saved and secrets, shared codes; fully automatic, transient failures retried quietly | Done |
 | Live sync in front (waiting heads poll), push notifications in the background ("“…” copied on Roham's Mac") | Done |
 | Share extension "Share to Clipboard2" (text, links, images, files; previews; Save with label and a searchable personal or group folder; Send To contacts and groups) | Done |
 | First sync after sign-in on its own screen with a progress bar and percentage | Done |
 | Send To… on a clip (contacts and groups, searchable) | Done |
 | SMS codes: "Save Sign-in Code" App Intent + Settings → Set up SMS codes | Done |
-| Showing group and contact items (Inbox), snippets, editing passwords and authenticators, AutoFill | Next |
+| A contact Inbox, groups' history, snippets, sharing authenticator codes, AutoFill | Next |
 
 ## Layout
 
@@ -59,13 +63,42 @@ itself through a small design system shared by the app and the share extension:
   the prominent button, and `SearchHighlight` (matches in yellow, like the Mac).
 - **Motion:** `Motion.quick` and `Motion.morph` (the Mac's chip spring), always through
   `.motion(_:value:)` or `withMotion`, which turn into no animation with Reduce Motion.
+- **Tab layout** (`TabScreen`): every list tab (Copies, Saved, Auth) has its name and filter chips
+  fixed at the top and its search field at the bottom, just above the tab bar. A plain stack, so
+  it holds in portrait, landscape and after rotating (the chips used to sit in a `safeAreaInset`
+  and ended up over the first row after a rotation). Settings has neither.
 - **Screens:** Copies as cards grouped by day, with filter chips (All, Text, Links, Images, Files,
   Saved), type-aware text (a link shows its site, code is monospaced, a colour its swatch, a
-  credential stays hidden), images as a wide thumbnail, files by name, size and type; tap copies
-  (toast and haptic), swipe right copies or saves, swipe left deletes or sends, long-press shows a
-  preview with the menu. Saved shows folders as tiles, then items. Auth groups cards by site with
-  large monospaced codes and a ring; locked, it shows the mark and one Unlock button. Settings
-  starts with the account and sync status. On iPad the sections sit in a sidebar.
+  credential stays hidden), images as a wide thumbnail, files by name, size and type. Saved has one
+  slim row per folder or item. Saved and Auth show "Me" and each group as sections, with chips
+  (All, Me, each group) to pick one. Auth groups cards by site within them, with large monospaced
+  codes and a ring; locked, it shows the mark and one Unlock button. Settings starts with the
+  account and sync status. On iPad the sections sit in a sidebar.
+- **Items** (`ClipActions`, `ItemPreview`): a tap opens the preview, full screen: images, PDFs and
+  other files in QuickLook (zoom, every page), text in full and selectable, a link with its address
+  and Open; swipe for the next item. Every item has the same commands in its long-press menu, the
+  preview's toolbar and its swipes (right: Save or Unsave, Send or Share; left: Delete, Share):
+  Copy, Share (the system share sheet with the image or files themselves), Send to, Save to (a
+  label and a place, personal or a group's), Delete after a confirmation. Folders rename and delete
+  (their contents move up a level, like on the Mac).
+- **Selecting** (`Selection`): Select in a tab's header (or Select in a row's menu) puts circles on
+  the rows; a tap toggles, the title counts what's chosen, Select all and Cancel sit beside it, and
+  a bar replaces the search field. In Copies and Saved the bar is the same commands for all of
+  them at once (Share as one share sheet with every file, image and text, Send to, Save to, Delete
+  with one confirmation); in Auth, logins, secrets and notes can be selected (Send to group,
+  Delete), codes can't. Folders rest while selecting.
+- **Upload state** (`UploadState`): a row whose item isn't on the server yet shows a quiet arrow
+  ("Waiting to upload"); one the server refused, or that keeps failing (three pushes in a row),
+  shows a warning ("Not uploaded"). The preview says the same, with the reason and Retry; a row's
+  menu has Retry upload. Settings counts the changes waiting, deletions included.
+- **Editing Auth** (`AuthEditors`, `VaultEdits`): + beside a site (or beside the title) adds a
+  login, a secret, an authenticator (setup key or pasted `otpauth://` link, the Mac's advanced
+  settings) or a note; long-press or swipe edits, sends a secret to a group, or deletes. Notes live
+  in the site's origin (the Mac's hand-edited sites), made on the first note so the Mac files the
+  site's entries there too. A group's secret can be changed by its author or the group's owner.
+- **Groups** (Settings → Groups, `GroupCenter`): the Mac's group sheet: create, rename, members with
+  their Send and Secrets access, remove, invite codes (copy, send with the share sheet, revoke),
+  join with a code, leave or delete, each confirmed.
 - **Sample data:** Debug builds launched with `-demo` show made-up items (`iOS/App/DemoData.swift`)
   and never sync; `-demoTab saved|auth|settings`, `-demoLocked`, `-demoFirstSync`, `-demoSignIn`,
   `-demoEmpty` and `-demoSignedOut` pick the screen. Use it for screenshots, never real data.
@@ -89,7 +122,7 @@ both platforms classify and caption alike.
 - **SMS codes:** the app's own Keychain, deleted after 10 minutes.
 - **Auth lock** (`AuthLock`): opening the Auth tab asks for Face ID, Touch ID or the passcode
   (`.deviceOwnerAuthentication`), every time, and again when the app comes back from the background
-  while Auth shows. Until then Auth shows only "Auth Is Locked" and Unlock; cancelling stays locked.
+  while Auth shows. Until then Auth shows only "Auth is locked" and Unlock; cancelling stays locked.
   Inside, passwords and codes show and copy without further prompts. Leaving the tab or going to
   the background locks it. A device without a passcode isn't asked.
 
@@ -97,8 +130,10 @@ both platforms classify and caption alike.
 Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/payloads:
 - Pulls the personal space and every authenticator space (`changes` paging, `resetRequired`
   restart with `full=1`), then `GET /v1/shared-codes`. Each page is applied with one store write.
-- Groups: only their folders are kept (for Save into a group's folder); their clips and secrets
-  aren't shown on iOS yet. Groups and contacts (`direct` spaces) are stored with their names (a
+- Groups: their folders, saved items and (when you may see them) secrets are kept; their history
+  isn't, and an item taken out of a group's Saved leaves this device. Origins of the personal space
+  are kept for their notes. When sync starts keeping more (`MobileSync.contentVersion`), every
+  space is walked from the start once, so items skipped before arrive. Groups and contacts (`direct` spaces) are stored with their names (a
   group's decrypted, a contact's the other member's) and your Send access, for Save and Send To. A
   group or contact whose key doesn't open is skipped without stopping the sync; one that went away
   takes its local data along.
@@ -111,23 +146,36 @@ Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/p
   `updatedAt`; `user` tombstones delete; `trimmed` ones stop tracking a personal history item.
 - Space keys are pinned (SHA-256 per space id, like the Mac's `spaceKeyPins`): a swapped key is refused.
 - Pushes clips created or changed here (share, paste, save/unsave, label, copy), uploading images,
-  thumbnails and files as blobs first; deletes as tombstones. `409` applies the server's version.
+  thumbnails and files as blobs first; folders renamed here; secrets, authenticators and origins
+  edited here (an authenticator added here gets its own space first, like on the Mac); deletes as
+  tombstones (an authenticator deletes its whole space). `409` applies the server's version; an
+  edit refused for good (someone else's item in a group) is reported once and the server's
+  version comes back.
 - Content hashes, previews and payload fields are made the same way as on the Mac, so sharing a text
   the Mac already has merges into one item.
 - **Live** (`LiveSync`): from launch and on every return to the front, the app asks for heads with
   the `rev` it last synced at; the server holds the request until something is written
   (PROTOCOL.md → Heads), the app syncs and asks again at once. A copy on the Mac is here about a
   second later. Against a server without `rev`: every 20 s. Errors back off 2 s → 30 s.
-- Also on pull-to-refresh and after each local change. A sync asked for while one runs runs once
-  more right after (`CoalescingRunner`); before, it was skipped, and a clip pasted during a sync
-  waited for some later trigger.
+- **Automatic only:** there's no Sync button or pull-to-refresh. A failed sync is judged by
+  `SyncRetry`: rate limits (waiting the server's Retry-After), the network, timeouts and server
+  errors are retried quietly with backoff while the data on screen stays; the first-sync screen
+  rides out five of them before it offers Try Again. Only a problem the user must act on (storage
+  full, clock off) shows, as "Sync needs your attention"; signed out asks to sign in again.
+- **Pushes don't wait:** a change here (capture, save, edit, send, delete) is pushed at once on
+  its own lane (`AppModel.pushNow`, `MobileSync.pushPending`), not after the next pull or heads
+  answer. A sync pushes first, then pulls; thumbnails download after it, apart, so they never
+  hold up the next sync, and a re-read of every space (`contentVersion`) never holds back a new
+  item. Pushes run one at a time, so an item is never sent twice at once. Each lane runs once
+  more when asked while it runs (`CoalescingRunner`).
 - **In the background** (PROTOCOL.md → Push): the app registers for remote notifications and sends
   its APNs token for its session (`PUT /v1/push-token`, sandbox for Debug, production otherwise).
   A copy on another device sends an alert with the sealed item; the **Clipboard2 Notifications**
   extension (`iOS/NotificationService`) opens it with the pinned space key, shows
   "“Meeting at 3” copied on Roham's Mac" (passwords and keys read "some text") and stores the clip.
   `content-available` lets iOS wake the app to sync. In front, personal copies don't show a banner
-  (Copies updates by itself). Settings → **Notify About New Copies** off unregisters the device.
+  (Copies updates by itself). Settings → **Notifications** has a switch per source (my devices,
+  groups, contacts: notifications-contacts.md → Sources); all off unregisters the device.
 - Copies lists history plus saved clips copied again since they were saved (with a bookmark): the
   same text copied on the Mac merges into the saved clip, which used to stay in Saved only.
 - `401 unauthenticated` marks the session expired; Copies and Settings ask to sign in again.
@@ -212,10 +260,18 @@ documented URL for the Automation tab or a new automation (its URL scheme opens 
 shortcut, or a new empty shortcut). An iCloud shortcut link only adds a shortcut, not an automation,
 and isn't needed because the action ships with the app. So:
 - **One tap:** Settings → **Set up SMS codes** → **Open Shortcuts** (`shortcuts://`).
-- **Not one tap (six steps, once, shown inline):** Automation → + → Message (Any Sender) → Run
-  Immediately, Notify When Run off → New Blank Automation → Add Action "Save Sign-in Code" → Message =
-  Shortcut Input, Sender = Shortcut Input → Sender → Done.
-- The setup screen has a test box: paste a message and see the code and site it would save.
+- **Not one tap (a guide, one step per page with a drawn picture of Shortcuts, `SMSSetupView`,
+  `SMSSetupSteps`, `SMSSetupPictures`):** on iOS 27 an automation is a shortcut whose first step is
+  the trigger. Automation → + → Automation → Message → open "When I receive a message where" →
+  change **Sender** to **Message** and type a single space, remove "Message contains code" →
+  Automation on, Confirm Before Run off → Search "Save Sign-in Code" → Message = Shortcut Input,
+  Sender = Shortcut Input → Sender → Done. On iOS 26 and earlier each page also shows the older
+  wording (Automation tab, Run Immediately, Notify When Run, New Blank Automation).
+- **Why a space:** Sender only offers contacts, and the automation can't be turned on until Sender
+  is set, so a Sender condition would miss banks and short codes. "Message contains" a space
+  matches every text of more than one word, whatever it calls the code (code, PIN, TAN, OTP or
+  nothing); only a one-word text such as a bare "482913" is missed. The extractor ignores the rest.
+- The last page is a test: paste a message and see the code and site it would save.
 - Note: iOS already suggests SMS codes above the keyboard. This feature puts them in Auth under their
   site; it becomes much more useful once codes sync to the Mac (see Next).
 
@@ -256,7 +312,8 @@ and isn't needed because the action ships with the app. So:
 - `SMSCodeTests`: 25 message samples (Google `G-`, origin-bound, German "Ihr Code lautet", mTAN with
   amount and IBAN, Freigabe-TAN, Raiffeisen/BAWAG/George/DKB, PayPal, Revolut, N26, WhatsApp,
   Microsoft, iMessage from an email address, a learned sender, and non-codes: tracking numbers,
-  promo codes, appointments, chat) for the code and the site; reasons in order; sender keys;
+  promo codes, appointments, chat) for the code and the site; 11 codes in texts that never say
+  "code" (PIN, mTAN, OTP, "Use 9921 to verify", Einmalkennwort…); reasons in order; sender keys;
   everyday words; abbreviations; the code store's expiry, de-duplication and learning a sender.
 - `MobileSyncTests`: pulling sealed items, rollback and `rev` checks, last-write-wins against a
   local change, tombstones, merging duplicates, delete tombstones, password unlock, space-key pins.
@@ -267,8 +324,16 @@ and isn't needed because the action ships with the app. So:
   group folder, contacts, groups, no Send access, one copy per space), naming groups and contacts,
   the `ios` platform.
 - `SendingTests`: one clip per placement, copied files, copies without blobs and per-write fields,
-  refused copies reported and dropped, groups giving only their folders, gone groups, a group with
-  a changed key skipped.
+  refused copies reported and dropped, groups giving their folders and saved items (not history),
+  a group's secrets only for members who may see them, gone groups, a group with a changed key skipped.
+- `EditingTests`: quiet retries (Retry-After, backoff, what's reported, "1 second"), "Me" and groups
+  as sections, vault edits (stamping, last write wins, a push racing an edit, tombstones, refusals
+  reported once, vaults from earlier builds), notes going into a site's origin, the login, secret
+  and authenticator drafts (validation, kept fields, pasted links), deleting and renaming folders.
+- `PushLaneTests` (against an in-memory server behind `SyncAPI`'s transport): a change pushed
+  without a pull, a sync pushing before it pulls, a push not waiting for a long pull or a re-read,
+  two pushes at once sending an item once, what counts as waiting. Also `UploadStateTests` and
+  `SelectionTests`.
 
 Not covered by automated tests: the network round trip against a real server, the share extension
 UI and the Shortcuts automation itself (manual, below).
@@ -278,8 +343,8 @@ UI and the Shortcuts automation itself (manual, below).
 1. Setting up recovery contacts on the iPhone (today on the Mac).
 2. Sync SMS codes to the user's Macs (sealed like shared codes, short-lived) so a text on the phone
    fills on the Mac. This is where SMS codes pay off; it needs a protocol addition.
-3. Showing group items and a contact Inbox (sending works), send to device, snippets.
-4. Editing passwords and authenticators, adding authenticators by QR code.
+3. A contact Inbox and groups' history (sending works), send to device, snippets.
+4. Adding authenticators by QR code, sharing an authenticator's codes, an origin's documents.
 5. AutoFill credential provider extension for passwords and one-time codes.
 7. A proper iOS app icon (the current one is the Mac icon cropped and flattened).
 8. Large file uploads from the share extension via a background `URLSession`.

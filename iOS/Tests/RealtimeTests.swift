@@ -155,7 +155,10 @@ struct CopyPushTests {
         let id = SyncCrypto.newID()
         let push = try #require(CopyPush(userInfo: try userInfo(text: "Meeting at 3\nRoom 2", id: id, at: 1_000)))
         let clip = try #require(try sync.open(push, in: space(key: key)))
-        #expect(CopyAlert.body(for: clip, push: push, me: session.uid, space: nil) == ("", "“Meeting at 3” copied on Roham's Mac"))
+        let source = PushNotice.source(of: push, me: session.uid, space: nil, category: "")
+        #expect(source == .devices)
+        #expect(PushNotice.text(for: clip, push: push, source: source, space: nil)
+                == NotificationText(title: "", body: "“Meeting at 3” copied on Roham's Mac"))
         // In Copies before the app syncs; the cursor stays where it was.
         #expect(store.state.clip(id)?.payload.text == "Meeting at 3\nRoom 2")
         #expect(store.state.cursors.isEmpty)
@@ -164,7 +167,7 @@ struct CopyPushTests {
     @Test func neverShowsWhatLooksLikeAPassword() throws {
         let push = try #require(CopyPush(userInfo: try userInfo(text: "hT7#kq9!Lm2$xZ", id: SyncCrypto.newID(), at: 1_000)))
         let clip = try #require(try sync.open(push, in: space(key: key)))
-        #expect(CopyAlert.body(for: clip, push: push, me: session.uid, space: nil).body == "Some text copied on Roham's Mac")
+        #expect(PushNotice.text(for: clip, push: push, source: .devices, space: nil).body == "Sensitive text copied on Roham's Mac")
     }
 
     @Test func refusesAKeyThatDoesNotMatchItsPin() throws {
@@ -182,8 +185,17 @@ struct CopyPushTests {
         let push = try #require(CopyPush(userInfo: info))
         let clip = ClipPayload(kind: "text", text: "Hi", preview: "Hi", createdAt: 1, lastCopiedAt: 1, contentHash: "h")
         let contact = MobileSpace(id: "d", kind: .direct, name: "sam", canSend: true)
-        #expect(CopyAlert.body(for: clip, push: push, me: session.uid, space: contact) == ("sam", "sent you “Hi”"))
+        let fromContact = PushNotice.source(of: push, me: session.uid, space: contact, category: "c2.groups")
+        #expect(fromContact == .contacts)
+        #expect(PushNotice.text(for: clip, push: push, source: fromContact, space: contact)
+                == NotificationText(title: "sam", body: "Sent you “Hi”"))
         let group = MobileSpace(id: "g", kind: .group, name: "Family", canSend: true)
-        #expect(CopyAlert.body(for: clip, push: push, me: session.uid, space: group) == ("Family", "sam shared “Hi”"))
+        let fromGroup = PushNotice.source(of: push, me: session.uid, space: group, category: "")
+        #expect(fromGroup == .groups)
+        #expect(PushNotice.text(for: clip, push: push, source: fromGroup, space: group)
+                == NotificationText(title: "sam in Family", body: "“Hi”"))
+        // A space this iPhone hasn't synced yet: the server's category says whose it is.
+        #expect(PushNotice.source(of: push, me: session.uid, space: nil, category: "c2.contacts") == .contacts)
+        #expect(PushNotice.source(of: push, me: session.uid, space: nil, category: "") == .groups)
     }
 }

@@ -35,20 +35,6 @@ nonisolated struct CopyPush: Equatable, Sendable {
     }
 }
 
-nonisolated enum CopyAlert {
-    /// What the notification says once the clip is open: "“Meeting at 3” copied on Roham's Mac", or
-    /// for someone else's copy, their name and the space ("sam shared “Meeting at 3”").
-    static func body(for clip: ClipPayload, push: CopyPush, me: String, space: MobileSpace?) -> (title: String, body: String) {
-        let phrase = CopyPreview.phrase(of: clip)
-        if push.authorUid == nil || push.authorUid == me {
-            return ("", CopyPreview.copiedOn(phrase, device: push.device))
-        }
-        let person = push.name ?? "Someone"
-        if space?.isContact == true { return (person, "sent you \(phrase)") }
-        return (space?.name ?? "", "\(person) shared \(phrase)")
-    }
-}
-
 extension MobileSync {
     /// Opens the clip a push carries (fetching the space for its key), and stores it if it's
     /// personal. See `open(_:in:)`.
@@ -70,17 +56,5 @@ extension MobileSync {
         guard case .clip(let clip) = try SyncPayload.decode(plaintext), clip.rev == nil || clip.rev == push.updatedAt else { return nil }
         if push.spaceId == session.personalSpaceId { apply(remote, spaceId: push.spaceId, itemKey: itemKey) }
         return clip
-    }
-}
-
-extension CopyAlert {
-    /// The notification text for a push, opened with this device's session; nil when it can't be
-    /// (signed out, no ciphertext, a key that doesn't match its pin).
-    @MainActor static func open(_ push: CopyPush) async -> (title: String, body: String)? {
-        guard let session = SessionKeychain.load(), !session.expired else { return nil }
-        let store = MobileStore()
-        let sync = MobileSync(session: session, store: store, vault: nil, saveSession: { _ in })
-        guard let clip = try? await sync.open(push) else { return nil }
-        return body(for: clip, push: push, me: session.uid, space: store.state.space(push.spaceId))
     }
 }

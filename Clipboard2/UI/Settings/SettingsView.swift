@@ -107,6 +107,8 @@ struct GeneralSettingsView: View {
                 }
             }
 
+            NotificationsSection()
+
             TextFieldIconsSection()
 
             UpdatesSection()

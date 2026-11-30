@@ -106,8 +106,15 @@ extension View {
 
 /// `withAnimation` that honours Reduce Motion.
 @MainActor
-func withMotion(_ animation: Animation = Motion.quick, _ body: () -> Void) {
-    if UIAccessibility.isReduceMotionEnabled { body() } else { withAnimation(animation, body) }
+@discardableResult
+func withMotion<T>(_ animation: Animation = Motion.quick, _ body: () -> T) -> T {
+    if UIAccessibility.isReduceMotionEnabled { return body() }
+    return withAnimation(animation, body)
+}
+
+extension String {
+    /// Nil for an empty string (an optional field left blank).
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 // MARK: - Time

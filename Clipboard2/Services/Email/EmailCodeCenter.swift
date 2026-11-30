@@ -29,7 +29,7 @@ final class EmailCodeCenter {
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     /// Messages already looked at (account + message id → when it arrived), so nothing is read twice.
     @ObservationIgnored private var seen: [String: Date] = [:]
-    /// A new code arrived (for the notification).
+    /// A new code arrived, from email or Messages (for the notification).
     @ObservationIgnored var onNewCode: (EmailCode) -> Void = { _ in }
     /// An account was added or removed.
     @ObservationIgnored var onAccountsChanged: () -> Void = {}
@@ -41,6 +41,7 @@ final class EmailCodeCenter {
     /// How long a focused code field keeps the fast cadence.
     static let codeFieldWindow: TimeInterval = 5 * 60
 
+    /// Before notifications had sources: false moved to the Email switch being off (`Preferences`).
     static let notifyKey = "emailCodesNotify"
     static let showCodeKey = "emailCodesShowInNotification"
 
@@ -54,13 +55,9 @@ final class EmailCodeCenter {
 
     // MARK: Settings
 
-    var notifies: Bool {
-        get { access(keyPath: \.revision); return defaults.object(forKey: Self.notifyKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.notifyKey); revision &+= 1 }
-    }
-
+    /// "Code 482913 from …" rather than "Sign-in code from …" (on unless switched off).
     var showsCodeInNotification: Bool {
-        get { access(keyPath: \.revision); return defaults.bool(forKey: Self.showCodeKey) }
+        get { access(keyPath: \.revision); return defaults.object(forKey: Self.showCodeKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.showCodeKey); revision &+= 1 }
     }
 
@@ -172,12 +169,16 @@ final class EmailCodeCenter {
         status[account.id] = EmailAccountStatus(lastChecked: now, error: nil)
         let since = now.addingTimeInterval(-EmailCode.lifetime)
         seen = seen.filter { $0.value > since.addingTimeInterval(-300) }
-        for code in Self.codes(in: messages, account: account, since: since, seen: &seen)
-        where !codes.contains(where: { $0.code == code.code && $0.source == code.source }) {
-            codes.insert(code, at: 0)
-            if notifies { onNewCode(code) }
-            codesChanged()
-        }
+        for code in Self.codes(in: messages, account: account, since: since, seen: &seen) { received(code) }
+    }
+
+    /// A code found in a mail or a text: kept, offered and announced, unless it's here already
+    /// (the same code from the same site, resent or found twice).
+    func received(_ code: EmailCode) {
+        guard !codes.contains(where: { $0.code == code.code && $0.source == code.source }) else { return }
+        codes.insert(code, at: 0)
+        onNewCode(code)
+        codesChanged()
     }
 
     func failed(_ account: EmailAccount, _ error: Error, now: Date = .now) {
@@ -210,6 +211,11 @@ final class EmailCodeCenter {
 
     /// The code's account address, for the preview.
     func address(of code: EmailCode) -> String? { accounts.first { $0.id == code.accountID }?.address }
+
+    /// Where a code came from, for its notification: the mail account, or the text's sender.
+    func detail(of code: EmailCode) -> String? {
+        code.channel == .messages ? code.sender : address(of: code)
+    }
 
     // MARK: Expiry
 

@@ -177,7 +177,7 @@ struct DestinationsTests {
                         memberCount: 2, createdAt: 0, members: members, canSend: canSend)
         }
         #expect(MobileSpace.make(remote("g1", "group", name: sealed), uid: "me", spaceKey: key)
-                == MobileSpace(id: "g1", kind: .group, name: "Family", canSend: true))
+                == MobileSpace(id: "g1", kind: .group, name: "Family", canSend: true, isOwner: false, canSeeSecrets: true, memberCount: 2))
         #expect(MobileSpace.make(remote("g2", "group", canSend: false), uid: "me", spaceKey: key)?.name == "Group")
         #expect(MobileSpace.make(remote("g2", "group", canSend: false), uid: "me", spaceKey: key)?.canSend == false)
         let direct = MobileSpace.make(remote("d1", "direct", members: [MemberName(uid: "me", name: "roham"), MemberName(uid: "u2", name: "sam")]),

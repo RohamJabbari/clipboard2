@@ -35,6 +35,42 @@ Use real system notifications: Mac `UNUserNotificationCenter`; Windows toast not
   - If it's denied, Settings shows "Notifications are off in System Settings" with a button to open them.
   - No custom dialogs.
 
+## Sources (1.14)
+Every notification has a source, shared by the Mac and iOS in `Core/Notifications`: its switch, its
+category (the buttons) and its thread (Notification Center groups by it). Wording is in
+`NotificationText`, so both platforms say the same thing.
+
+| Source | Mac | iPhone | Title / body | Buttons | Level |
+|---|---|---|---|---|---|
+| My devices | sync | push | "" / "“Meeting at 3” copied on Roham's iPhone", "Sensitive text copied on …", "3 copies from …" | Copy, Open (one item) | active; passive for several |
+| Groups | sync | push | "Ali in Softmaze" / "“…”", "Sensitive text", "3 new items" | Copy, Open (one clip); Open for secrets and snippets | active; passive for several |
+| Contacts | sync | push | "pat" / "Sent you “…”", "Sent you 3 items"; contact requests and new contacts | Copy, Open (one clip) | active; passive for several |
+| Messages | this Mac | none | "Code 482913 from paypal.com" / "In a text from 22000" | Copy, Open | time sensitive |
+| Email | this Mac | none | "Code 482913 from paypal.com" / "In an email to you@example.com" | Copy, Open | time sensitive |
+
+- Contact requests and new contacts stay under Contacts. The Mac also keeps Group members and
+  Authenticators as switches of their own.
+- Category `c2.<source>`, or `c2.<source>.open` when there's nothing to copy. Thread `<source>`,
+  and `groups:<space id>` per group.
+- **Told once.** Every event names its items; a ledger of item ids (an hour, at most 500) drops an
+  item already told about or seen. On the Mac: a second sync bringing it, or the panel showing it
+  when it arrived. On iOS: a push about an item a sync brought while the app was in front shows
+  nothing in front and arrives quietly otherwise (an extension can't withdraw a notification).
+  Pushes for one item collapse by item id; Mac notifications use it as their identifier.
+- **Never on the device that made it**: the server leaves out the writing session, and the Mac
+  never announces its own items.
+- **iOS switches** are sent to the server with the push token (`off`), so it doesn't send what's
+  off. Until the server knows (an older one), the extension makes those quiet. All three off
+  unregisters the device. Copy opens the app, which copies (iOS doesn't let a background app rely
+  on the clipboard); tapping opens the item full screen.
+- **Codes.** Email codes are found by the Mac's email accounts; codes in texts by "Find codes in
+  Messages" (Settings → Auth, off by default), which reads Messages' database with Full Disk Access,
+  only what arrived in the last 10 minutes, and files codes like email codes. Codes are never synced,
+  so the iPhone can't announce them; "Show the code in code notifications" (on by default) can hide
+  the code itself.
+- **Settings.** Mac: Settings → General → Notifications (codes show signed out too). iPhone: Settings
+  → Notifications, with "Notifications are off" and Open Settings when the system has them off.
+
 ## Contact list
 - The **Inbox** chip becomes **Contacts**. It shows whenever you're signed in, even with no contacts yet. Inside it, a small segmented switch toggles **Inbox | People**, the same way the group pill does.
   - **Inbox** is what the Inbox shows today.
@@ -51,6 +87,6 @@ Use real system notifications: Mac `UNUserNotificationCenter`; Windows toast not
 - Use the existing rules for what can't be sent: concealed items, secrets without auth, and items you received from a contact.
 
 ## Not in scope
-- True server push (APNs/WNS). Polling is close enough for now.
+- Server push to Windows (WNS). iOS has APNs (PROTOCOL.md → Push).
 - Inviting someone to a group by username. Groups still use invite codes.
-- Notification actions such as Reply or Copy.
+- Notification actions such as Reply. Copy and Open are in (Sources).

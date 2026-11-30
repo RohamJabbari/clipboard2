@@ -23,9 +23,10 @@ struct NotificationDiffTests {
 
     @Test func someoneSharingInAGroup() {
         let events = NotificationDiff.events(from: base, to: base, arrivals: [arrival("hello there", id: "A")], me: me)
-        #expect(events == [AppNotification(kind: .groupActivity, title: "Team", body: "sam shared “hello there”",
+        #expect(events == [AppNotification(kind: .groupActivity, text: NotificationText(title: "sam in Team", body: "“hello there”"),
                                            target: .groupItem(spaceId: "g1", entryID: "c-A", saved: false),
-                                           groupId: "g1", arrivalIn: .group("g1"))])
+                                           groupId: "g1", arrivalIn: .group("g1"), itemIDs: ["c-A"], copyable: true)])
+        #expect(events[0].category == "c2.groups" && events[0].thread == "groups:g1")
     }
 
     @Test func copiesFromYourOtherDevicesNameTheDevice() {
@@ -33,17 +34,20 @@ struct NotificationDiffTests {
             NotificationArrival(entryID: "c-" + id, spaceId: "personal", authorUid: me, what: .text(text), isPersonal: true, fromDevice: device)
         }
         let one = NotificationDiff.events(from: base, to: base, arrivals: [copy("Meeting at 3\nRoom 2", from: "Roham's iPhone", id: "A")], me: me)
-        #expect(one == [AppNotification(kind: .otherDevices, title: "", body: "“Meeting at 3” copied on Roham's iPhone",
-                                        target: .copy(entryID: "c-A"), arrivalIn: .copies)])
+        #expect(one == [AppNotification(kind: .otherDevices, text: NotificationText(title: "", body: "“Meeting at 3” copied on Roham's iPhone"),
+                                        target: .copy(entryID: "c-A"), arrivalIn: .copies, itemIDs: ["c-A"], copyable: true)])
+        #expect(one[0].category == "c2.devices" && one[0].thread == "devices" && one[0].urgency == .active)
         // A burst is one notification; passwords never show.
         let burst = NotificationDiff.events(from: base, to: base, arrivals: [copy("a", from: "iPhone"), copy("b", from: "iPhone"),
                                                                              copy("c", from: "iPhone", id: "C")], me: me)
         #expect(burst.map(\.body) == ["3 copies from iPhone"])
         #expect(burst.first?.target == .copy(entryID: "c-C"))
+        // Several at once: quiet, and nothing to copy.
+        #expect(burst.first?.urgency == .passive && burst.first?.category == "c2.devices.open")
         let mixed = NotificationDiff.events(from: base, to: base, arrivals: [copy("a", from: "iPhone"), copy("b", from: nil)], me: me)
         #expect(mixed.map(\.body) == ["2 copies from another device"])
         let secret = NotificationDiff.events(from: base, to: base, arrivals: [copy("hT7#kq9!Lm2$xZ", from: "iPhone")], me: me)
-        #expect(secret.map(\.body) == ["Some text copied on iPhone"])
+        #expect(secret.map(\.body) == ["Sensitive text copied on iPhone"])
         // Switched off, or the panel shows Copies already: nothing.
         let settings = NotificationSettings(kinds: Set(NotificationKind.allCases).subtracting([.otherDevices]))
         #expect(NotificationRules.delivery(of: one[0], settings: settings, allowed: true, showing: nil) == .drop)
@@ -53,18 +57,21 @@ struct NotificationDiffTests {
 
     @Test func previewsNeverShowSecretsOrConcealedContent() {
         #expect(NotificationDiff.phrase(.image) == "an image")
-        #expect(NotificationDiff.phrase(.secret) == "a secret")
+        #expect(NotificationDiff.phrase(.secret) == "sensitive text")
         #expect(NotificationDiff.phrase(.files(["report.pdf"])) == "“report.pdf”")
         #expect(NotificationDiff.phrase(.files(["a", "b"])) == "2 files")
         #expect(NotificationDiff.phrase(.text("first line\nsecond")) == "“first line”")
         #expect(NotificationDiff.phrase(.text("A rather long first line that keeps going and going")) == "“A rather long first line that keeps goi…”")
         #expect(NotificationDiff.phrase(.text("   ")) == "some text")
         // Something that looks like a key or password isn't shown either.
-        #expect(NotificationDiff.phrase(.text("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")) == "some text")
+        #expect(NotificationDiff.phrase(.text("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")) == "sensitive text")
+        #expect(CopyPreview.copiedOn(CopyPreview.text("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"), device: "Roham's iPhone") == "Sensitive text copied on Roham's iPhone")
         let secret = NotificationArrival(entryID: "k-1", spaceId: "g1", authorUid: "sam", what: .secret)
         let events = NotificationDiff.events(from: base, to: base, arrivals: [secret], me: me)
-        #expect(events.first?.body == "sam shared a secret")
+        #expect(events.first.map { "\($0.title): \($0.body)" } == "sam in Team: Sensitive text")
         #expect(events.first?.target == .groupItem(spaceId: "g1", entryID: "k-1", saved: true))
+        // A secret is opened (behind Touch ID), never copied from a notification.
+        #expect(events.first?.copyable == false && events.first?.category == "c2.groups.open")
     }
 
     @MainActor @Test func concealedImagesAreJustImages() throws {
@@ -87,7 +94,8 @@ struct NotificationDiffTests {
         old.groups["g1"]?.members["kim"] = "kim"
         let arrivals = (0..<5).map { arrival("item \($0)") } + [arrival("from kim", by: "kim")]
         let events = NotificationDiff.events(from: old, to: new, arrivals: arrivals, me: me)
-        #expect(events.map(\.body) == ["sam shared 5 items", "kim shared “from kim”"])
+        #expect(events.map { "\($0.title): \($0.body)" } == ["sam in Team: 5 new items", "kim in Team: “from kim”"])
+        #expect(events[0].itemIDs.count == 5 && events[0].urgency == .passive)
     }
 
     @Test func nothingAboutYourOwnItemsFromAnyDevice() {
@@ -166,7 +174,8 @@ struct NotificationDiffTests {
         let arrivals = [arrival("one", in: "c1", by: "alex", id: "1"), arrival("two", in: "c1", by: "alex"),
                         arrival("hi", in: "c2", by: "pat", id: "3")]
         let events = NotificationDiff.events(from: old, to: old, arrivals: arrivals, me: me)
-        #expect(events.map { "\($0.title): \($0.body)" } == ["alex: sent 2 items", "pat: sent “hi”"])
+        #expect(events.map { "\($0.title): \($0.body)" } == ["alex: Sent you 2 items", "pat: Sent you “hi”"])
+        #expect(events.map(\.thread) == ["contacts", "contacts"] && events[1].category == "c2.contacts")
         #expect(events[0].target == .inbox(entryID: "c-1") && events[0].arrivalIn == .inbox)
         #expect(events[1].hudText == "pat sent you “hi”")
     }
@@ -281,7 +290,7 @@ struct NotificationHubTests {
         hub.observe(withItem, arrivals: [arrival("newer")], me: me, own: OwnActions(), recordOnly: false)
         await hub.settle()
         #expect(poster.asked == 1)
-        #expect(poster.posted.map(\.body) == ["sam shared “new”", "sam shared “newer”"])
+        #expect(poster.posted.map(\.body) == ["“new”", "“newer”"])
         #expect(hub.permission == .allowed)
     }
 
@@ -295,7 +304,7 @@ struct NotificationHubTests {
         let again = NotificationHub(prefs: prefs, defaults: defaults, poster: poster)
         again.observe(withItem, arrivals: [arrival("while off")], me: me, own: OwnActions(), recordOnly: false)
         await again.settle()
-        #expect(poster.posted.map(\.body) == ["sam shared “while off”"])
+        #expect(poster.posted.map(\.body) == ["“while off”"])
         // Signing out forgets it.
         again.forget()
         let fresh = NotificationHub(prefs: prefs, defaults: defaults, poster: poster)
@@ -336,8 +345,126 @@ struct NotificationHubTests {
         prefs.setNotifies(.groupActivity, true)
         hub.observe(withItem, arrivals: [arrival("shown")], me: me, own: OwnActions(), recordOnly: false)
         await hub.settle()
-        #expect(poster.posted.map(\.body) == ["sam shared “shown”"])
+        #expect(poster.posted.map(\.body) == ["“shown”"])
         #expect(Preferences(defaults: defaults).notificationSettings == NotificationSettings())
+    }
+}
+
+// MARK: - Sources, codes and dedupe
+
+@MainActor
+struct NotificationSourceTests {
+    let defaults = UserDefaults(suiteName: "NotificationSourceTests-\(UUID())")!
+    var prefs: Preferences { Preferences(defaults: defaults) }
+    private var snapshot: NotificationSnapshot { NotificationSnapshot(groups: ["g1": group("Team")]) }
+
+    @Test func eachKindHasItsSourceCategoryAndThread() {
+        #expect(NotificationKind.allCases.map(\.title) == ["My devices", "Groups", "Group members", "Contacts", "Messages", "Email",
+                                                            "Authenticators"])
+        #expect(NotificationKind.allCases.filter { !$0.needsSync } == [.messages, .email])
+        let members = AppNotification(kind: .groupMembers, title: "Team", body: "kim joined", target: .group("g1"), groupId: "g1")
+        #expect(members.thread == "groups:g1" && members.category == "c2.groups.open")
+        let shared = AppNotification(kind: .authenticators, title: "sam", body: "shared GitHub codes with you", target: nil)
+        #expect(shared.category == nil && shared.thread == "authenticators")
+        let security = AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: "x", target: nil, threadID: "security")
+        #expect(security.thread == "security")
+    }
+
+    @Test func codesFromEmailAndMessagesAreWordedAlike() {
+        let mail = EmailCode(code: "482913", source: "paypal.com", accountID: "acc", receivedAt: .now)
+        let event = NotificationDiff.codeEvent(mail, detail: "me@example.com", showingCode: true)
+        #expect(event.kind == .email && event.title == "Code 482913 from paypal.com" && event.body == "In an email to me@example.com")
+        #expect(event.category == "c2.email" && event.thread == "email" && event.urgency == .timeSensitive && event.copyable)
+        #expect(event.target == .emailCode(id: mail.id))
+        let text = EmailCode(code: "123456", source: "google.com", accountID: EmailCode.messagesAccount, receivedAt: .now,
+                             channel: .messages, sender: "22000")
+        let texted = NotificationDiff.codeEvent(text, detail: text.sender, showingCode: false)
+        #expect(texted.kind == .messages && texted.title == "Sign-in code from google.com" && texted.body == "In a text from 22000")
+        #expect(texted.category == "c2.messages" && texted.thread == "messages")
+    }
+
+    @Test func eachSourceSwitchesOnItsOwn() async {
+        let poster = FakePoster(state: .allowed)
+        let prefs = self.prefs
+        let hub = NotificationHub(prefs: prefs, defaults: defaults, poster: poster)
+        await hub.refreshPermission()
+        let mail = NotificationDiff.codeEvent(EmailCode(code: "1", source: "a.com", accountID: "x", receivedAt: .now),
+                                              detail: nil, showingCode: true)
+        let text = NotificationDiff.codeEvent(EmailCode(code: "2", source: "b.com", accountID: "messages", receivedAt: .now,
+                                                        channel: .messages), detail: nil, showingCode: true)
+        prefs.setNotifies(.email, false)
+        hub.deliver([mail, text])
+        await hub.settle()
+        #expect(poster.posted.map(\.title) == ["Code 2 from b.com"])
+        prefs.setNotifies(.email, true)
+        prefs.setNotifies(.messages, false)
+        let mail2 = NotificationDiff.codeEvent(EmailCode(code: "3", source: "a.com", accountID: "x", receivedAt: .now),
+                                               detail: nil, showingCode: true)
+        hub.deliver([mail2])
+        await hub.settle()
+        #expect(poster.posted.map(\.title) == ["Code 2 from b.com", "Code 3 from a.com"])
+        // The master switch covers codes too.
+        prefs.notificationsEnabled = false
+        hub.deliver([NotificationDiff.codeEvent(EmailCode(code: "4", source: "a.com", accountID: "x", receivedAt: .now),
+                                                detail: nil, showingCode: true)])
+        await hub.settle()
+        #expect(poster.posted.count == 2)
+    }
+
+    @Test func theOldEmailNotifySwitchBecomesTheEmailSource() {
+        defaults.set(false, forKey: EmailCodeCenter.notifyKey)
+        #expect(!prefs.notifies(.email) && prefs.notifies(.messages))
+        #expect(defaults.object(forKey: EmailCodeCenter.notifyKey) == nil)
+    }
+
+    @Test func anItemIsToldOnceHoweverItArrives() async {
+        let poster = FakePoster(state: .allowed)
+        let hub = NotificationHub(prefs: prefs, defaults: defaults, poster: poster)
+        await hub.refreshPermission()
+        hub.observe(snapshot, arrivals: [], me: me, own: OwnActions(), recordOnly: true)
+        let item = arrival("once", id: "A")
+        hub.observe(snapshot, arrivals: [item], me: me, own: OwnActions(), recordOnly: false)
+        hub.observe(snapshot, arrivals: [item], me: me, own: OwnActions(), recordOnly: false)
+        // A batch with something new in it is still news.
+        hub.observe(snapshot, arrivals: [item, arrival("new", id: "B")], me: me, own: OwnActions(), recordOnly: false)
+        await hub.settle()
+        #expect(poster.posted.map(\.body) == ["“once”", "2 new items"])
+        // Remembered across a relaunch.
+        let again = NotificationHub(prefs: prefs, defaults: defaults, poster: poster)
+        again.observe(snapshot, arrivals: [arrival("x", id: "B")], me: me, own: OwnActions(), recordOnly: false)
+        await again.settle()
+        #expect(poster.posted.count == 2)
+    }
+
+    @Test func seenInThePanelIsNotToldLater() async {
+        let poster = FakePoster(state: .allowed)
+        let hub = NotificationHub(prefs: prefs, defaults: defaults, poster: poster)
+        await hub.refreshPermission()
+        hub.observe(snapshot, arrivals: [], me: me, own: OwnActions(), recordOnly: true)
+        hub.showing = { .group("g1") }
+        hub.observe(snapshot, arrivals: [arrival("seen", id: "S")], me: me, own: OwnActions(), recordOnly: false)
+        hub.showing = { nil }
+        hub.observe(snapshot, arrivals: [arrival("seen", id: "S")], me: me, own: OwnActions(), recordOnly: false)
+        await hub.settle()
+        #expect(poster.posted.isEmpty)
+    }
+
+    @Test func theLedgerForgetsAfterAnHourAndStaysSmall() {
+        var ledger = NotificationLedger()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        ledger.insert(["a"], at: start)
+        #expect(ledger.allSeen(["a"]) && !ledger.allSeen(["a", "b"]) && !ledger.allSeen([]))
+        ledger.insert(["b"], at: start.addingTimeInterval(NotificationLedger.window + 1))
+        #expect(!ledger.contains("a") && ledger.contains("b"))
+        ledger.insert((0..<(NotificationLedger.limit + 20)).map(String.init), at: start.addingTimeInterval(NotificationLedger.window + 2))
+        #expect(ledger.seen.count == NotificationLedger.limit)
+    }
+
+    @Test func targetsNameTheirEntry() {
+        #expect(NotificationTarget.copy(entryID: "c-1").entryID == "c-1")
+        #expect(NotificationTarget.groupItem(spaceId: "g", entryID: "k-2", saved: true).entryID == "k-2")
+        #expect(NotificationTarget.inbox(entryID: nil).entryID == nil)
+        #expect(NotificationTarget.emailCode(id: "e").entryID == nil)
     }
 }
 
@@ -379,7 +506,7 @@ struct NotificationSyncTests {
         await alice.settle()
         await bob.settle()
         await bob.account.notifications?.settle()
-        #expect(bobHeard.posted.last?.body == "useralice shared “hello group”")
+        #expect(bobHeard.posted.last.map { "\($0.title): \($0.body)" } == "useralice in Team: “hello group”")
         #expect(bobHeard.posted.last?.target.map {
             if case .groupItem(let space, _, false) = $0 { space == team.id } else { false }
         } == true)
@@ -422,7 +549,7 @@ struct NotificationSyncTests {
         await alice.settle()
         await bob.settle()
         await bob.account.notifications?.settle()
-        #expect(bobHeard.posted.last.map { "\($0.title): \($0.body)" } == "useralice: sent 2 items")
+        #expect(bobHeard.posted.last.map { "\($0.title): \($0.body)" } == "useralice: Sent you 2 items")
     }
 }
 

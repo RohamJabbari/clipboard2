@@ -400,7 +400,7 @@ nonisolated enum SyncAPIError: LocalizedError, Equatable {
                 default: message.isEmpty ? "Your sync storage is full." : message
                 }
             case "rate_limited":
-                retryAfter.map { "Too many requests. Try again in \($0 < 60 ? "\($0) seconds" : "\(($0 + 59) / 60) minutes")." }
+                retryAfter.map { "Too many requests. Try again in \(Self.waitText(seconds: $0))." }
                     ?? "Too many requests. Try again in a minute."
             case "invalid_credentials": "Wrong email or password."
             case "unauthenticated": "Your sync session ended. Enter your password again."
@@ -413,6 +413,14 @@ nonisolated enum SyncAPIError: LocalizedError, Equatable {
             default: message.isEmpty ? "Sync failed (\(status) \(code))." : message
             }
         }
+    }
+
+    /// "1 second", "30 seconds", "1 minute", "3 minutes": a server's Retry-After, for people.
+    static func waitText(seconds: Int) -> String {
+        let seconds = max(1, seconds)
+        if seconds < 60 { return seconds == 1 ? "1 second" : "\(seconds) seconds" }
+        let minutes = (seconds + 59) / 60
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
     }
 }
 
@@ -446,8 +454,9 @@ nonisolated protocol SyncService: PasswordlessService {
     /// its wait ends (PROTOCOL.md → Heads, `wait`). Only for a `rev` the server gave.
     func heads(after rev: String) async throws -> RemoteHeads
     /// Registers this session's APNs device token (PROTOCOL.md → Push), `environment` "production"
-    /// or "sandbox". True when the server sends pushes.
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool
+    /// or "sandbox", and the sources (`NotificationSource.pushName`) it wants no alerts from. True
+    /// when the server sends pushes.
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool
     /// This session gets no more pushes.
     func removePushToken() async throws
     func createGroup(id: String, encryptedName: Data, wrappedKey: Data) async throws -> RemoteSpace
@@ -517,7 +526,7 @@ extension SyncService {
     }
 
     /// Services without push.
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool { false }
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool { false }
     func removePushToken() async throws {}
 
     func downloadBlob(spaceId: String, blobId: String, progress: @escaping DownloadProgress) async throws -> Data {
@@ -585,10 +594,11 @@ nonisolated struct SyncAPI: SyncService {
         _ = try await send("POST", "v1/auth/logout", as: Empty.self)
     }
 
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool {
-        struct Body: Codable { var token: String; var environment: String }
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool {
+        struct Body: Codable { var token: String; var environment: String; var off: [String] }
         struct Answer: Codable { var enabled: Bool }
-        return try await send("PUT", "v1/push-token", body: Body(token: token, environment: environment), as: Answer.self).enabled
+        return try await send("PUT", "v1/push-token", body: Body(token: token, environment: environment, off: off),
+                              as: Answer.self).enabled
     }
 
     func removePushToken() async throws {

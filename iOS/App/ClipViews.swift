@@ -75,12 +75,16 @@ struct DaySection: Identifiable {
     }
 }
 
-/// Copies: history, newest first, as cards. Tap copies; swipe saves, sends or deletes.
+
+/// Copies: history, newest first, as cards. Tap opens the preview; swipe saves, shares or deletes.
 struct CopiesView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSignIn: Bool
     @State private var search = ""
     @State private var filter = CopiesFilter.all
+    @State private var previewing: PreviewRequest?
+    @State private var selection = SelectionModel()
+    @State private var selectionCommand: ClipCommand?
 
     private var clips: [MobileClip] {
         model.store.state.clips
@@ -96,57 +100,58 @@ struct CopiesView: View {
     var body: some View {
         let clips = clips
         NavigationStack {
-            List {
-                StatusCards(showSignIn: $showSignIn)
-                ForEach(DaySection.group(clips)) { section in
-                    Section {
-                        ForEach(section.clips) { clip in
-                            ClipRow(clip: clip, query: search)
-                        }
-                    } header: {
-                        SectionHeading(section.title)
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .listSectionSeparator(.hidden)
-            .canvasBackground()
-            .overlay { overlay(isEmpty: clips.isEmpty) }
-            .safeAreaInset(edge: .top, spacing: 0) {
+            TabScreen(title: "Copies", search: $search, prompt: "Search copies", selection: selection,
+                      selectionActions: {
+                          ClipCommand.selectionActions(canSend: model.canSend, selected: selection.count, command: $selectionCommand)
+                      }) {
                 ChipBar(values: CopiesFilter.allCases, selection: $filter, title: \.title, symbol: \.symbol)
-                    .padding(.bottom, Theme.Space.xs)
-                    .background(Theme.canvas)
-            }
-            .motion(Motion.morph, value: filter)
-            .searchable(text: $search, prompt: "Search copies")
-            .refreshable { await model.syncNow() }
-            .navigationTitle("Copies")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    PasteButton(supportedContentTypes: [.image, .url, .plainText]) { providers in
-                        Task { await addPasted(providers) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonBorderShape(.circle)
+            } actions: {
+                PasteButton(supportedContentTypes: [.image, .url, .plainText]) { providers in
+                    Task { await addPasted(providers) }
                 }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+            } content: {
+                List {
+                    StatusCards(showSignIn: $showSignIn)
+                    ForEach(DaySection.group(clips)) { section in
+                        Section {
+                            ForEach(section.clips) { clip in
+                                ClipRow(clip: clip, query: search) {
+                                    previewing = PreviewRequest(clips: clips, startId: clip.id)
+                                }
+                            }
+                        } header: {
+                            SectionHeading(section.title)
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .listSectionSeparator(.hidden)
+                .canvasBackground()
+                .overlay { overlay(isEmpty: clips.isEmpty) }
+                .motion(Motion.morph, value: filter)
+                .selectionAvailable(clips.map(\.id))
             }
+            .clipSelection(selection, command: $selectionCommand)
+            .itemPreview($previewing)
         }
     }
 
     @ViewBuilder private func overlay(isEmpty: Bool) -> some View {
         if isLoading && isEmpty {
-            SkeletonList().padding(.top, 60).frame(maxHeight: .infinity, alignment: .top)
+            SkeletonList().padding(.top, Theme.Space.l).frame(maxHeight: .infinity, alignment: .top)
         } else if isEmpty && !search.isEmpty {
-            EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results",
+            EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No results",
                        message: "Nothing in \(filter == .all ? "Copies" : filter.title) matches “\(search)”.")
         } else if isEmpty && filter != .all {
-            EmptyState(symbol: filter.symbol ?? "doc.on.clipboard", title: "No \(filter.title) Yet",
+            EmptyState(symbol: filter.symbol ?? "doc.on.clipboard", title: "No \(filter.title.lowercased()) yet",
                        message: "Copies of this kind show up here.") {
-                Button("Show All") { withMotion(Motion.morph) { filter = .all } }
+                Button("Show all") { withMotion(Motion.morph) { filter = .all } }
                     .buttonStyle(.bordered)
             }
         } else if isEmpty {
-            EmptyState(symbol: "doc.on.clipboard", title: "No Copies Yet",
+            EmptyState(symbol: "doc.on.clipboard", title: "No copies yet",
                        message: "What you copy on your Mac shows up here. Share something to Clipboard2, or paste it with the button above.")
         }
     }
@@ -158,7 +163,8 @@ struct CopiesView: View {
     }
 }
 
-/// Above the list: sign in (again), and the last sync error.
+/// Above the list: sign in (again), and a sync problem the user has to act on. Transient ones
+/// (rate limits, the network) are retried quietly and never show here.
 private struct StatusCards: View {
     @Environment(AppModel.self) private var model
     @Binding var showSignIn: Bool
@@ -176,7 +182,7 @@ private struct StatusCards: View {
             .cardRow()
         }
         if let error = model.errorMessage {
-            StatusCard(symbol: "exclamationmark.icloud.fill", tint: Theme.Tint.warning, title: "Sync stopped", detail: error)
+            StatusCard(symbol: "exclamationmark.icloud.fill", tint: Theme.Tint.warning, title: "Sync needs your attention", detail: error)
                 .cardRow()
         }
     }
@@ -214,231 +220,76 @@ struct StatusCard: View {
     }
 }
 
-/// Saved: folders as tiles, then the saved items of this level, like the Mac's Saved.
-struct SavedView: View {
-    @Environment(AppModel.self) private var model
-    @State private var search = ""
-    /// The folders opened, by id (tiles in a grid can't be list navigation links).
-    @State private var path: [String] = []
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            FolderList(folderId: nil, search: search, path: $path)
-                .searchable(text: $search, prompt: "Search saved")
-                .refreshable { await model.syncNow() }
-                .navigationTitle("Saved")
-                .navigationDestination(for: String.self) { id in
-                    FolderList(folderId: id, search: "", path: $path)
-                        .navigationTitle(model.store.state.folders.first { $0.id == id }?.name ?? "Folder")
-                }
-        }
-    }
-}
-
-struct FolderList: View {
-    @Environment(AppModel.self) private var model
-    let folderId: String?
-    let search: String
-    @Binding var path: [String]
-
-    private var personalFolders: [MobileFolder] {
-        model.store.state.folders.filter { $0.spaceId == model.personalSpaceId }
-    }
-
-    private var savedClips: [MobileClip] {
-        model.store.state.clips.filter { $0.isSaved && $0.spaceId == model.personalSpaceId }
-    }
-
-    var body: some View {
-        let all = personalFolders
-        let ids = Set(all.map(\.id))
-        // An unknown parent or folder reads as top level (PROTOCOL.md → Folders).
-        let parent: (MobileFolder) -> String? = { $0.payload.parent.flatMap { ids.contains($0) ? $0 : nil } }
-        let folders = search.isEmpty
-            ? all.filter { parent($0) == folderId }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            : []
-        let saved = savedClips
-        let clips = saved
-            .filter { clip in
-                guard matches(clip, search) else { return false }
-                if !search.isEmpty { return folderId == nil }   // searching: everything, from the top
-                return clip.payload.folder.flatMap { ids.contains($0) ? $0 : nil } == folderId
-            }
-            .sorted { ($0.payload.pinnedAt ?? 0) > ($1.payload.pinnedAt ?? 0) }
-
-        List {
-            if !folders.isEmpty {
-                Section {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Theme.Space.s)], spacing: Theme.Space.s) {
-                        ForEach(folders) { folder in
-                            let caption = FolderCaption.text(folders: all.filter { parent($0) == folder.id }.count,
-                                                             items: saved.filter { $0.payload.folder == folder.id }.count)
-                            Button {
-                                path.append(folder.id)
-                            } label: {
-                                FolderTile(folder: folder, caption: caption)
-                            }
-                            .buttonStyle(CardPressStyle())
-                        }
-                    }
-                    .cardRow()
-                } header: {
-                    SectionHeading("Folders")
-                }
-            }
-            if !clips.isEmpty {
-                Section {
-                    ForEach(clips) { clip in
-                        ClipRow(clip: clip, query: search, showsSavedMarker: false)
-                    }
-                } header: {
-                    SectionHeading(search.isEmpty ? (folderId == nil ? "Items" : "In This Folder") : "Results")
-                }
-            }
-        }
-        .listStyle(.plain)
-        .listSectionSeparator(.hidden)
-        .canvasBackground()
-        .overlay {
-            if folders.isEmpty && clips.isEmpty {
-                if search.isEmpty {
-                    EmptyState(symbol: "bookmark", title: folderId == nil ? "Nothing Saved Yet" : "Empty Folder",
-                               message: "Swipe right on a copy and tap Save to keep it here.")
-                } else {
-                    EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results",
-                               message: "Nothing saved matches “\(search)”.")
-                }
-            }
-        }
-    }
-}
-
-/// A folder as a tile: the Mac's blue folder badge, its name, label and what's inside.
-struct FolderTile: View {
-    let folder: MobileFolder
-    let caption: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            HStack(alignment: .top) {
-                ContentBadge(kind: .folder, size: 36)
-                Spacer(minLength: 0)
-                if let label = folder.payload.label, !label.isEmpty {
-                    TagLabel(text: label, symbol: "tag.fill")
-                }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(folder.name)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(Theme.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Folder \(folder.name), \(caption)")
-    }
-}
-
-/// A clip in a list: its card, tap to copy, swipe and long-press actions.
+/// A clip in a list: a card (Copies) or a slim row (Saved). Tap opens the preview; swipes and
+/// long-press carry the clip's commands (ClipActions). While the tab is selecting, a tap selects.
 struct ClipRow: View {
+    enum Style { case card, slim }
+
     @Environment(AppModel.self) private var model
+    @Environment(SelectionModel.self) private var selection: SelectionModel?
     let clip: MobileClip
     var query = ""
-    var showsSavedMarker = true
-    @State private var sending = false
-
-    private var canSend: Bool { model.isSignedIn && !model.needsPassword }
+    var style = Style.card
+    let onOpen: () -> Void
+    @State private var command: ClipCommand?
 
     var body: some View {
-        Button {
-            Task { await model.copy(clip) }
-        } label: {
-            ClipCard(clip: clip, query: query, showsSavedMarker: showsSavedMarker)
-        }
-        .buttonStyle(CardPressStyle())
-        .cardRow()
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button { Task { await model.copy(clip) } } label: { Label("Copy", systemImage: "doc.on.doc") }
-                .tint(Theme.accent)
-            Button { toggleSaved() } label: {
-                Label(clip.isSaved ? "Unsave" : "Save", systemImage: clip.isSaved ? "bookmark.slash" : "bookmark")
-            }
-            .tint(clip.isSaved ? Theme.Tint.warning : Theme.Tint.code)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) { delete() } label: { Label("Delete", systemImage: "trash") }
-            if canSend {
-                Button { sending = true } label: { Label("Send", systemImage: "paperplane") }
-                    .tint(Theme.Tint.group)
+        Button(action: onOpen) {
+            switch style {
+            case .card: ClipCard(clip: clip, query: query)
+            case .slim: SlimClipRow(clip: clip, query: query)
             }
         }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { Task { await model.copy(clip) } }
-            if clip.kind.isTextual, let text = clip.payload.text, clip.hiddenKind == nil {
-                ShareLink(item: text)
-            }
-            if case .link(let url) = clip.content {
-                Link(destination: url) { Label("Open Link", systemImage: "safari") }
-            }
-            if canSend {
-                Button("Send To…", systemImage: "paperplane") { sending = true }
-            }
-            Button(clip.isSaved ? "Unsave" : "Save", systemImage: clip.isSaved ? "bookmark.slash" : "bookmark") { toggleSaved() }
-            Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) { delete() }
-        } preview: {
-            ClipPreview(clip: clip)
-        }
-        .sheet(isPresented: $sending) { SendSheet(clip: clip) }
-        .accessibilityAction(named: clip.isSaved ? "Unsave" : "Save") { toggleSaved() }
-        .accessibilityAction(named: "Delete") { delete() }
-    }
-
-    private func toggleSaved() {
-        withMotion { model.store.setSaved(clip.id, !clip.isSaved) }
-        Task { await model.syncNow() }
-    }
-
-    private func delete() {
-        withMotion { model.store.delete(clip.id) }
-        Task { await model.syncNow() }
+        .buttonStyle(CardPressStyle(scales: style == .card))
+        .selectable(clip.id, in: selection)
+        .modifier(RowPlacement(style: style))
+        .clipRowActions(clip, canSend: model.canSend, selecting: selection?.isActive == true, command: $command)
+        .clipCommands([clip], command: $command)
     }
 }
 
-/// A card that gives a little when pressed.
+/// Cards sit on the canvas; slim rows are the list's own rows.
+private struct RowPlacement: ViewModifier {
+    let style: ClipRow.Style
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .card: content.cardRow()
+        case .slim: content
+        }
+    }
+}
+
+/// A card that gives a little when pressed (a slim row only dims).
 struct CardPressStyle: ButtonStyle {
+    var scales = true
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .scaleEffect(configuration.isPressed && scales ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .motion(Motion.quick, value: configuration.isPressed)
     }
 }
 
-/// Send To… on a clip: pick contacts and groups (searchable), then send a copy to each.
+/// Send to…: pick contacts and groups (searchable), then send a copy to each. For a clip, or a
+/// secret (groups only).
 struct SendSheet: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let clip: MobileClip
+    let title: String
+    let badge: ContentBadge.Kind
+    let targets: [SendTarget]
+    let send: ([SendTarget]) async -> Void
     @State private var selection: Set<String> = []
     @State private var working = false
 
     var body: some View {
-        let targets = model.sendTargets
         NavigationStack {
             SendTargetPicker(targets: targets, selection: $selection)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     HStack(spacing: Theme.Space.m) {
-                        ContentBadge(kind: clip.badgeKind, size: 32)
-                        Text(clip.listTitle)
+                        ContentBadge(kind: badge, size: 32)
+                        Text(title)
                             .font(.subheadline)
                             .lineLimit(2)
                         Spacer(minLength: 0)
@@ -458,7 +309,7 @@ struct SendSheet: View {
                             Button("Send") {
                                 working = true
                                 Task {
-                                    await model.send(clip, to: targets.filter { selection.contains($0.id) })
+                                    await send(targets.filter { selection.contains($0.id) })
                                     working = false
                                     dismiss()
                                 }

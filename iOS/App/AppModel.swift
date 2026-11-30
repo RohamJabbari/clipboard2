@@ -14,29 +14,49 @@ final class AppModel {
     let authLock: AuthLock
     /// New devices, recoveries and contact requests waiting for an answer here.
     let security = SecurityCenter()
+    /// Groups: create, rename, members, invites (GroupCenter).
+    let groups = GroupCenter()
     private(set) var session: MobileSession?
     private(set) var isSyncing = false
+    /// A sync problem the user has to act on (storage full, clock off, signed out). Transient
+    /// ones (rate limits, the network, timeouts) are retried quietly and never land here.
     var errorMessage: String?
-    /// A short confirmation ("Copied"), cleared after a moment.
-    var notice: String?
+    /// A short result ("Copied", "Couldn't send …"), cleared after a moment.
+    private(set) var notice: Notice?
     private var sync: MobileSync?
+    /// Failed syncs in a row, for the quiet retry's backoff (SyncRetry).
+    private var failures = 0
+    private var retryTask: Task<Void, Never>?
+
+    struct Notice: Equatable {
+        var text: String
+        var isWarning = false
+    }
     /// The live sync while the app is in front (LiveSync).
     private var liveTask: Task<Void, Never>?
     private var isActive = false
     /// One sync at a time; a request meanwhile makes it run once more (nothing is skipped).
     private let syncs = CoalescingRunner()
-    /// The APNs token and the session it was registered with.
-    private var pushToken: String?
-    private var registeredPush: (token: String, session: String)?
+    /// Uploads, apart from pulls: a change made during a long pull goes up at once.
+    private let pushes = CoalescingRunner()
+    /// Uploads failing in a row, and why the last one did (rows say "Not uploaded" after a few).
+    private(set) var pushProblem: PushProblem?
 
-    /// Notifications about copies from other devices (Settings): off unregisters this device.
-    var notifiesCopies: Bool = SharedContainer.defaults.object(forKey: AppModel.notifiesCopiesKey) as? Bool ?? true {
-        didSet {
-            SharedContainer.defaults.set(notifiesCopies, forKey: Self.notifiesCopiesKey)
-            Task { await updatePush() }
-        }
+    struct PushProblem: Equatable {
+        var reason: String
+        var failures: Int
     }
-    static let notifiesCopiesKey = "notifiesCopies"
+    /// The APNs token, and the session and switched-off sources it was registered with.
+    private var pushToken: String?
+    private var registeredPush: (token: String, session: String, off: [String])?
+
+    /// Settings → Notifications: one switch per source. All off unregisters this device; the
+    /// server is told which are off, and the notification extension reads them too.
+    private(set) var notificationPrefs = NotificationPrefs.load()
+    /// The system permission, for Settings (nil until known).
+    private(set) var notificationPermission: UNAuthorizationStatus?
+    /// A notification was tapped: the clip to show (RootView presents it).
+    var revealedClip: MobileClip?
     private var securityTask: Task<Void, Never>?
     /// Heads are checked this often while the app is in front, so approvals don't wait for a sync.
     static let securityInterval: Duration = .seconds(5)
@@ -52,6 +72,11 @@ final class AppModel {
             return (sync.api, session)
         }
         security.onAlert = { [weak self] in self?.show($0, for: .seconds(4)) }
+        groups.context = { [weak self] in
+            guard let self, let sync = self.sync, self.session?.expired == false else { return nil }
+            return sync
+        }
+        groups.onChange = { [weak self] in self?.changed() }
         #if DEBUG
         if let demo = DemoData.launch {
             // Screenshots: sample data and a session that never syncs (no `MobileSync`).
@@ -236,6 +261,7 @@ final class AppModel {
         SessionKeychain.clear()
         security.reset()
         liveTask?.cancel()
+        retryTask?.cancel()
         registeredPush = nil
         session = nil
         self.sync = nil
@@ -285,6 +311,7 @@ final class AppModel {
     /// Clips that never synced stay, as local ones.
     func signOut() async {
         liveTask?.cancel()
+        retryTask?.cancel()
         try? await sync?.removePushToken()
         registeredPush = nil
         await sync?.signOut()
@@ -307,23 +334,70 @@ final class AppModel {
 
     // MARK: Sync
 
-    /// Syncs now. While a sync runs, it runs once more afterwards instead (a clip added during a
-    /// sync is pushed right after it, not at some later trigger); either way this returns once the
-    /// sync that covers the call is done.
+    private var canSync: Bool { !endIfOver() && sync != nil && session?.expired == false }
+
+    /// Syncs now: what's waiting goes up first, then what's new comes down, then thumbnails on
+    /// their own. Pushes and pulls run in separate lanes (`pushes`, `syncs`), so a change made
+    /// during a long pull is uploaded at once instead of after it. Each lane runs once more when
+    /// asked while it runs; this returns once the runs that cover the call are done.
     func syncNow() async {
-        guard !endIfOver(), sync != nil, firstSync == nil, session?.expired == false else { return }
+        guard canSync, firstSync == nil else { return }
+        await pushNow()
         await syncs.run { [weak self] in
             guard let self, let sync = self.sync, self.firstSync == nil, self.session?.expired == false else { return }
-            do {
-                try await self.run(sync)
-            } catch {
-                self.errorMessage = error.localizedDescription
-            }
+            self.isSyncing = true
+            defer { self.isSyncing = false }
+            self.store.reload()
+            let before = Set(self.store.state.clips.map(\.id))
+            await self.attempt(.pull) { try await sync.pull() }
+            self.noteSeen(Set(self.store.state.clips.map(\.id)).subtracting(before))
+        }
+        if sync?.hasPending == true { await pushNow() }
+        fetchThumbnails()
+    }
+
+    /// Uploads what's waiting, now (a change made here, a retry).
+    func pushNow() async {
+        guard canSync else { return }
+        await pushes.run { [weak self] in
+            guard let self, let sync = self.sync, self.session?.expired == false else { return }
+            await self.attempt(.push) { try await sync.pushPending() }
         }
     }
 
-    /// One sync. Copies that couldn't be sent to a contact or group are reported and dropped.
-    /// Cancelling isn't an error.
+    /// Something changed here: upload it right away (not after the next pull or heads answer).
+    func changed() {
+        Task { await pushNow() }
+    }
+
+    /// The two lanes of a sync, for counting failures.
+    private enum Lane { case push, pull }
+
+    /// One step of a sync. Success clears the problems of its lane and reports refusals once;
+    /// a failure retries quietly or is shown (`syncFailed`). Cancelling isn't an error.
+    private func attempt(_ lane: Lane, _ step: () async throws -> Void) async {
+        do {
+            try await step()
+            succeeded(lane)
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+        } catch {
+            if lane == .push { pushProblem = PushProblem(reason: error.localizedDescription, failures: (pushProblem?.failures ?? 0) + 1) }
+            syncFailed(error)
+        }
+    }
+
+    private func succeeded(_ lane: Lane) {
+        failures = 0
+        if lane == .push { pushProblem = nil }
+        retryTask?.cancel()
+        errorMessage = nil
+        let refused = store.takeSendFailures(personalSpaceId: personalSpaceId) + vault.update { $0.takeRefusals() }
+        if !refused.isEmpty { show(refused.joined(separator: "\n"), for: .seconds(5), warning: true) }
+    }
+
+    /// The first sync: everything in one go (push, pull, previews, push), with its progress.
+    /// Errors go to the first-sync screen.
     private func run(_ sync: MobileSync) async throws {
         isSyncing = true
         defer { isSyncing = false }
@@ -335,8 +409,38 @@ final class AppModel {
         } catch let error as URLError where error.code == .cancelled {
             return
         }
-        let failures = store.takeSendFailures(personalSpaceId: personalSpaceId)
-        errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+        succeeded(.push)
+    }
+
+    private var thumbnailTask: Task<Void, Never>?
+
+    /// Thumbnails of new images, after a sync and apart from it: they never hold up the next one.
+    private func fetchThumbnails() {
+        guard thumbnailTask == nil, let sync else { return }
+        thumbnailTask = Task { [weak self] in
+            await sync.fetchThumbnails()
+            self?.thumbnailTask = nil
+        }
+    }
+
+    /// A transient problem retries by itself after a backoff (the server's Retry-After when it
+    /// sent one); only one the user must act on is shown.
+    private func syncFailed(_ error: any Error) {
+        failures += 1
+        switch SyncRetry.outcome(for: error, failures: failures) {
+        case .retry(let delay):
+            Log.sync.notice("Sync failed, retrying in \(delay, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await self?.syncNow()
+            }
+        case .report(let message):
+            errorMessage = message
+        case .ignore:
+            break
+        }
     }
 
     // MARK: First sync
@@ -368,17 +472,33 @@ final class AppModel {
         firstSync = FirstSync(floor: current.fraction)
         sync.onProgress = { [weak self] progress in self?.firstSync?.progress = progress }
         defer { sync.onProgress = nil }
-        do {
-            try await run(sync)
-            firstSync = nil
-        } catch {
-            if session?.expired == true {
-                firstSync = nil   // Copies asks to sign in again.
-            } else {
+        var attempts = 0
+        while true {
+            do {
+                try await run(sync)
+                firstSync = nil
+                return
+            } catch {
+                guard session?.expired == false else {
+                    firstSync = nil   // Copies asks to sign in again.
+                    return
+                }
+                attempts += 1
+                // A blip or a rate limit: carry on by itself a few times before asking.
+                if case .retry(let delay) = SyncRetry.outcome(for: error, failures: attempts), attempts < Self.quietFirstSyncRetries {
+                    if let fraction = firstSync?.fraction { firstSync?.floor = fraction }
+                    try? await Task.sleep(for: delay)
+                    guard firstSync != nil else { return }   // skipped meanwhile
+                    continue
+                }
                 firstSync?.error = error.localizedDescription
+                return
             }
         }
     }
+
+    /// Transient failures the first-sync screen rides out before it shows Try Again.
+    static let quietFirstSyncRetries = 5
 
     /// Into the app without waiting; the next syncs carry on where this one stopped.
     func skipFirstSync() {
@@ -429,6 +549,45 @@ final class AppModel {
         }
     }
 
+    // MARK: Notifications
+
+    func setNotifies(_ source: NotificationSource, _ on: Bool) {
+        if on { notificationPrefs.off.remove(source) } else { notificationPrefs.off.insert(source) }
+        notificationPrefs.save()
+        Task { await updatePush() }
+    }
+
+    func refreshNotificationPermission() async {
+        notificationPermission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// What a push about this item should do with the app in front (`PushNotice.showsInFront`).
+    func showsInFront(_ push: CopyPush?, category: String) -> Bool {
+        let source = push.map { PushNotice.source(of: $0, me: session?.uid, space: store.state.space($0.spaceId), category: category) }
+            ?? NotificationSource(category: category)
+        return PushNotice.showsInFront(source: source, itemId: push?.itemId, prefs: notificationPrefs,
+                                       seen: .load(SharedContainer.defaults, key: PushNotice.seenKey))
+    }
+
+    /// A notification was tapped (or its Open or Copy): the item, once a sync has brought it. Copy
+    /// copies it as the app does; otherwise it opens full screen.
+    func respond(to push: CopyPush?, copy: Bool) async {
+        guard let push else { return await syncNow() }
+        store.reload()
+        if store.state.clip(push.itemId) == nil { await syncNow() }
+        guard let clip = store.state.clip(push.itemId) else { return }
+        if copy { await self.copy(clip) } else { revealedClip = clip }
+    }
+
+    /// Items a sync brought while the app is in front have been seen: a late push about one shows
+    /// nothing (`PushNotice.seenKey`).
+    private func noteSeen(_ ids: Set<String>) {
+        guard isActive, !ids.isEmpty else { return }
+        var seen = NotificationLedger.load(SharedContainer.defaults, key: PushNotice.seenKey)
+        seen.insert(ids)
+        seen.save(SharedContainer.defaults, key: PushNotice.seenKey)
+    }
+
     /// A push woke the app (in the background, or with it in front): sync, then say what came.
     func syncForPush() async -> UIBackgroundFetchResult {
         let before = store.state.clips.count
@@ -442,7 +601,7 @@ final class AppModel {
     /// session (PROTOCOL.md → Push). Turned off in Settings, the server forgets it.
     func updatePush() async {
         guard let sync, session?.expired == false else { return }
-        guard notifiesCopies else {
+        guard notificationPrefs.anyOn else {
             guard registeredPush != nil else { return }
             try? await sync.removePushToken()
             registeredPush = nil
@@ -452,6 +611,7 @@ final class AppModel {
         if await center.notificationSettings().authorizationStatus == .notDetermined {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
+        await refreshNotificationPermission()
         UIApplication.shared.registerForRemoteNotifications()
         if let pushToken { await register(pushToken) }
     }
@@ -464,11 +624,12 @@ final class AppModel {
     }
 
     private func register(_ token: String) async {
-        guard notifiesCopies, let sync, let current = session, !current.expired else { return }
-        if let registeredPush, registeredPush.token == token, registeredPush.session == current.token { return }
+        let off = notificationPrefs.pushOff
+        guard notificationPrefs.anyOn, let sync, let current = session, !current.expired else { return }
+        if let registeredPush, registeredPush.token == token, registeredPush.session == current.token, registeredPush.off == off { return }
         do {
-            _ = try await sync.registerPushToken(token, environment: Self.apsEnvironment)
-            registeredPush = (token, current.token)
+            _ = try await sync.registerPushToken(token, environment: Self.apsEnvironment, off: off)
+            registeredPush = (token, current.token, off)
         } catch {
             Log.sync.notice("Couldn't register for push: \(error.localizedDescription, privacy: .public)")
         }
@@ -487,9 +648,9 @@ final class AppModel {
         do {
             let clip = try ClipImporter.makeClip(content, spaceId: personalSpaceId, options: options)
             store.add(clip, options: options)
-            Task { await syncNow() }
+            changed()
         } catch {
-            errorMessage = error.localizedDescription
+            warn(error.localizedDescription)
         }
     }
 
@@ -515,10 +676,197 @@ final class AppModel {
             }
             store.markCopied(clip.id)
             show("Copied")
-            Task { await syncNow() }
+            changed()
         } catch {
-            errorMessage = "Couldn't copy: \(error.localizedDescription)"
+            warn("Couldn't copy: \(error.localizedDescription)")
         }
+    }
+
+    /// What the share sheet hands to other apps, for one share of every clip: images and files
+    /// themselves, links as URLs, text as text.
+    func shareItems(of clips: [MobileClip]) async throws -> [Any] {
+        var items: [Any] = []
+        for clip in clips {
+            switch clip.kind {
+            case .image: items.append(try await imageFile(of: clip))
+            case .file:
+                let urls = try await files(of: clip)
+                items += urls.isEmpty ? [clip.payload.text ?? clip.title] : urls
+            case .text, .richText:
+                if case .link(let url) = clip.content { items.append(url) } else { items.append(clip.payload.text ?? clip.title) }
+            }
+        }
+        return items
+    }
+
+    /// The files a preview shows (QuickLook): the image, or every file.
+    func previewFiles(of clip: MobileClip) async throws -> [URL] {
+        switch clip.kind {
+        case .image:
+            // Images are stored under their blob id, without an extension QuickLook could use.
+            let source = try await imageFile(of: clip)
+            let named = FileManager.default.temporaryDirectory.appending(path: "\(clip.id).png")
+            if !FileManager.default.fileExists(atPath: named.path) { try FileManager.default.copyItem(at: source, to: named) }
+            return [named]
+        case .file: return try await files(of: clip)
+        case .text, .richText: return []
+        }
+    }
+
+    // MARK: Saving and deleting
+
+    /// Saves clips into a place in Saved: each clip itself when it's in that space, else a copy
+    /// there (a group's Saved), like the share extension's Save. `label` (one clip only) names it;
+    /// nil keeps each clip's own.
+    func save(_ clips: [MobileClip], to destination: SaveDestination, label: String?) async {
+        let label = label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        do {
+            for clip in clips {
+                if destination.spaceId == clip.spaceId {
+                    withMotion { store.setSaved(clip.id, true, label: label, folderId: destination.folderId) }
+                } else {
+                    let options = SaveOptions(save: true, label: label ?? clip.payload.label, folderId: destination.folderId)
+                    store.add(try ClipImporter.copy(clip, toSpace: destination.spaceId, options: options,
+                                                    sources: try await sources(of: clip)), options: options)
+                }
+            }
+            show(destination.folderId == nil && destination.spaceId == personalSpaceId ? "Saved" : "Saved to \(destination.title)")
+            changed()
+        } catch {
+            warn("Couldn't save: \(error.localizedDescription)")
+        }
+    }
+
+    func unsave(_ clip: MobileClip) {
+        withMotion { store.setSaved(clip.id, false) }
+        changed()
+    }
+
+    func delete(_ clips: [MobileClip]) {
+        withMotion { clips.forEach { store.delete($0.id) } }
+        if clips.count > 1 { show("Deleted \(clips.count) items") }
+        changed()
+    }
+
+    // MARK: Upload state
+
+    var canSend: Bool { isSignedIn && !needsPassword }
+
+    func uploadState(of clip: MobileClip) -> UploadState {
+        UploadState.of(waiting: clip.needsPush, refusal: clip.spaceId == personalSpaceId ? clip.pushError : nil,
+                       failures: pushProblem?.failures ?? 0, problem: pushProblem?.reason)
+    }
+
+    /// A secret, authenticator or origin: waiting while changed, or while its space isn't made yet.
+    func uploadState(of item: some VaultItem) -> UploadState {
+        UploadState.of(waiting: item.record.needsPush || item.spaceId == MobileOTP.newSpace,
+                       failures: pushProblem?.failures ?? 0, problem: pushProblem?.reason)
+    }
+
+    func uploadState(of folder: MobileFolder) -> UploadState {
+        UploadState.of(waiting: folder.needsPush == true, failures: pushProblem?.failures ?? 0, problem: pushProblem?.reason)
+    }
+
+    /// Changes here not on the server yet (Settings).
+    var pendingUploads: Int { store.state.pendingUploads + vault.state.pendingUploads }
+
+    /// Retry now: refused clips are queued again, the backoff starts over.
+    func retryUpload(_ clips: [MobileClip] = []) {
+        let refused = Set(clips.filter { $0.pushError != nil }.map(\.id))
+        if !refused.isEmpty {
+            store.update { state in
+                for index in state.clips.indices where refused.contains(state.clips[index].id) {
+                    state.clips[index].pushError = nil
+                    state.clips[index].needsPush = true
+                }
+            }
+        }
+        failures = 0
+        pushProblem = nil
+        retryTask?.cancel()
+        changed()
+    }
+
+    /// Where Save can file a clip (personal folders, then groups you may send to).
+    var saveDestinations: [SaveDestination] {
+        Destinations.saveDestinations(personalSpaceId: personalSpaceId, folders: store.state.folders, spaces: store.state.spaces)
+    }
+
+    // MARK: Folders
+
+    func renameFolder(_ folder: MobileFolder, to name: String) {
+        store.renameFolder(folder.id, to: name)
+        changed()
+    }
+
+    /// Deletes a folder the Mac's way: its items and secrets move up a level.
+    func deleteFolder(_ folder: MobileFolder) {
+        let moved = withMotion { store.deleteFolder(folder.id) }
+        vault.update { state in
+            for secret in state.secrets where secret.payload.folder == folder.id {
+                var changed = secret
+                changed.payload.folder = folder.payload.parent
+                state.save(changed, in: \.secrets)
+            }
+        }
+        show("Folder deleted · moved \(moved) \(moved == 1 ? "item" : "items") up")
+        changed()
+    }
+
+    // MARK: Editing Auth
+
+    /// Whether this account may change an item there: yours, or anything in a group you own.
+    func canEdit(spaceId: String, author: String?) -> Bool {
+        guard let space = store.state.space(spaceId) else { return true }
+        return space.owns || author == nil || author == session?.uid
+    }
+
+    func save(_ secret: MobileSecret) {
+        vault.update { $0.save(secret, in: \.secrets) }
+        changed()
+    }
+
+    func deleteSecret(_ secret: MobileSecret) {
+        withMotion { vault.update { $0.delete(secret.id, in: \.secrets) } }
+        show(secret.isLogin ? "Login deleted" : "Secret deleted")
+        changed()
+    }
+
+    /// Several of Auth's entries at once (selection): logins, secrets and notes; codes stay.
+    func deleteEntries(secrets: [MobileSecret], notes: [(origin: MobileOrigin, noteId: String)]) {
+        withMotion {
+            vault.update { state in
+                for secret in secrets { state.delete(secret.id, in: \.secrets) }
+                for note in notes { state.deleteNote(note.noteId, of: note.origin.id) }
+            }
+        }
+        let count = secrets.count + notes.count
+        show("Deleted \(count) \(count == 1 ? "entry" : "entries")")
+        changed()
+    }
+
+    func save(_ otp: MobileOTP) {
+        vault.update { $0.save(otp, in: \.otps) }
+        changed()
+    }
+
+    /// Deletes the authenticator everywhere, with every share of it (as on the Mac).
+    func deleteOTP(_ otp: MobileOTP) {
+        withMotion { vault.update { $0.delete(otp.id, in: \.otps, wholeSpace: true) } }
+        show("Authenticator deleted")
+        changed()
+    }
+
+    func saveNote(_ text: String, noteId: String?, for source: AuthSource) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        vault.update { $0.saveNote(text, noteId: noteId, for: source, personalSpaceId: personalSpaceId) }
+        changed()
+    }
+
+    func deleteNote(_ noteId: String, of origin: MobileOrigin) {
+        withMotion { vault.update { $0.deleteNote(noteId, of: origin.id) } }
+        changed()
     }
 
     func imageFile(of clip: MobileClip) async throws -> URL {
@@ -560,20 +908,43 @@ final class AppModel {
 
     /// Puts a copy of the clip in each contact's or group's space, as the Mac's Send to Contact
     /// and Share to Group do; the next sync uploads them.
-    func send(_ clip: MobileClip, to targets: [SendTarget]) async {
+    func send(_ clips: [MobileClip], to targets: [SendTarget]) async {
         guard !targets.isEmpty else { return }
         do {
-            let sources = try await sources(of: clip)
-            let source = SaveOptions(save: clip.isSaved, label: clip.payload.label)
-            for target in targets {
-                let options = Destinations.sendOptions(for: target.space, source: source)
-                store.add(try ClipImporter.copy(clip, toSpace: target.id, options: options, sources: sources), options: options)
+            for clip in clips {
+                let sources = try await sources(of: clip)
+                let source = SaveOptions(save: clip.isSaved, label: clip.payload.label)
+                for target in targets {
+                    let options = Destinations.sendOptions(for: target.space, source: source)
+                    store.add(try ClipImporter.copy(clip, toSpace: target.id, options: options, sources: sources), options: options)
+                }
             }
             show(Destinations.sentText(to: targets.map(\.name)))
-            Task { await syncNow() }
+            changed()
         } catch {
-            errorMessage = "Couldn't send: \(error.localizedDescription)"
+            warn("Couldn't send: \(error.localizedDescription)")
         }
+    }
+
+    /// Groups that may see secrets and that you may send to (contacts never get secrets on iOS).
+    var secretTargets: [SendTarget] { sendTargets.filter { !$0.space.isContact && $0.space.seesSecrets } }
+
+    /// A copy of each secret in each group (the Mac's Share to Group for secrets).
+    func send(_ secrets: [MobileSecret], to targets: [SendTarget]) {
+        guard !targets.isEmpty else { return }
+        vault.update { state in
+            for secret in secrets {
+                var payload = secret.payload
+                payload.folder = nil
+                payload.origin = nil
+                payload.rev = nil
+                for target in targets {
+                    state.save(MobileSecret(id: SyncCrypto.newID(), spaceId: target.id, payload: payload), in: \.secrets)
+                }
+            }
+        }
+        show(Destinations.sentText(to: targets.map(\.name)))
+        changed()
     }
 
     /// The image, thumbnail or files a copy of the clip needs, downloaded if they aren't here.
@@ -593,11 +964,17 @@ final class AppModel {
         show(label)
     }
 
-    private func show(_ message: String, for duration: Duration = .seconds(1.5)) {
-        notice = message
+    func show(_ message: String, for duration: Duration = .seconds(1.5), warning: Bool = false) {
+        let shown = Notice(text: message, isWarning: warning)
+        notice = shown
         Task { [weak self] in
             try? await Task.sleep(for: duration)
-            if self?.notice == message { self?.notice = nil }
+            if self?.notice == shown { self?.notice = nil }
         }
+    }
+
+    /// Something that didn't work, said once (not a sync problem: those are `errorMessage`).
+    func warn(_ message: String) {
+        show(message, for: .seconds(4), warning: true)
     }
 }

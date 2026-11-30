@@ -1,0 +1,263 @@
+import SwiftUI
+
+// Adding and editing Auth's entries by hand (the Mac's secret and authenticator editors and an
+// origin's notes): logins, secrets, authenticators and notes, saved to the same payloads and
+// synced the same way (VaultEdits), so they show on the Mac too.
+
+/// What an editor sheet edits.
+enum AuthEditor: Identifiable {
+    /// A login or secret: an existing one, or a new one in a space (a site filled in).
+    case secret(MobileSecret?, spaceId: String, draft: SecretDraft)
+    case authenticator(MobileOTP?, draft: AuthenticatorDraft)
+    case note(source: AuthSource, noteId: String?, text: String)
+
+    var id: String {
+        switch self {
+        case .secret(let secret, let spaceId, let draft): "s:" + (secret?.id ?? "new-\(spaceId)-\(draft.isLogin)")
+        case .authenticator(let otp, _): "o:" + (otp?.id ?? "new")
+        case .note(let source, let noteId, _): "n:" + source.key + (noteId ?? "new")
+        }
+    }
+
+    /// New entries for a site (nil: none chosen yet), in a space.
+    static func newLogin(site: String?, spaceId: String) -> AuthEditor {
+        .secret(nil, spaceId: spaceId, draft: SecretDraft(isLogin: true, site: site))
+    }
+
+    static func newSecret(site: String?, spaceId: String) -> AuthEditor {
+        .secret(nil, spaceId: spaceId, draft: SecretDraft(isLogin: false, site: site))
+    }
+
+    static func newAuthenticator(site: String?) -> AuthEditor {
+        .authenticator(nil, draft: AuthenticatorDraft(site: site))
+    }
+}
+
+struct AuthEditorSheet: View {
+    let editor: AuthEditor
+
+    var body: some View {
+        switch editor {
+        case .secret(let secret, let spaceId, let draft): SecretEditor(existing: secret, spaceId: spaceId, draft: draft)
+        case .authenticator(let otp, let draft): AuthenticatorEditor(existing: otp, draft: draft)
+        case .note(let source, let noteId, let text): NoteEditor(source: source, noteId: noteId, text: text)
+        }
+    }
+}
+
+/// The chrome every editor shares: a titled form with Cancel and Save, and why Save is off.
+private struct EditorForm<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    /// Why it can't be saved yet; nil when it can.
+    let problem: String?
+    let save: () -> Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                content
+                if let problem {
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { if save() { dismiss() } }
+                        .fontWeight(.semibold)
+                        .disabled(problem != nil)
+                }
+            }
+        }
+    }
+}
+
+/// A login (site, username, password, notes) or a secret (name, value, notes).
+private struct SecretEditor: View {
+    @Environment(AppModel.self) private var model
+    let existing: MobileSecret?
+    let spaceId: String
+    @State var draft: SecretDraft
+    @State private var revealed = false
+
+    init(existing: MobileSecret?, spaceId: String, draft: SecretDraft) {
+        self.existing = existing
+        self.spaceId = spaceId
+        _draft = State(initialValue: draft)
+    }
+
+    var body: some View {
+        EditorForm(title: title, problem: draft.problem, save: save) {
+            if existing == nil {
+                Picker("Kind", selection: $draft.isLogin) {
+                    Text("Login").tag(true)
+                    Text("Secret").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                TextField(draft.isLogin ? "Name (optional)" : "Name", text: $draft.name)
+                if draft.isLogin {
+                    TextField("Username or email", text: $draft.username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                HStack {
+                    Group {
+                        if revealed {
+                            TextField(draft.isLogin ? "Password" : "Secret", text: $draft.value)
+                        } else {
+                            SecureField(draft.isLogin ? "Password" : "Secret", text: $draft.value)
+                        }
+                    }
+                    .font(.body.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    Button { revealed.toggle() } label: {
+                        Image(systemName: revealed ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(revealed ? "Hide" : "Show")
+                }
+            }
+            Section {
+                TextField("Websites, e.g. example.com", text: $draft.sites)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } footer: {
+                Text("Separate several with commas. Auth files it under the first site.")
+            }
+            Section("Notes") {
+                TextField("Notes", text: $draft.notes, axis: .vertical)
+                    .lineLimit(3...8)
+            }
+            if let space = model.store.state.space(spaceId) {
+                Section {
+                    Label("In \(space.name)", systemImage: "person.2.fill").foregroundStyle(Theme.Tint.group)
+                } footer: {
+                    Text("Everyone in the group who may see secrets sees it.")
+                }
+            }
+        }
+    }
+
+    private var title: String {
+        switch (existing == nil, draft.isLogin) {
+        case (true, true): "New login"
+        case (true, false): "New secret"
+        case (false, true): "Edit login"
+        case (false, false): "Edit secret"
+        }
+    }
+
+    private func save() -> Bool {
+        model.save(MobileSecret(id: existing?.id ?? SyncCrypto.newID(), spaceId: existing?.spaceId ?? spaceId,
+                                payload: draft.payload(updating: existing?.payload), syncRecord: existing?.syncRecord))
+        return true
+    }
+}
+
+/// An authenticator: issuer, account, website, and (when adding) the setup key or an
+/// `otpauth://` link, with the Mac's advanced settings.
+private struct AuthenticatorEditor: View {
+    @Environment(AppModel.self) private var model
+    let existing: MobileOTP?
+    @State var draft: AuthenticatorDraft
+    @State private var error: String?
+    @State private var showsAdvanced = false
+
+    init(existing: MobileOTP?, draft: AuthenticatorDraft) {
+        self.existing = existing
+        _draft = State(initialValue: draft)
+    }
+
+    var body: some View {
+        EditorForm(title: existing == nil ? "New authenticator" : "Edit authenticator", problem: error, save: save) {
+            Section {
+                TextField("Issuer, e.g. GitHub", text: $draft.issuer)
+                TextField("Account, e.g. me@example.com", text: $draft.account)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Website (optional)", text: $draft.website)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            if existing == nil {
+                Section {
+                    TextField("Setup key or otpauth:// link", text: $draft.key, axis: .vertical)
+                        .font(.body.monospaced())
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .onChange(of: draft.key) { _, text in
+                            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if OTPAuthURI.isSecretLink(trimmed) { error = draft.useLink(trimmed) }
+                        }
+                } footer: {
+                    Text("The letters and digits the site shows next to its QR code, or a copied otpauth:// link.")
+                }
+                Section {
+                    DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                        Picker("Algorithm", selection: $draft.algorithm) {
+                            ForEach(OTPAlgorithm.allCases) { Text($0.title).tag($0) }
+                        }
+                        Picker("Digits", selection: $draft.digits) {
+                            ForEach(Array(TOTP.digitRange), id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        Stepper("Every \(draft.period) seconds", value: $draft.period, in: 10...300, step: 5)
+                    }
+                }
+            }
+        }
+        .onChange(of: draft) { _, _ in if error != nil, !OTPAuthURI.isSecretLink(draft.key) { error = nil } }
+    }
+
+    private func save() -> Bool {
+        switch draft.payload(updating: existing?.payload) {
+        case .success(let payload):
+            model.save(MobileOTP(id: existing?.id ?? SyncCrypto.newID(), spaceId: existing?.spaceId ?? MobileOTP.newSpace,
+                                 payload: payload, syncRecord: existing?.syncRecord))
+            return true
+        case .failure(let failure):
+            error = failure.message
+            return false
+        }
+    }
+}
+
+/// A note on a site (an origin's note on the Mac).
+private struct NoteEditor: View {
+    @Environment(AppModel.self) private var model
+    let source: AuthSource
+    let noteId: String?
+    @State var text: String
+
+    var body: some View {
+        EditorForm(title: noteId == nil ? "New note" : "Edit note",
+                   problem: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Write the note." : nil,
+                   save: {
+                       model.saveNote(text, noteId: noteId, for: source)
+                       return true
+                   }) {
+            Section {
+                TextField("Note", text: $text, axis: .vertical)
+                    .lineLimit(6...20)
+            } header: {
+                Text(source.name)
+            } footer: {
+                Text("Notes aren't secret: they show without hiding, on all your devices.")
+            }
+        }
+    }
+}

@@ -72,8 +72,6 @@ struct ClipCard: View {
     @Environment(AppModel.self) private var model
     let clip: MobileClip
     var query = ""
-    /// Saved shows the bookmark only for labels; Copies for every saved clip.
-    var showsSavedMarker = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
@@ -97,9 +95,9 @@ struct ClipCard: View {
         .card()
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(clip.accessibilityDescription)
+        .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Copies it")
+        .accessibilityHint("Opens it")
     }
 
     private func imagePreview(_ image: UIImage) -> some View {
@@ -184,18 +182,58 @@ struct ClipCard: View {
 
     @ViewBuilder private var trailingMarkers: some View {
         HStack(spacing: 6) {
-            if clip.pushError != nil {
-                Image(systemName: "exclamationmark.icloud.fill").foregroundStyle(Theme.Tint.warning)
-            } else if clip.needsPush && model.isSignedIn {
-                Image(systemName: "icloud.and.arrow.up").foregroundStyle(.tertiary)
-            }
-            if clip.isSaved && (showsSavedMarker || clip.payload.label != nil) {
+            UploadBadge(state: model.uploadState(of: clip))
+            if clip.isSaved {
                 Image(systemName: clip.payload.label == nil ? "bookmark.fill" : "tag.fill")
                     .foregroundStyle(Theme.Tint.saved)
             }
         }
         .font(.caption)
         .accessibilityHidden(true)
+    }
+}
+
+/// One clip as a slim row (Saved): a small badge, the title on one line, and a quiet detail
+/// (label's value, size, source, time) beside it.
+struct SlimClipRow: View {
+    @Environment(AppModel.self) private var model
+    let clip: MobileClip
+    var query = ""
+
+    var body: some View {
+        HStack(spacing: Theme.Space.m) {
+            ContentBadge(kind: clip.badgeKind, size: 28)
+            Text(SearchHighlight.text(clip.listTitle, query: query))
+                .font(Theme.Font.rowTitle)
+                .lineLimit(1)
+                .foregroundStyle(.primary)
+            Spacer(minLength: Theme.Space.s)
+            Text(detail)
+                .font(Theme.Font.rowSubtitle)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+            UploadBadge(state: model.uploadState(of: clip)).font(.caption)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens it")
+    }
+
+    private var detail: String {
+        var parts: [String] = []
+        if clip.hiddenKind != nil {
+            parts.append("Hidden")
+        } else if let size = clip.payload.byteCount, clip.kind == .file {
+            parts.append(size.formatted(.byteCount(style: .file)))
+        } else if let w = clip.payload.imageWidth, let h = clip.payload.imageHeight {
+            parts.append("\(w) × \(h)")
+        }
+        if let source = clip.payload.sourceName { parts.append(source) }
+        parts.append(clip.lastCopiedAt.shortRelative)
+        return parts.joined(separator: " · ")
     }
 }
 

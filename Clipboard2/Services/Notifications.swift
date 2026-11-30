@@ -25,8 +25,9 @@ final class SilentNotifier: NotificationPosting {
     func post(_ notification: AppNotification) {}
 }
 
-/// Turns what each sync found into notifications (or, when they're off, the old HUD bubbles for
-/// contacts). The first sync after signing in only records what's there.
+/// Turns what each sync found, and each code found here, into notifications (or, when they're off,
+/// the old HUD bubbles for contacts). The first sync after signing in only records what's there.
+/// An item is told about once (`NotificationLedger`), however many syncs bring it.
 @Observable
 final class NotificationHub {
     /// Refreshed when Settings shows and whenever something is posted.
@@ -43,16 +44,19 @@ final class NotificationHub {
     /// A notification was clicked.
     @ObservationIgnored var onOpen: (NotificationTarget) -> Void = { _ in }
     @ObservationIgnored private var baseline: NotificationSnapshot?
+    @ObservationIgnored private var ledger: NotificationLedger
     /// Serialises deliveries, so the permission is asked once even when two syncs land together.
     @ObservationIgnored private var delivering: Task<Void, Never>?
 
     static let baselineKey = "notificationBaseline"
+    static let ledgerKey = "notificationLedger"
 
     init(prefs: Preferences, defaults: UserDefaults = .standard, poster: any NotificationPosting = SilentNotifier()) {
         self.prefs = prefs
         self.defaults = defaults
         self.poster = poster
         baseline = defaults.data(forKey: Self.baselineKey).flatMap { try? JSONDecoder().decode(NotificationSnapshot.self, from: $0) }
+        ledger = NotificationLedger.load(defaults, key: Self.ledgerKey)
     }
 
     /// Signed out: the next session starts by recording.
@@ -88,7 +92,7 @@ final class NotificationHub {
             guard let self else { return }
             var allowed: Bool? = self.permission == .notDetermined ? nil : self.permission == .allowed
             var huds: [AppNotification] = []
-            for event in events {
+            for event in events where !self.ledger.allSeen(event.itemIDs) {
                 var delivery = NotificationRules.delivery(of: event, settings: settings, allowed: allowed, showing: showing)
                 if delivery == .post && allowed == nil {
                     // Asked once, the first time something would notify after updating.
@@ -100,7 +104,10 @@ final class NotificationHub {
                 case .hud: huds.append(event)
                 case .drop: break
                 }
+                // Told (or deliberately not): either way it isn't news again.
+                self.ledger.insert(event.itemIDs)
             }
+            self.ledger.save(self.defaults, key: Self.ledgerKey)
             self.showBubble(for: huds)
         }
     }
@@ -145,16 +152,20 @@ final class NotificationHub {
     }
 }
 
-/// `UNUserNotificationCenter`: posts, and reports clicks. Focus / Do Not Disturb apply by themselves.
+/// `UNUserNotificationCenter`: posts, and reports clicks and the Copy button. Focus / Do Not
+/// Disturb apply by themselves.
 final class SystemNotifier: NSObject, NotificationPosting, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
     private let onOpen: (NotificationTarget) -> Void
+    private let onCopy: (NotificationTarget) -> Void
     nonisolated static let targetKey = "target"
 
-    init(onOpen: @escaping (NotificationTarget) -> Void) {
+    init(onOpen: @escaping (NotificationTarget) -> Void, onCopy: @escaping (NotificationTarget) -> Void) {
         self.onOpen = onOpen
+        self.onCopy = onCopy
         super.init()
         center.delegate = self
+        center.setNotificationCategories(NotificationAction.categories)
     }
 
     func permission() async -> NotificationPermission {
@@ -176,8 +187,13 @@ final class SystemNotifier: NSObject, NotificationPosting, UNUserNotificationCen
         content.body = notification.body
         content.sound = .default
         content.threadIdentifier = notification.thread
+        content.interruptionLevel = notification.urgency.level
+        if notification.urgency == .passive { content.sound = nil }
+        if let category = notification.category { content.categoryIdentifier = category }
         if let target = notification.target { content.userInfo = [Self.targetKey: target.encoded] }
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        // One item: its id, so the same item never stacks up twice.
+        let identifier = notification.itemIDs.count == 1 ? notification.itemIDs[0] : UUID().uuidString
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         Task { [center] in
             do {
                 try await center.add(request)
@@ -196,9 +212,13 @@ final class SystemNotifier: NSObject, NotificationPosting, UNUserNotificationCen
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let encoded = response.notification.request.content.userInfo[Self.targetKey] as? String
-        let isOpen = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let action = response.actionIdentifier
         completionHandler()
-        guard isOpen, let encoded, let target = NotificationTarget(encoded: encoded) else { return }
-        Task { @MainActor in self.onOpen(target) }
+        guard let encoded, let target = NotificationTarget(encoded: encoded) else { return }
+        switch action {
+        case NotificationAction.copy: Task { @MainActor in self.onCopy(target) }
+        case UNNotificationDefaultActionIdentifier, NotificationAction.open: Task { @MainActor in self.onOpen(target) }
+        default: break
+        }
     }
 }

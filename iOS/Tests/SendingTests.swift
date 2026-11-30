@@ -109,7 +109,7 @@ struct SendingTests {
         #expect(store.takeSendFailures(personalSpaceId: session.personalSpaceId).isEmpty)
     }
 
-    @Test func groupsAndContactsAreStoredAndGroupsGiveOnlyTheirFolders() throws {
+    @Test func groupsAndContactsAreStoredAndGroupsGiveTheirSavedItems() throws {
         let contactKey = SyncCrypto.randomBytes(32)
         let spaces = try sync.unlockSpaces([
             remoteSpace(session.personalSpaceId, kind: "personal", key: personalKey),
@@ -118,21 +118,48 @@ struct SendingTests {
                         members: [MemberName(uid: session.uid, name: "me"), MemberName(uid: "u2", name: "sam")]),
         ])
         #expect(spaces.count == 3)
-        #expect(store.state.spaces == [MobileSpace(id: groupId, kind: .group, name: "Family", canSend: true),
+        #expect(store.state.spaces == [MobileSpace(id: groupId, kind: .group, name: "Family", canSend: true, isOwner: false,
+                                                   canSeeSecrets: true, memberCount: 2),
                                        MobileSpace(id: contactId, kind: .direct, name: "sam", canSend: true)])
         #expect(sync.groupSpaces == [groupId])
 
-        let folderId = SyncCrypto.newID(), clipId = SyncCrypto.newID()
+        let folderId = SyncCrypto.newID(), clipId = SyncCrypto.newID(), savedId = SyncCrypto.newID()
         let folder = try sealed(.folder(FolderPayload(name: "Recipes", createdAt: 1, updatedAt: 1)), id: folderId,
                                 spaceId: groupId, key: groupKey, at: 1_000)
-        let clip = try sealed(.clip(ClipPayload(kind: "text", text: "group text", createdAt: 1, lastCopiedAt: 1,
-                                                contentHash: ContentHasher.hash(text: "group text"))),
-                              id: clipId, spaceId: groupId, key: groupKey, at: 1_000)
-        sync.apply([folder, clip], spaceId: groupId, itemKey: SyncCrypto.itemKey(spaceKey: groupKey), cursor: 7)
+        func text(_ value: String, saved: Bool) -> SyncPayload {
+            .clip(ClipPayload(kind: "text", text: value, isPinned: saved, createdAt: 1, lastCopiedAt: 1,
+                              contentHash: ContentHasher.hash(text: value)))
+        }
+        let clip = try sealed(text("group text", saved: false), id: clipId, spaceId: groupId, key: groupKey, at: 1_000)
+        let saved = try sealed(text("group recipe", saved: true), id: savedId, spaceId: groupId, key: groupKey, at: 1_000)
+        sync.apply([folder, clip, saved], spaceId: groupId, itemKey: SyncCrypto.itemKey(spaceKey: groupKey), cursor: 7)
         #expect(store.state.folders.map(\.name) == ["Recipes"])
         #expect(store.state.folders.first?.spaceId == groupId)
+        // Only a group's Saved is kept here; history stays on the server.
         #expect(store.state.clip(clipId) == nil)
+        #expect(store.state.clip(savedId)?.spaceId == groupId)
         #expect(store.state.cursors[groupId] == 7)
+        // Taken out of the group's Saved: it leaves this device.
+        let unsaved = try sealed(text("group recipe", saved: false), id: savedId, spaceId: groupId, key: groupKey, at: 2_000)
+        sync.apply(unsaved, spaceId: groupId, itemKey: SyncCrypto.itemKey(spaceKey: groupKey))
+        #expect(store.state.clip(savedId) == nil)
+    }
+
+    @Test func aGroupsSecretsArriveOnlyForMembersWhoMaySeeThem() throws {
+        func secret(_ id: String) throws -> RemoteItem {
+            try sealed(.secret(SecretPayload(name: "Wi-Fi", value: "pw", createdAt: 1)), id: id, spaceId: groupId, key: groupKey, at: 1_000)
+        }
+        var space = try remoteSpace(groupId, kind: "group", key: groupKey, name: "Family")
+        _ = try sync.unlockSpaces([remoteSpace(session.personalSpaceId, kind: "personal", key: personalKey), space])
+        sync.apply(try secret("a"), spaceId: groupId, itemKey: SyncCrypto.itemKey(spaceKey: groupKey))
+        #expect(sync.vault?.state.secrets.map(\.id) == ["a"])
+        #expect(sync.vault?.state.secrets.first?.record.authorUid == "someone")
+
+        space.canSeeSecrets = false
+        _ = try sync.unlockSpaces([remoteSpace(session.personalSpaceId, kind: "personal", key: personalKey), space])
+        #expect(store.state.space(groupId)?.seesSecrets == false)
+        sync.apply(try secret("b"), spaceId: groupId, itemKey: SyncCrypto.itemKey(spaceKey: groupKey))
+        #expect(sync.vault?.state.secrets.isEmpty == true)
     }
 
     @Test func aGroupThatWentAwayTakesItsDataAlong() throws {

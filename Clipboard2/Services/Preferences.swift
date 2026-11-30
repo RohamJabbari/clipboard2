@@ -210,7 +210,7 @@ final class Preferences {
     }
     /// Set when that cleanup removed a shortcut someone had; they're told once, when signed in.
 
-    /// Notifications (Settings → Sync): the master switch, the kinds switched off, muted groups.
+    /// Notifications (Settings → General): the master switch, the kinds switched off, muted groups.
     var notificationsEnabled: Bool { didSet { defaults.set(notificationsEnabled, forKey: Key.notificationsEnabled) } }
     var notificationKindsOff: Set<NotificationKind> {
         didSet { defaults.set(notificationKindsOff.map(\.rawValue).sorted(), forKey: Key.notificationKindsOff) }
@@ -306,6 +306,13 @@ final class Preferences {
         notificationsEnabled = defaults.bool(forKey: Key.notificationsEnabled)
         notificationKindsOff = Set((defaults.stringArray(forKey: Key.notificationKindsOff) ?? []).compactMap(NotificationKind.init(rawValue:)))
         mutedNotificationGroups = Set(defaults.stringArray(forKey: Key.mutedNotificationGroups) ?? [])
+        // "Notify when a code arrives" (Settings → Auth) became the Email switch.
+        // (Observers don't run in an initializer: stored by hand.)
+        if defaults.object(forKey: EmailCodeCenter.notifyKey) as? Bool == false {
+            notificationKindsOff.insert(.email)
+            defaults.set(notificationKindsOff.map(\.rawValue).sorted(), forKey: Key.notificationKindsOff)
+        }
+        defaults.removeObject(forKey: EmailCodeCenter.notifyKey)
     }
 
     /// The save folder's name as Finder shows it ("Downloads", "Desktop").
