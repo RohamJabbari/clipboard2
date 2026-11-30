@@ -59,6 +59,8 @@ nonisolated struct MobileFolder: Codable, Identifiable, Equatable, Sendable {
     var spaceId: String
     var payload: FolderPayload
     var updatedAt: Int64
+    /// Renamed or deleted here and not pushed yet (nil: in step).
+    var needsPush: Bool?
 
     var name: String { payload.name.isEmpty ? "Folder" : payload.name }
 }
@@ -67,6 +69,8 @@ nonisolated struct PendingDelete: Codable, Equatable, Sendable {
     var id: String
     var spaceId: String
     var at: Int64
+    /// An authenticator: its whole space goes (PROTOCOL.md → Authenticators), not just the item.
+    var wholeSpace: Bool?
 }
 
 nonisolated struct MobileState: Codable, Equatable, Sendable {
@@ -78,6 +82,9 @@ nonisolated struct MobileState: Codable, Equatable, Sendable {
     var lastSync: Date?
     /// Groups and contacts, for Save and Send to (names decrypted by sync).
     var spaces: [MobileSpace] = []
+    /// What sync keeps here; when it grows (groups' saved items and secrets, origins), the spaces
+    /// are walked once more from the start so items skipped before arrive.
+    var contentVersion = 0
 
     init() {}
 
@@ -89,7 +96,11 @@ nonisolated struct MobileState: Codable, Equatable, Sendable {
         deletes = try c.decodeIfPresent([PendingDelete].self, forKey: .deletes) ?? []
         lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
         spaces = try c.decodeIfPresent([MobileSpace].self, forKey: .spaces) ?? []
+        contentVersion = try c.decodeIfPresent(Int.self, forKey: .contentVersion) ?? 0
     }
+
+    /// Saved folders of one space.
+    func folders(inSpace spaceId: String) -> [MobileFolder] { folders.filter { $0.spaceId == spaceId } }
 
     func space(_ id: String) -> MobileSpace? { spaces.first { $0.id == id } }
 
@@ -191,16 +202,71 @@ final class MobileStore {
 
 // MARK: - Secrets and authenticators
 
-nonisolated struct MobileSecret: Codable, Identifiable, Equatable, Sendable {
+/// How a vault item stands with the server. Optional on the items, so vaults written by earlier
+/// builds still decode (as synced, version 0).
+nonisolated struct SyncRecord: Codable, Equatable, Sendable {
+    /// The server's `updatedAt` of the version here, or the time of a local change.
+    var updatedAt: Int64 = 0
+    /// Changed here and not pushed yet.
+    var needsPush = false
+    /// On the server already: deleting it needs a tombstone.
+    var synced = true
+    var authorUid: String?
+    /// Why the last push was refused for good; reported once, then cleared.
+    var pushError: String?
+}
+
+/// A secret, authenticator or origin kept in the vault and synced (last write wins).
+nonisolated protocol VaultItem: Identifiable, Equatable, Sendable where ID == String {
+    var id: String { get }
+    var spaceId: String { get set }
+    var syncRecord: SyncRecord? { get set }
+    /// The plaintext pushed for it.
+    var syncPayload: SyncPayload { get }
+    /// `sortAt` on the server: when it was made.
+    var sortAt: Int64 { get }
+}
+
+nonisolated extension VaultItem {
+    var record: SyncRecord {
+        get { syncRecord ?? SyncRecord() }
+        set { syncRecord = newValue }
+    }
+}
+
+nonisolated struct MobileSecret: VaultItem, Codable {
     var id: String
     var spaceId: String
     var payload: SecretPayload
+    var syncRecord: SyncRecord?
+
+    var syncPayload: SyncPayload { .secret(payload) }
+    var sortAt: Int64 { payload.createdAt }
+    /// A login: a password for an account (it has a username); else a plain secret.
+    var isLogin: Bool { payload.username != nil }
 }
 
-nonisolated struct MobileOTP: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MobileOTP: VaultItem, Codable {
     var id: String
     var spaceId: String
     var payload: OTPPayload
+    var syncRecord: SyncRecord?
+
+    var syncPayload: SyncPayload { .otp(payload) }
+    var sortAt: Int64 { payload.createdAt }
+    /// Added here and its authenticator space isn't on the server yet (the next push makes it).
+    static let newSpace = "new"
+}
+
+/// A site in Auth edited by hand (the Mac's origins): here for its notes.
+nonisolated struct MobileOrigin: VaultItem, Codable {
+    var id: String
+    var spaceId: String
+    var payload: OriginPayload
+    var syncRecord: SyncRecord?
+
+    var syncPayload: SyncPayload { .origin(payload) }
+    var sortAt: Int64 { payload.createdAt }
 }
 
 /// A code batch someone shared with you (PROTOCOL.md → Authenticators).
@@ -215,6 +281,26 @@ nonisolated struct VaultState: Codable, Equatable, Sendable {
     var secrets: [MobileSecret] = []
     var otps: [MobileOTP] = []
     var shared: [MobileSharedCodes] = []
+    var origins: [MobileOrigin] = []
+    /// Secrets, authenticators and origins deleted here, for the next push.
+    var deletes: [PendingDelete] = []
+
+    init() {}
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        secrets = try c.decodeIfPresent([MobileSecret].self, forKey: .secrets) ?? []
+        otps = try c.decodeIfPresent([MobileOTP].self, forKey: .otps) ?? []
+        shared = try c.decodeIfPresent([MobileSharedCodes].self, forKey: .shared) ?? []
+        origins = try c.decodeIfPresent([MobileOrigin].self, forKey: .origins) ?? []
+        deletes = try c.decodeIfPresent([PendingDelete].self, forKey: .deletes) ?? []
+    }
+
+    /// Anything waiting to be pushed.
+    var hasChanges: Bool {
+        !deletes.isEmpty || secrets.contains { $0.record.needsPush } || otps.contains { $0.record.needsPush }
+            || origins.contains { $0.record.needsPush }
+    }
 }
 
 /// Passwords, secrets and authenticator seeds, in this app's own Keychain (not shared with the
@@ -229,12 +315,14 @@ final class MobileVault {
         state = keychain?.read() ?? VaultState()
     }
 
-    func update(_ change: (inout VaultState) -> Void) {
+    @discardableResult
+    func update<T>(_ change: (inout VaultState) -> T) -> T {
         var copy = state
-        change(&copy)
-        guard copy != state else { return }
+        let result = change(&copy)
+        guard copy != state else { return result }
         state = copy
         keychain?.write(copy)
+        return result
     }
 
     func clear() {

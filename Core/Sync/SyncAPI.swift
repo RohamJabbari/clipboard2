@@ -400,7 +400,7 @@ nonisolated enum SyncAPIError: LocalizedError, Equatable {
                 default: message.isEmpty ? "Your sync storage is full." : message
                 }
             case "rate_limited":
-                retryAfter.map { "Too many requests. Try again in \($0 < 60 ? "\($0) seconds" : "\(($0 + 59) / 60) minutes")." }
+                retryAfter.map { "Too many requests. Try again in \(Self.waitText(seconds: $0))." }
                     ?? "Too many requests. Try again in a minute."
             case "invalid_credentials": "Wrong email or password."
             case "unauthenticated": "Your sync session ended. Enter your password again."
@@ -413,6 +413,14 @@ nonisolated enum SyncAPIError: LocalizedError, Equatable {
             default: message.isEmpty ? "Sync failed (\(status) \(code))." : message
             }
         }
+    }
+
+    /// "1 second", "30 seconds", "1 minute", "3 minutes": a server's Retry-After, for people.
+    static func waitText(seconds: Int) -> String {
+        let seconds = max(1, seconds)
+        if seconds < 60 { return seconds == 1 ? "1 second" : "\(seconds) seconds" }
+        let minutes = (seconds + 59) / 60
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
     }
 }
 

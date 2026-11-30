@@ -14,12 +14,24 @@ final class AppModel {
     let authLock: AuthLock
     /// New devices, recoveries and contact requests waiting for an answer here.
     let security = SecurityCenter()
+    /// Groups: create, rename, members, invites (GroupCenter).
+    let groups = GroupCenter()
     private(set) var session: MobileSession?
     private(set) var isSyncing = false
+    /// A sync problem the user has to act on (storage full, clock off, signed out). Transient
+    /// ones (rate limits, the network, timeouts) are retried quietly and never land here.
     var errorMessage: String?
-    /// A short confirmation ("Copied"), cleared after a moment.
-    var notice: String?
+    /// A short result ("Copied", "Couldn't send …"), cleared after a moment.
+    private(set) var notice: Notice?
     private var sync: MobileSync?
+    /// Failed syncs in a row, for the quiet retry's backoff (SyncRetry).
+    private var failures = 0
+    private var retryTask: Task<Void, Never>?
+
+    struct Notice: Equatable {
+        var text: String
+        var isWarning = false
+    }
     /// The live sync while the app is in front (LiveSync).
     private var liveTask: Task<Void, Never>?
     private var isActive = false
@@ -52,6 +64,11 @@ final class AppModel {
             return (sync.api, session)
         }
         security.onAlert = { [weak self] in self?.show($0, for: .seconds(4)) }
+        groups.context = { [weak self] in
+            guard let self, let sync = self.sync, self.session?.expired == false else { return nil }
+            return sync
+        }
+        groups.onChange = { [weak self] in self?.changed() }
         #if DEBUG
         if let demo = DemoData.launch {
             // Screenshots: sample data and a session that never syncs (no `MobileSync`).
@@ -236,6 +253,7 @@ final class AppModel {
         SessionKeychain.clear()
         security.reset()
         liveTask?.cancel()
+        retryTask?.cancel()
         registeredPush = nil
         session = nil
         self.sync = nil
@@ -285,6 +303,7 @@ final class AppModel {
     /// Clips that never synced stay, as local ones.
     func signOut() async {
         liveTask?.cancel()
+        retryTask?.cancel()
         try? await sync?.removePushToken()
         registeredPush = nil
         await sync?.signOut()
@@ -317,13 +336,18 @@ final class AppModel {
             do {
                 try await self.run(sync)
             } catch {
-                self.errorMessage = error.localizedDescription
+                self.syncFailed(error)
             }
         }
     }
 
-    /// One sync. Copies that couldn't be sent to a contact or group are reported and dropped.
-    /// Cancelling isn't an error.
+    /// Something changed here: sync it (the run after a running one picks it up).
+    func changed() {
+        Task { await syncNow() }
+    }
+
+    /// One sync. Copies that couldn't be sent and edits the server refused are reported once and
+    /// dropped. Cancelling isn't an error.
     private func run(_ sync: MobileSync) async throws {
         isSyncing = true
         defer { isSyncing = false }
@@ -335,8 +359,31 @@ final class AppModel {
         } catch let error as URLError where error.code == .cancelled {
             return
         }
-        let failures = store.takeSendFailures(personalSpaceId: personalSpaceId)
-        errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+        failures = 0
+        retryTask?.cancel()
+        errorMessage = nil
+        let refused = store.takeSendFailures(personalSpaceId: personalSpaceId) + vault.update { $0.takeRefusals() }
+        if !refused.isEmpty { show(refused.joined(separator: "\n"), for: .seconds(5), warning: true) }
+    }
+
+    /// A transient problem retries by itself after a backoff (the server's Retry-After when it
+    /// sent one); only one the user must act on is shown.
+    private func syncFailed(_ error: any Error) {
+        failures += 1
+        switch SyncRetry.outcome(for: error, failures: failures) {
+        case .retry(let delay):
+            Log.sync.notice("Sync failed, retrying in \(delay, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await self?.syncNow()
+            }
+        case .report(let message):
+            errorMessage = message
+        case .ignore:
+            break
+        }
     }
 
     // MARK: First sync
@@ -368,17 +415,33 @@ final class AppModel {
         firstSync = FirstSync(floor: current.fraction)
         sync.onProgress = { [weak self] progress in self?.firstSync?.progress = progress }
         defer { sync.onProgress = nil }
-        do {
-            try await run(sync)
-            firstSync = nil
-        } catch {
-            if session?.expired == true {
-                firstSync = nil   // Copies asks to sign in again.
-            } else {
+        var attempts = 0
+        while true {
+            do {
+                try await run(sync)
+                firstSync = nil
+                return
+            } catch {
+                guard session?.expired == false else {
+                    firstSync = nil   // Copies asks to sign in again.
+                    return
+                }
+                attempts += 1
+                // A blip or a rate limit: carry on by itself a few times before asking.
+                if case .retry(let delay) = SyncRetry.outcome(for: error, failures: attempts), attempts < Self.quietFirstSyncRetries {
+                    if let fraction = firstSync?.fraction { firstSync?.floor = fraction }
+                    try? await Task.sleep(for: delay)
+                    guard firstSync != nil else { return }   // skipped meanwhile
+                    continue
+                }
                 firstSync?.error = error.localizedDescription
+                return
             }
         }
     }
+
+    /// Transient failures the first-sync screen rides out before it shows Try Again.
+    static let quietFirstSyncRetries = 5
 
     /// Into the app without waiting; the next syncs carry on where this one stopped.
     func skipFirstSync() {
@@ -487,9 +550,9 @@ final class AppModel {
         do {
             let clip = try ClipImporter.makeClip(content, spaceId: personalSpaceId, options: options)
             store.add(clip, options: options)
-            Task { await syncNow() }
+            changed()
         } catch {
-            errorMessage = error.localizedDescription
+            warn(error.localizedDescription)
         }
     }
 
@@ -515,10 +578,139 @@ final class AppModel {
             }
             store.markCopied(clip.id)
             show("Copied")
-            Task { await syncNow() }
+            changed()
         } catch {
-            errorMessage = "Couldn't copy: \(error.localizedDescription)"
+            warn("Couldn't copy: \(error.localizedDescription)")
         }
+    }
+
+    /// What the share sheet hands to other apps: the image or the files themselves, a link as a
+    /// URL, text as text.
+    func shareItems(of clip: MobileClip) async throws -> [Any] {
+        switch clip.kind {
+        case .image: return [try await imageFile(of: clip)]
+        case .file:
+            let urls = try await files(of: clip)
+            return urls.isEmpty ? [clip.payload.text ?? clip.title] : urls
+        case .text, .richText:
+            if case .link(let url) = clip.content { return [url] }
+            return [clip.payload.text ?? clip.title]
+        }
+    }
+
+    /// The files a preview shows (QuickLook): the image, or every file.
+    func previewFiles(of clip: MobileClip) async throws -> [URL] {
+        switch clip.kind {
+        case .image:
+            // Images are stored under their blob id, without an extension QuickLook could use.
+            let source = try await imageFile(of: clip)
+            let named = FileManager.default.temporaryDirectory.appending(path: "\(clip.id).png")
+            if !FileManager.default.fileExists(atPath: named.path) { try FileManager.default.copyItem(at: source, to: named) }
+            return [named]
+        case .file: return try await files(of: clip)
+        case .text, .richText: return []
+        }
+    }
+
+    // MARK: Saving and deleting
+
+    /// Saves a clip into a place in Saved: the clip itself when it's in that space, else a copy
+    /// there (a group's Saved), like the share extension's Save.
+    func save(_ clip: MobileClip, to destination: SaveDestination, label: String?) async {
+        let label = label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        if destination.spaceId == clip.spaceId {
+            withMotion { store.setSaved(clip.id, true, label: label, folderId: destination.folderId) }
+            show(destination.folderId == nil ? "Saved" : "Saved to \(destination.path.last ?? "folder")")
+            return changed()
+        }
+        do {
+            let options = SaveOptions(save: true, label: label, folderId: destination.folderId)
+            store.add(try ClipImporter.copy(clip, toSpace: destination.spaceId, options: options, sources: try await sources(of: clip)),
+                      options: options)
+            show("Saved to \(destination.title)")
+            changed()
+        } catch {
+            warn("Couldn't save: \(error.localizedDescription)")
+        }
+    }
+
+    func unsave(_ clip: MobileClip) {
+        withMotion { store.setSaved(clip.id, false) }
+        changed()
+    }
+
+    func delete(_ clip: MobileClip) {
+        withMotion { store.delete(clip.id) }
+        changed()
+    }
+
+    /// Where Save can file a clip (personal folders, then groups you may send to).
+    var saveDestinations: [SaveDestination] {
+        Destinations.saveDestinations(personalSpaceId: personalSpaceId, folders: store.state.folders, spaces: store.state.spaces)
+    }
+
+    // MARK: Folders
+
+    func renameFolder(_ folder: MobileFolder, to name: String) {
+        store.renameFolder(folder.id, to: name)
+        changed()
+    }
+
+    /// Deletes a folder the Mac's way: its items and secrets move up a level.
+    func deleteFolder(_ folder: MobileFolder) {
+        let moved = withMotion { store.deleteFolder(folder.id) }
+        vault.update { state in
+            for secret in state.secrets where secret.payload.folder == folder.id {
+                var changed = secret
+                changed.payload.folder = folder.payload.parent
+                state.save(changed, in: \.secrets)
+            }
+        }
+        show("Folder deleted · moved \(moved) \(moved == 1 ? "item" : "items") up")
+        changed()
+    }
+
+    // MARK: Editing Auth
+
+    /// Whether this account may change an item there: yours, or anything in a group you own.
+    func canEdit(spaceId: String, author: String?) -> Bool {
+        guard let space = store.state.space(spaceId) else { return true }
+        return space.owns || author == nil || author == session?.uid
+    }
+
+    func save(_ secret: MobileSecret) {
+        vault.update { $0.save(secret, in: \.secrets) }
+        changed()
+    }
+
+    func deleteSecret(_ secret: MobileSecret) {
+        withMotion { vault.update { $0.delete(secret.id, in: \.secrets) } }
+        show(secret.isLogin ? "Login deleted" : "Secret deleted")
+        changed()
+    }
+
+    func save(_ otp: MobileOTP) {
+        vault.update { $0.save(otp, in: \.otps) }
+        changed()
+    }
+
+    /// Deletes the authenticator everywhere, with every share of it (as on the Mac).
+    func deleteOTP(_ otp: MobileOTP) {
+        withMotion { vault.update { $0.delete(otp.id, in: \.otps, wholeSpace: true) } }
+        show("Authenticator deleted")
+        changed()
+    }
+
+    func saveNote(_ text: String, noteId: String?, for source: AuthSource) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        vault.update { $0.saveNote(text, noteId: noteId, for: source, personalSpaceId: personalSpaceId) }
+        changed()
+    }
+
+    func deleteNote(_ noteId: String, of origin: MobileOrigin) {
+        withMotion { vault.update { $0.deleteNote(noteId, of: origin.id) } }
+        changed()
     }
 
     func imageFile(of clip: MobileClip) async throws -> URL {
@@ -570,10 +762,29 @@ final class AppModel {
                 store.add(try ClipImporter.copy(clip, toSpace: target.id, options: options, sources: sources), options: options)
             }
             show(Destinations.sentText(to: targets.map(\.name)))
-            Task { await syncNow() }
+            changed()
         } catch {
-            errorMessage = "Couldn't send: \(error.localizedDescription)"
+            warn("Couldn't send: \(error.localizedDescription)")
         }
+    }
+
+    /// Groups that may see secrets and that you may send to (contacts never get secrets on iOS).
+    var secretTargets: [SendTarget] { sendTargets.filter { !$0.space.isContact && $0.space.seesSecrets } }
+
+    /// A copy of a secret in each group (the Mac's Share to Group for secrets).
+    func send(_ secret: MobileSecret, to targets: [SendTarget]) {
+        guard !targets.isEmpty else { return }
+        vault.update { state in
+            for target in targets {
+                var payload = secret.payload
+                payload.folder = nil
+                payload.origin = nil
+                payload.rev = nil
+                state.save(MobileSecret(id: SyncCrypto.newID(), spaceId: target.id, payload: payload), in: \.secrets)
+            }
+        }
+        show(Destinations.sentText(to: targets.map(\.name)))
+        changed()
     }
 
     /// The image, thumbnail or files a copy of the clip needs, downloaded if they aren't here.
@@ -593,11 +804,17 @@ final class AppModel {
         show(label)
     }
 
-    private func show(_ message: String, for duration: Duration = .seconds(1.5)) {
-        notice = message
+    func show(_ message: String, for duration: Duration = .seconds(1.5), warning: Bool = false) {
+        let shown = Notice(text: message, isWarning: warning)
+        notice = shown
         Task { [weak self] in
             try? await Task.sleep(for: duration)
-            if self?.notice == message { self?.notice = nil }
+            if self?.notice == shown { self?.notice = nil }
         }
+    }
+
+    /// Something that didn't work, said once (not a sync problem: those are `errorMessage`).
+    func warn(_ message: String) {
+        show(message, for: .seconds(4), warning: true)
     }
 }

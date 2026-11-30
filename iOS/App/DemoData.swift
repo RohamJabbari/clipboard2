@@ -139,18 +139,28 @@ struct DemoData {
             payload.urls = urls
             return MobileOTP(id: id, spaceId: personalSpace, payload: payload)
         }
-        return VaultState(
-            secrets: [
-                MobileSecret(id: "s1", spaceId: personalSpace, payload: SecretPayload(name: "GitHub", value: "correct-horse-battery",
-                                                                                       createdAt: created, username: "alex@example.com", urls: ["github.com"])),
-                MobileSecret(id: "s2", spaceId: personalSpace, payload: SecretPayload(name: "Example Bank", value: "staple-orbit-77",
-                                                                                       createdAt: created, username: "alex", urls: ["bank.example.com"])),
-            ],
-            otps: [
-                otp("o1", issuer: "GitHub", account: "alex@example.com", secret: "JBSWY3DPEHPK3PXP", urls: ["github.com"]),
-                otp("o2", issuer: "Google", account: "alex@example.com", secret: "GEZDGNBVGY3TQOJQ"),
-                otp("o3", issuer: "Cloudflare", account: "alex", secret: "MFRGGZDFMZTWQ2LK"),
-            ])
+        var vault = VaultState()
+        vault.secrets = [
+            MobileSecret(id: "s1", spaceId: personalSpace, payload: SecretPayload(name: "GitHub", value: "correct-horse-battery",
+                                                                                   createdAt: created, username: "alex@example.com", urls: ["github.com"])),
+            MobileSecret(id: "s2", spaceId: personalSpace, payload: SecretPayload(name: "Example Bank", value: "staple-orbit-77",
+                                                                                   createdAt: created, username: "alex", urls: ["bank.example.com"])),
+            MobileSecret(id: "s3", spaceId: "demo-family", payload: SecretPayload(name: "Home Wi-Fi", value: "sunny-garden-42",
+                                                                                   createdAt: created)),
+        ]
+        vault.otps = [
+            otp("o1", issuer: "GitHub", account: "alex@example.com", secret: "JBSWY3DPEHPK3PXP", urls: ["github.com"]),
+            otp("o2", issuer: "Google", account: "alex@example.com", secret: "GEZDGNBVGY3TQOJQ"),
+            otp("o3", issuer: "Cloudflare", account: "alex", secret: "MFRGGZDFMZTWQ2LK"),
+        ]
+        vault.origins = [
+            MobileOrigin(id: "n1", spaceId: personalSpace,
+                         payload: OriginPayload(name: "github.com", domains: ["github.com"],
+                                                notes: [OriginPayload.Note(id: "n1a", text: "Recovery codes are in the safe",
+                                                                           createdAt: created, updatedAt: created)],
+                                                createdAt: created, updatedAt: created)),
+        ]
+        return vault
     }
 
     /// A made-up picture (a gradient landscape), written once as the image clip's thumbnail.

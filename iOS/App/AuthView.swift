@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// One row of Auth: a password or secret, an authenticator (own or shared), or a code from a message.
+/// One row of Auth: a login or secret, an authenticator (own or shared), a code from a message,
+/// or a note on a site.
 enum AuthEntry: Identifiable {
     case secret(MobileSecret)
     case otp(MobileOTP)
     case shared(MobileSharedCodes)
     case code(SignInCode)
+    case note(MobileOrigin, OriginPayload.Note)
 
     var id: String {
         switch self {
@@ -13,6 +15,7 @@ enum AuthEntry: Identifiable {
         case .otp(let o): "o:" + o.id
         case .shared(let s): "c:" + s.id
         case .code(let c): "m:" + c.id.uuidString
+        case .note(_, let n): "n:" + n.id
         }
     }
 
@@ -22,19 +25,32 @@ enum AuthEntry: Identifiable {
         case .otp(let o): o.payload.account.isEmpty ? o.payload.issuer : o.payload.account
         case .shared(let s): s.batch.account.isEmpty ? s.batch.issuer : s.batch.account
         case .code(let c): c.sender ?? "Text message"
+        case .note(_, let n): Self.firstLine(of: n.text)
         }
     }
 
-    var source: AuthSource? {
+    /// Only a group's secrets belong to the group; everything else is yours ("Me").
+    var groupSpaceId: String? {
+        if case .secret(let s) = self { return s.spaceId }
+        return nil
+    }
+
+    /// The site it's filed under: the origin it names (the Mac's hand-edited sites), else its own
+    /// sites, else its issuer mapped to a site.
+    func source(origins: [String: MobileOrigin]) -> AuthSource? {
         switch self {
         case .secret(let s):
+            if let origin = s.payload.origin.flatMap({ origins[$0] }) { return Self.source(of: origin) }
             return AuthSource.domains(ofSites: s.payload.urls ?? []).first.map(AuthSource.domain)
         case .otp(let o):
+            if let origin = o.payload.origin.flatMap({ origins[$0] }) { return Self.source(of: origin) }
             return Self.source(urls: o.payload.urls ?? [], issuer: o.payload.issuer)
         case .shared(let s):
             return Self.source(urls: [], issuer: s.batch.issuer)
         case .code(let c):
             return c.domain.map(AuthSource.domain)
+        case .note(let origin, _):
+            return Self.source(of: origin)
         }
     }
 
@@ -46,37 +62,57 @@ enum AuthEntry: Identifiable {
         return IssuerDomains.domain(for: trimmed).map(AuthSource.domain) ?? .issuer(trimmed)
     }
 
-    func matches(_ query: String) -> Bool {
+    /// An origin's site: its first domain, else its name.
+    static func source(of origin: MobileOrigin) -> AuthSource? {
+        source(urls: origin.payload.domains ?? [], issuer: origin.payload.name)
+    }
+
+    static func firstLine(of text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return line.isEmpty ? "Note" : line
+    }
+
+    func matches(_ query: String, source: AuthSource?) -> Bool {
         guard !query.isEmpty else { return true }
         let fields: [String?] = switch self {
         case .secret(let s): [s.payload.name, s.payload.username] + (s.payload.urls ?? []).map(Optional.some)
         case .otp(let o): [o.payload.issuer, o.payload.account]
         case .shared(let s): [s.batch.issuer, s.batch.account, s.ownerName]
         case .code(let c): [c.sender, c.domain]
+        case .note(_, let n): [n.text]
         }
         return (fields.compactMap { $0 } + [source?.name ?? ""]).contains { $0.localizedStandardContains(query) }
     }
 }
 
+/// Auth: "Me" and each group (chips pick one), sites within them, entries within the sites.
+/// Locked until Face ID (AuthLock). Every site can take a login, secret, authenticator or note
+/// by hand; long-press an entry to edit, send or delete it.
 struct AuthView: View {
     @Environment(AppModel.self) private var model
     @State private var search = ""
+    @State private var filter = SpaceFilter.all
+    @State private var editor: AuthEditor?
 
-    struct Section: Identifiable {
+    /// One site in a space.
+    struct SiteSection: Identifiable {
         var id: String
         var title: String
         var source: AuthSource?
         var items: [AuthEntry]
+        var isMessages = false
     }
 
-    private func sections(now: Date) -> [Section] {
+    private func sections(now: Date) -> [SpaceSection<SiteSection>] {
         let vault = model.vault.state
+        let origins = Dictionary(vault.origins.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let liveCodes = model.codes.codes.filter { $0.isLive(at: now) }
         let query = search.trimmingCharacters(in: .whitespaces)
-        let entries: [AuthEntry] = (vault.secrets.map(AuthEntry.secret) + vault.otps.map(AuthEntry.otp)
+        let entries: [AuthEntry] = vault.secrets.map(AuthEntry.secret) + vault.otps.map(AuthEntry.otp)
             + vault.shared.filter { $0.batch.code(at: now) != nil }.map(AuthEntry.shared)
-            + liveCodes.filter { $0.domain != nil }.map(AuthEntry.code))
-            .filter { $0.matches(query) }
+            + liveCodes.filter { $0.domain != nil }.map(AuthEntry.code)
+            + vault.origins.filter { $0.spaceId == model.personalSpaceId }
+                .flatMap { origin in (origin.payload.notes ?? []).map { AuthEntry.note(origin, $0) } }
         // Sites with a fresh code from a message first, then the ones used last.
         var lastUsed = RecentSites.lastUsed()
         for code in liveCodes {
@@ -84,47 +120,73 @@ struct AuthView: View {
             let key = AuthSource.domain(domain).key
             lastUsed[key] = max(lastUsed[key] ?? .distantPast, code.receivedAt.addingTimeInterval(24 * 3600))
         }
-        var sections = AuthSourceGrouping.group(entries, source: \.source, title: \.title, lastUsed: lastUsed)
-            .map { Section(id: $0.source?.key ?? "none", title: $0.title, source: $0.source, items: $0.items) }
-        // Codes nobody could place: on top, so they're found while they're fresh.
-        let unplaced = liveCodes.filter { $0.domain == nil }.map(AuthEntry.code).filter { $0.matches(query) }
-        if !unplaced.isEmpty { sections.insert(Section(id: "messages", title: "From messages", items: unplaced), at: 0) }
-        return sections
+        let unplaced = liveCodes.filter { $0.domain == nil }.map(AuthEntry.code).filter { $0.matches(query, source: nil) }
+        let bySpace = SpaceSections.group(entries.filter { $0.matches(query, source: $0.source(origins: origins)) },
+                                          spaceId: { $0.groupSpaceId ?? model.personalSpaceId },
+                                          personalSpaceId: model.personalSpaceId, spaces: model.store.state.spaces)
+        var sections = bySpace.map { space in
+            SpaceSection(spaceId: space.spaceId, title: space.title, group: space.group,
+                         items: AuthSourceGrouping.group(space.items, source: { $0.source(origins: origins) }, title: \.title,
+                                                         lastUsed: lastUsed)
+                            .map { SiteSection(id: space.spaceId + "/" + ($0.source?.key ?? "none"), title: $0.title,
+                                               source: $0.source, items: $0.items) })
+        }
+        // Codes nobody could place: on top of "Me", so they're found while they're fresh.
+        if !unplaced.isEmpty {
+            let messages = SiteSection(id: "messages", title: "From messages", items: unplaced, isMessages: true)
+            if let index = sections.firstIndex(where: \.isMe) {
+                sections[index].items.insert(messages, at: 0)
+            } else {
+                sections.insert(SpaceSection(spaceId: model.personalSpaceId, title: SpaceSections.meTitle, group: nil,
+                                             items: [messages]), at: 0)
+            }
+        }
+        return sections.filter(filter.includes)
     }
 
     var body: some View {
+        let unlocked = model.authLock.isUnlocked
+        let chips = SpaceFilter.chips(personalSpaceId: model.personalSpaceId, spaces: model.store.state.spaces)
         NavigationStack {
-            Group {
-                if model.authLock.isUnlocked {
-                    unlocked.transition(.opacity)
-                } else {
-                    AuthLockedView(lock: model.authLock).transition(.opacity)
+            TabScreen(title: "Auth", search: $search, prompt: "Search sites, accounts and codes", searchEnabled: unlocked) {
+                if unlocked && chips.count > 2 {
+                    ChipBar(values: chips, selection: $filter, title: \.title, symbol: \.symbol)
+                }
+            } actions: {
+                if unlocked { AddMenu(source: nil, spaceId: model.personalSpaceId, editor: $editor) }
+            } content: {
+                Group {
+                    if unlocked {
+                        list.transition(.opacity)
+                    } else {
+                        AuthLockedView(lock: model.authLock).transition(.opacity)
+                    }
                 }
             }
-            .navigationTitle("Auth")
         }
-        .motion(Motion.fade, value: model.authLock.isUnlocked)
-        .onChange(of: model.authLock.isUnlocked) { _, unlocked in
-            if !unlocked { search = "" }
+        .motion(Motion.fade, value: unlocked)
+        .onChange(of: unlocked) { _, unlocked in
+            if !unlocked {
+                search = ""
+                editor = nil
+            }
         }
+        .sheet(item: $editor) { AuthEditorSheet(editor: $0) }
     }
 
-    private var unlocked: some View {
+    private var list: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let sections = sections(now: context.date)
             List {
-                ForEach(sections) { section in
-                    SwiftUI.Section {
-                        ForEach(section.items) { entry in
-                            AuthRow(entry: entry, source: section.source, now: context.date, query: search)
-                        }
-                    } header: {
-                        SectionHeading(title: section.title) {
-                            if section.id == "messages" {
-                                ContentBadge(kind: .message, size: 22)
-                            } else if let source = section.source {
-                                SourceIcon(name: source.name, key: source.key, size: 22)
+                ForEach(sections) { space in
+                    SwiftUI.Section { EmptyView() } header: { SpaceHeading(section: space) }
+                    ForEach(space.items) { site in
+                        SwiftUI.Section {
+                            ForEach(site.items) { entry in
+                                AuthRow(entry: entry, source: site.source, now: context.date, query: search, editor: $editor)
                             }
+                        } header: {
+                            SiteHeading(site: site, spaceId: space.spaceId, editor: $editor)
                         }
                     }
                 }
@@ -135,17 +197,74 @@ struct AuthView: View {
             .overlay {
                 if sections.isEmpty {
                     if search.isEmpty {
-                        EmptyState(symbol: "key.fill", tint: Theme.Tint.authenticator, title: "Nothing in Auth Yet",
-                                   message: "Passwords and authenticators from your Mac show up here, and codes from text messages once SMS codes are set up (Settings).")
+                        EmptyState(symbol: "key.fill", tint: Theme.Tint.authenticator, title: "Nothing in Auth yet",
+                                   message: "Passwords and authenticators from your Mac show up here, and codes from text messages once SMS codes are set up (Settings). Add one with the + button.")
                     } else {
-                        EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results",
+                        EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No results",
                                    message: "No password or code matches “\(search)”.")
                     }
                 }
             }
         }
-        .searchable(text: $search, prompt: "Search sites, accounts and codes")
-        .refreshable { await model.syncNow() }
+    }
+}
+
+/// A site above its entries, with + to add a login, secret, authenticator or note for it.
+private struct SiteHeading: View {
+    @Environment(AppModel.self) private var model
+    let site: AuthView.SiteSection
+    let spaceId: String
+    @Binding var editor: AuthEditor?
+
+    var body: some View {
+        SectionHeading(title: site.title) {
+            if site.isMessages {
+                ContentBadge(kind: .message, size: 22)
+            } else if let source = site.source {
+                SourceIcon(name: source.name, key: source.key, size: 22)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !site.isMessages {
+                AddMenu(source: site.source, spaceId: spaceId, editor: $editor)
+                    .font(.subheadline)
+            }
+        }
+    }
+}
+
+/// + : a new login or secret (in this space), and in "Me" an authenticator or a note for the site.
+private struct AddMenu: View {
+    @Environment(AppModel.self) private var model
+    let source: AuthSource?
+    let spaceId: String
+    @Binding var editor: AuthEditor?
+
+    private var isMine: Bool { spaceId == model.personalSpaceId }
+    /// A group you may add secrets to.
+    private var canAdd: Bool {
+        guard let space = model.store.state.space(spaceId) else { return true }
+        return space.canSend && space.seesSecrets
+    }
+
+    var body: some View {
+        if canAdd {
+            Menu {
+                Button("New login", systemImage: "person.badge.key") { editor = .newLogin(site: source?.domain, spaceId: spaceId) }
+                Button("New secret", systemImage: "key") { editor = .newSecret(site: source?.domain, spaceId: spaceId) }
+                if isMine {
+                    Button("New authenticator", systemImage: "lock.shield") { editor = .newAuthenticator(site: source?.domain) }
+                    if let source {
+                        Button("New note", systemImage: "note.text") { editor = .note(source: source, noteId: nil, text: "") }
+                    }
+                }
+            } label: {
+                Image(systemName: source == nil ? "plus.circle.fill" : "plus.circle")
+                    .font(source == nil ? .title2 : .body)
+                    .symbolRenderingMode(.hierarchical)
+            }
+            .accessibilityLabel(source.map { "Add to \($0.name)" } ?? "Add")
+        }
     }
 }
 
@@ -165,7 +284,7 @@ struct AuthLockedView: View {
             }
             .padding(.bottom, Theme.Space.s)
             VStack(spacing: Theme.Space.s) {
-                Text("Auth Is Locked")
+                Text("Auth is locked")
                     .font(.title2.weight(.bold))
                 Text("Unlock with Face ID or your passcode to see your passwords and codes.")
                     .font(.subheadline)
@@ -197,16 +316,20 @@ struct AuthLockedView: View {
 }
 
 /// One entry of Auth as a card: the Mac's badge, name and subtitle, and the live code with its
-/// ring. A tap copies (Auth was unlocked on the way in, AuthLock: no prompt here).
+/// ring. A tap copies (Auth was unlocked on the way in, AuthLock: no prompt here). Long-press
+/// and swipes edit, send or delete what this account may change.
 struct AuthRow: View {
     @Environment(AppModel.self) private var model
     let entry: AuthEntry
     let source: AuthSource?
     let now: Date
     var query = ""
+    @Binding var editor: AuthEditor?
     @State private var revealed = false
     @State private var assigning = false
     @State private var assignSite = ""
+    @State private var confirmingDelete = false
+    @State private var sending = false
 
     var body: some View {
         switch entry {
@@ -214,11 +337,12 @@ struct AuthRow: View {
         case .otp(let otp): otpRow(otp)
         case .shared(let shared): sharedRow(shared)
         case .code(let code): codeRow(code)
+        case .note(let origin, let note): noteRow(note, in: origin)
         }
     }
 
     /// The card around every entry.
-    private func row(badge: ContentBadge.Kind, title: String, accessibility: String,
+    private func row(badge: ContentBadge.Kind, title: String, accessibility: String, hint: String = "Copies it",
                      action: @escaping () -> Void,
                      @ViewBuilder subtitle: () -> some View,
                      @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
@@ -247,13 +371,16 @@ struct AuthRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Copies it")
+        .accessibilityHint(hint)
     }
+
+    // MARK: Logins and secrets
 
     private func secretRow(_ secret: MobileSecret) -> some View {
         let p = secret.payload
+        let editable = model.canEdit(spaceId: secret.spaceId, author: secret.record.authorUid)
         return row(badge: .secret, title: p.username ?? p.name,
-                   accessibility: "Password \(p.name)" + (p.username.map { ", \($0)" } ?? ""),
+                   accessibility: "\(secret.isLogin ? "Login" : "Secret") \(p.name)" + (p.username.map { ", \($0)" } ?? ""),
                    action: { copyPassword(secret) }) {
             if p.username != nil { Text(p.name); Text("·") }
             Text(revealed ? p.value : "••••••••")
@@ -264,10 +391,11 @@ struct AuthRow: View {
                 .font(.subheadline)
                 .foregroundStyle(.tertiary)
         }
+        .editSwipes(editable: editable, edit: { edit(secret) }, delete: { confirmingDelete = true })
         .contextMenu {
-            Button("Copy Password", systemImage: "key") { copyPassword(secret) }
+            Button(secret.isLogin ? "Copy password" : "Copy secret", systemImage: "key") { copyPassword(secret) }
             if let username = p.username {
-                Button("Copy Username", systemImage: "person") {
+                Button("Copy username", systemImage: "person") {
                     UIPasteboard.general.string = username
                     RecentSites.record(source?.domain)
                 }
@@ -278,30 +406,76 @@ struct AuthRow: View {
             if let site = p.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
                 Link(destination: url) { Label("Open \(source?.name ?? site)", systemImage: "safari") }
             }
+            if !model.secretTargets.isEmpty {
+                Button("Send to group…", systemImage: "paperplane") { sending = true }
+            }
+            if editable {
+                Button("Edit…", systemImage: "pencil") { edit(secret) }
+                Divider()
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            }
+        }
+        .sheet(isPresented: $sending) {
+            SendSheet(title: p.username ?? p.name, badge: .secret, targets: model.secretTargets) { model.send(secret, to: $0) }
+        }
+        .confirmDelete($confirmingDelete, title: "Delete this \(secret.isLogin ? "login" : "secret")?",
+                       message: secret.spaceId == model.personalSpaceId
+                           ? "It's deleted on your other devices too."
+                           : "It's deleted from the group for everyone in it.") {
+            model.deleteSecret(secret)
         }
     }
 
-    private func copyPassword(_ secret: MobileSecret) {
-        model.copySensitive(secret.payload.value, label: "Password copied", source: source?.domain)
+    private func edit(_ secret: MobileSecret) {
+        editor = .secret(secret, spaceId: secret.spaceId, draft: SecretDraft(secret.payload))
     }
+
+    private func copyPassword(_ secret: MobileSecret) {
+        model.copySensitive(secret.payload.value, label: secret.isLogin ? "Password copied" : "Secret copied", source: source?.domain)
+    }
+
+    // MARK: Authenticators
 
     private func otpRow(_ otp: MobileOTP) -> some View {
         let p = otp.payload
         let code = Base32.decode(p.secret).flatMap {
             TOTP.code(key: $0, time: now, algorithm: OTPAlgorithm(parsing: p.algorithm) ?? .sha1, digits: p.digits, period: p.period)
         }
+        let edit = { editor = .authenticator(otp, draft: AuthenticatorDraft(p)) }
         return codeCard(code: code, period: p.period) {
             Text(p.issuer.isEmpty ? "Authenticator" : p.issuer)
+            if otp.spaceId == MobileOTP.newSpace || otp.record.needsPush {
+                Image(systemName: "icloud.and.arrow.up").foregroundStyle(.tertiary)
+            }
+        }
+        .editSwipes(editable: true, edit: edit, delete: { confirmingDelete = true })
+        .contextMenu {
+            if let code { Button("Copy code", systemImage: "doc.on.doc") { copyCode(code) } }
+            Button("Edit…", systemImage: "pencil", action: edit)
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+        }
+        .confirmDelete($confirmingDelete, title: "Delete this authenticator?",
+                       message: "It's removed from all your devices, and anyone you shared its codes with stops getting them. Keep another way to sign in to \(source?.name ?? "the site").") {
+            model.deleteOTP(otp)
         }
     }
 
     private func sharedRow(_ shared: MobileSharedCodes) -> some View {
-        codeCard(code: shared.batch.code(at: now), period: shared.batch.period) {
+        let code = shared.batch.code(at: now)
+        return codeCard(code: code, period: shared.batch.period) {
             Image(systemName: "person.2.fill").imageScale(.small).foregroundStyle(Theme.Tint.group)
             Text("Shared by \(shared.ownerName)")
                 .fontWeight(.semibold)
                 .foregroundStyle(Theme.Tint.group)
         }
+        .contextMenu {
+            if let code { Button("Copy code", systemImage: "doc.on.doc") { copyCode(code) } }
+        }
+    }
+
+    private func copyCode(_ code: String) {
+        model.copySensitive(code, label: "Code copied", source: source?.domain)
     }
 
     /// An authenticator: the code large and monospaced, with the ring counting down (the Mac's `LiveCode`).
@@ -309,7 +483,7 @@ struct AuthRow: View {
         let seconds = TOTP.secondsRemaining(at: now, period: period)
         return row(badge: .authenticator, title: entry.title,
                    accessibility: "Authenticator \(entry.title), code \(code.map { $0.map(String.init).joined(separator: " ") } ?? "unavailable"), \(seconds) seconds left",
-                   action: { if let code { model.copySensitive(code, label: "Code copied", source: source?.domain) } },
+                   action: { if let code { copyCode(code) } },
                    subtitle: subtitle) {
             HStack(spacing: Theme.Space.s) {
                 Text(code.map(TOTP.grouped) ?? "––– –––")
@@ -328,6 +502,34 @@ struct AuthRow: View {
         }
     }
 
+    // MARK: Notes
+
+    private func noteRow(_ note: OriginPayload.Note, in origin: MobileOrigin) -> some View {
+        let rest = note.text.split(whereSeparator: \.isNewline).dropFirst().joined(separator: " ")
+        let edit = {
+            if let source { editor = .note(source: source, noteId: note.id, text: note.text) }
+        }
+        return row(badge: .symbol("note.text", Theme.Tint.warning), title: entry.title,
+                   accessibility: "Note, \(note.text)", hint: "Edits it", action: edit) {
+            Text(rest.isEmpty ? Date(syncMillis: note.updatedAt).shortRelative : rest)
+        }
+        .editSwipes(editable: true, edit: edit, delete: { confirmingDelete = true })
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = note.text
+                model.show("Copied")
+            }
+            Button("Edit…", systemImage: "pencil", action: edit)
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+        }
+        .confirmDelete($confirmingDelete, title: "Delete this note?", message: "It's deleted on your other devices too.") {
+            model.deleteNote(note.id, of: origin)
+        }
+    }
+
+    // MARK: Codes from messages
+
     private func codeRow(_ code: SignInCode) -> some View {
         row(badge: .message, title: code.sender.map { "Message from \($0)" } ?? "Text message",
             accessibility: "Code from \(code.sender ?? "a text message"), \(code.code.map(String.init).joined(separator: " "))",
@@ -344,7 +546,7 @@ struct AuthRow: View {
                 .minimumScaleFactor(0.7)
         }
         .contextMenu {
-            Button(code.domain == nil ? "Assign to Site…" : "Change Site…", systemImage: "globe") {
+            Button(code.domain == nil ? "Assign to site…" : "Change site…", systemImage: "globe") {
                 assignSite = code.domain ?? ""
                 assigning = true
             }
@@ -358,6 +560,22 @@ struct AuthRow: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(code.sender.map { "Codes from \($0) will go there from now on." } ?? "")
+        }
+    }
+}
+
+private extension View {
+    /// Swipe right to edit, left to delete (asked first): for what this account may change.
+    @ViewBuilder func editSwipes(editable: Bool, edit: @escaping () -> Void, delete: @escaping () -> Void) -> some View {
+        if editable {
+            swipeActions(edge: .leading) {
+                Button(action: edit) { Label("Edit", systemImage: "pencil") }.tint(Theme.accent)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(action: delete) { Label("Delete", systemImage: "trash") }.tint(Theme.Tint.danger)
+            }
+        } else {
+            self
         }
     }
 }

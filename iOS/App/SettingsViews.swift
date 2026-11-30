@@ -45,11 +45,21 @@ struct SettingsView: View {
                                     Text("\(model.security.contactRequests.incoming.count) waiting")
                                 }
                             } label: {
-                                TileLabel("Contacts", symbol: "person.2.fill", tint: Theme.Tint.contact)
+                                TileLabel("Contacts", symbol: "person.crop.circle.fill", tint: Theme.Tint.contact)
+                            }
+                        }
+                        NavigationLink {
+                            GroupsView()
+                        } label: {
+                            LabeledContent {
+                                let count = model.store.state.spaces.filter { $0.kind == .group }.count
+                                if count > 0 { Text("\(count)") }
+                            } label: {
+                                TileLabel("Groups", symbol: "person.2.fill", tint: Theme.Tint.group)
                             }
                         }
                     } footer: {
-                        Text("Send items to contacts, and vouch for them when they recover their account.")
+                        Text("Send items to contacts and groups, manage your groups, and vouch for contacts when they recover their account.")
                     }
                 }
 
@@ -72,10 +82,6 @@ struct SettingsView: View {
                     } label: {
                         TileLabel("Version", symbol: "info.circle.fill", tint: .gray)
                     }
-                    Link(destination: URL(string: "https://github.com/RohamJabbari/clipboard2-macOS")!) {
-                        TileLabel("Sync protocol and privacy", symbol: "lock.doc.fill", tint: Theme.Tint.code)
-                    }
-                    .foregroundStyle(.primary)
                 }
 
                 if model.isSignedIn {
@@ -121,19 +127,7 @@ private struct AccountSection: View {
                 .padding(.vertical, Theme.Space.xs)
                 .accessibilityElement(children: .combine)
                 if session.expired {
-                    Button("Sign In Again…") { showSignIn = true }
-                } else {
-                    Button {
-                        Task { await model.syncNow() }
-                    } label: {
-                        HStack {
-                            TileLabel("Sync Now", symbol: "arrow.triangle.2.circlepath", tint: Theme.accent)
-                            Spacer()
-                            if model.isSyncing { ProgressView() }
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .disabled(model.isSyncing)
+                    Button("Sign in again…") { showSignIn = true }
                 }
                 if let error = model.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle.fill")

@@ -11,7 +11,7 @@ nonisolated enum LiveSync {
 
     /// 2, 4, 8, 16, then 30 s.
     static func backoff(_ failures: Int) -> Duration {
-        .seconds(min(30, 1 << min(max(failures, 1), 5)))
+        SyncRetry.delay(failures: failures, retryAfter: nil)
     }
 
     /// Runs until cancelled, or until the session ends. `heads(nil)` answers at once, `heads(rev)`
@@ -47,7 +47,8 @@ nonisolated enum LiveSync {
                         continue
                     }
                     if api.isRateLimited {
-                        try? await sleep(.seconds(max(1, api.retryAfter ?? 30)))
+                        failures += 1
+                        try? await sleep(SyncRetry.delay(failures: failures, retryAfter: api.retryAfter ?? 30))
                         continue
                     }
                 }

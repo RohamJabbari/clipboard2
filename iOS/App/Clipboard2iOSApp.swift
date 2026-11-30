@@ -84,7 +84,7 @@ struct RootView: View {
             }
         }
         .motion(Motion.morph, value: model.firstSync == nil)
-        .toast(model.notice)
+        .toast(model.notice?.text, symbol: model.notice?.isWarning == true ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
         .sheet(isPresented: $showSignIn) {
             SignInView()
         }
