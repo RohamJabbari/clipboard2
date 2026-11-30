@@ -46,18 +46,17 @@ final class AppModel {
         var reason: String
         var failures: Int
     }
-    /// The APNs token and the session it was registered with.
+    /// The APNs token, and the session and switched-off sources it was registered with.
     private var pushToken: String?
-    private var registeredPush: (token: String, session: String)?
+    private var registeredPush: (token: String, session: String, off: [String])?
 
-    /// Notifications about copies from other devices (Settings): off unregisters this device.
-    var notifiesCopies: Bool = SharedContainer.defaults.object(forKey: AppModel.notifiesCopiesKey) as? Bool ?? true {
-        didSet {
-            SharedContainer.defaults.set(notifiesCopies, forKey: Self.notifiesCopiesKey)
-            Task { await updatePush() }
-        }
-    }
-    static let notifiesCopiesKey = "notifiesCopies"
+    /// Settings → Notifications: one switch per source. All off unregisters this device; the
+    /// server is told which are off, and the notification extension reads them too.
+    private(set) var notificationPrefs = NotificationPrefs.load()
+    /// The system permission, for Settings (nil until known).
+    private(set) var notificationPermission: UNAuthorizationStatus?
+    /// A notification was tapped: the clip to show (RootView presents it).
+    var revealedClip: MobileClip?
     private var securityTask: Task<Void, Never>?
     /// Heads are checked this often while the app is in front, so approvals don't wait for a sync.
     static let securityInterval: Duration = .seconds(5)
@@ -349,7 +348,9 @@ final class AppModel {
             self.isSyncing = true
             defer { self.isSyncing = false }
             self.store.reload()
+            let before = Set(self.store.state.clips.map(\.id))
             await self.attempt(.pull) { try await sync.pull() }
+            self.noteSeen(Set(self.store.state.clips.map(\.id)).subtracting(before))
         }
         if sync?.hasPending == true { await pushNow() }
         fetchThumbnails()
@@ -548,6 +549,45 @@ final class AppModel {
         }
     }
 
+    // MARK: Notifications
+
+    func setNotifies(_ source: NotificationSource, _ on: Bool) {
+        if on { notificationPrefs.off.remove(source) } else { notificationPrefs.off.insert(source) }
+        notificationPrefs.save()
+        Task { await updatePush() }
+    }
+
+    func refreshNotificationPermission() async {
+        notificationPermission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// What a push about this item should do with the app in front (`PushNotice.showsInFront`).
+    func showsInFront(_ push: CopyPush?, category: String) -> Bool {
+        let source = push.map { PushNotice.source(of: $0, me: session?.uid, space: store.state.space($0.spaceId), category: category) }
+            ?? NotificationSource(category: category)
+        return PushNotice.showsInFront(source: source, itemId: push?.itemId, prefs: notificationPrefs,
+                                       seen: .load(SharedContainer.defaults, key: PushNotice.seenKey))
+    }
+
+    /// A notification was tapped (or its Open or Copy): the item, once a sync has brought it. Copy
+    /// copies it as the app does; otherwise it opens full screen.
+    func respond(to push: CopyPush?, copy: Bool) async {
+        guard let push else { return await syncNow() }
+        store.reload()
+        if store.state.clip(push.itemId) == nil { await syncNow() }
+        guard let clip = store.state.clip(push.itemId) else { return }
+        if copy { await self.copy(clip) } else { revealedClip = clip }
+    }
+
+    /// Items a sync brought while the app is in front have been seen: a late push about one shows
+    /// nothing (`PushNotice.seenKey`).
+    private func noteSeen(_ ids: Set<String>) {
+        guard isActive, !ids.isEmpty else { return }
+        var seen = NotificationLedger.load(SharedContainer.defaults, key: PushNotice.seenKey)
+        seen.insert(ids)
+        seen.save(SharedContainer.defaults, key: PushNotice.seenKey)
+    }
+
     /// A push woke the app (in the background, or with it in front): sync, then say what came.
     func syncForPush() async -> UIBackgroundFetchResult {
         let before = store.state.clips.count
@@ -561,7 +601,7 @@ final class AppModel {
     /// session (PROTOCOL.md → Push). Turned off in Settings, the server forgets it.
     func updatePush() async {
         guard let sync, session?.expired == false else { return }
-        guard notifiesCopies else {
+        guard notificationPrefs.anyOn else {
             guard registeredPush != nil else { return }
             try? await sync.removePushToken()
             registeredPush = nil
@@ -571,6 +611,7 @@ final class AppModel {
         if await center.notificationSettings().authorizationStatus == .notDetermined {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
+        await refreshNotificationPermission()
         UIApplication.shared.registerForRemoteNotifications()
         if let pushToken { await register(pushToken) }
     }
@@ -583,11 +624,12 @@ final class AppModel {
     }
 
     private func register(_ token: String) async {
-        guard notifiesCopies, let sync, let current = session, !current.expired else { return }
-        if let registeredPush, registeredPush.token == token, registeredPush.session == current.token { return }
+        let off = notificationPrefs.pushOff
+        guard notificationPrefs.anyOn, let sync, let current = session, !current.expired else { return }
+        if let registeredPush, registeredPush.token == token, registeredPush.session == current.token, registeredPush.off == off { return }
         do {
-            _ = try await sync.registerPushToken(token, environment: Self.apsEnvironment)
-            registeredPush = (token, current.token)
+            _ = try await sync.registerPushToken(token, environment: Self.apsEnvironment, off: off)
+            registeredPush = (token, current.token, off)
         } catch {
             Log.sync.notice("Couldn't register for push: \(error.localizedDescription, privacy: .public)")
         }

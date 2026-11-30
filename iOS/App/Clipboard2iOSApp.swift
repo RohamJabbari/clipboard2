@@ -22,7 +22,8 @@ struct Clipboard2iOSApp: App {
     }
 }
 
-/// Push (PROTOCOL.md → Push): the APNs token, background wake-ups, and alerts while in front.
+/// Push (PROTOCOL.md → Push): the APNs token, background wake-ups, alerts while in front, and
+/// taps, Open and Copy on them.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     #if DEBUG
     let model = DemoData.launch?.model() ?? AppModel()
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(NotificationAction.categories)
         return true
     }
 
@@ -50,16 +52,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         await model.syncForPush()
     }
 
-    /// In front, Copies already shows a copy as it arrives; others' copies still show.
+    /// In front, Copies already shows your own copies as they arrive, and what a sync brought was
+    /// seen; others' new items still show (`PushNotice.showsInFront`).
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
-        let push = CopyPush(userInfo: notification.request.content.userInfo)
-        if let push, push.spaceId == model.session?.personalSpaceId { return [] }
-        return [.banner, .list, .sound]
+        let content = notification.request.content
+        return model.showsInFront(CopyPush(userInfo: content.userInfo), category: content.categoryIdentifier)
+            ? [.banner, .list, .sound] : []
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await model.syncNow()
+        let push = CopyPush(userInfo: response.notification.request.content.userInfo)
+        switch response.actionIdentifier {
+        case NotificationAction.copy: await model.respond(to: push, copy: true)
+        case UNNotificationDefaultActionIdentifier, NotificationAction.open: await model.respond(to: push, copy: false)
+        default: await model.syncNow()
+        }
     }
 }
 
@@ -87,6 +95,10 @@ struct RootView: View {
         .toast(model.notice?.text, symbol: model.notice?.isWarning == true ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
         .sheet(isPresented: $showSignIn) {
             SignInView()
+        }
+        // A tapped notification: its item, full screen, wherever the app was.
+        .fullScreenCover(item: Bindable(model).revealedClip) { clip in
+            ItemPreview(request: PreviewRequest(clips: [clip], startId: clip.id))
         }
         // Auth asks every time it's opened, and locks when left.
         .onChange(of: tab) { old, new in

@@ -174,7 +174,8 @@ Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/p
   extension (`iOS/NotificationService`) opens it with the pinned space key, shows
   "“Meeting at 3” copied on Roham's Mac" (passwords and keys read "some text") and stores the clip.
   `content-available` lets iOS wake the app to sync. In front, personal copies don't show a banner
-  (Copies updates by itself). Settings → **Notify About New Copies** off unregisters the device.
+  (Copies updates by itself). Settings → **Notifications** has a switch per source (my devices,
+  groups, contacts: notifications-contacts.md → Sources); all off unregisters the device.
 - Copies lists history plus saved clips copied again since they were saved (with a bookmark): the
   same text copied on the Mac merges into the saved clip, which used to stay in Saved only.
 - `401 unauthenticated` marks the session expired; Copies and Settings ask to sign in again.

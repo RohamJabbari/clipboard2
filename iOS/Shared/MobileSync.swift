@@ -115,9 +115,10 @@ final class MobileSync {
         }
     }
 
-    /// This device's APNs token for pushes about new copies; true when the server sends them.
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool {
-        try await api.registerPushToken(token, environment: environment)
+    /// This device's APNs token for pushes about new copies, and the sources switched off; true
+    /// when the server sends them.
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool {
+        try await api.registerPushToken(token, environment: environment, off: off)
     }
 
     func removePushToken() async throws {

@@ -408,7 +408,7 @@ nonisolated enum NotificationDelivery: Equatable, Sendable {
     case drop
 }
 
-/// The user's choices (Settings → Sync → Notifications).
+/// The user's choices (Settings → General → Notifications).
 nonisolated struct NotificationSettings: Equatable, Sendable {
     var enabled = true
     var kinds: Set<NotificationKind> = Set(NotificationKind.allCases)

@@ -17,21 +17,15 @@ struct SettingsView: View {
                 AccountSection(showSignIn: $showSignIn)
 
                 if let session = model.session {
-                    Section {
-                        Toggle(isOn: Bindable(model).notifiesCopies) {
-                            TileLabel("Notify About New Copies", symbol: "bell.badge.fill", tint: .red)
-                        }
-                        if session.isDeviceSession {
+                    NotificationsSection()
+                    if session.isDeviceSession {
+                        Section("Sync") {
                             LabeledContent {
                                 Text(SessionExpiry.describe(session.expiresAt, now: .now))
                             } label: {
                                 TileLabel("Signed in", symbol: "clock.fill", tint: .gray)
                             }
                         }
-                    } header: {
-                        Text("Sync")
-                    } footer: {
-                        Text("New copies from your other devices arrive by themselves while Clipboard2 is open. With notifications on, you're told about them when it isn't (“Meeting at 3” copied on your Mac); the preview is decrypted on this iPhone.")
                     }
                 }
 

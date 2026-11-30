@@ -454,8 +454,9 @@ nonisolated protocol SyncService: PasswordlessService {
     /// its wait ends (PROTOCOL.md → Heads, `wait`). Only for a `rev` the server gave.
     func heads(after rev: String) async throws -> RemoteHeads
     /// Registers this session's APNs device token (PROTOCOL.md → Push), `environment` "production"
-    /// or "sandbox". True when the server sends pushes.
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool
+    /// or "sandbox", and the sources (`NotificationSource.pushName`) it wants no alerts from. True
+    /// when the server sends pushes.
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool
     /// This session gets no more pushes.
     func removePushToken() async throws
     func createGroup(id: String, encryptedName: Data, wrappedKey: Data) async throws -> RemoteSpace
@@ -525,7 +526,7 @@ extension SyncService {
     }
 
     /// Services without push.
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool { false }
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool { false }
     func removePushToken() async throws {}
 
     func downloadBlob(spaceId: String, blobId: String, progress: @escaping DownloadProgress) async throws -> Data {
@@ -593,10 +594,11 @@ nonisolated struct SyncAPI: SyncService {
         _ = try await send("POST", "v1/auth/logout", as: Empty.self)
     }
 
-    func registerPushToken(_ token: String, environment: String) async throws -> Bool {
-        struct Body: Codable { var token: String; var environment: String }
+    func registerPushToken(_ token: String, environment: String, off: [String]) async throws -> Bool {
+        struct Body: Codable { var token: String; var environment: String; var off: [String] }
         struct Answer: Codable { var enabled: Bool }
-        return try await send("PUT", "v1/push-token", body: Body(token: token, environment: environment), as: Answer.self).enabled
+        return try await send("PUT", "v1/push-token", body: Body(token: token, environment: environment, off: off),
+                              as: Answer.self).enabled
     }
 
     func removePushToken() async throws {
