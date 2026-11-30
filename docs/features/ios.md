@@ -29,7 +29,8 @@ Core/                     Compiled by the Mac app, the iOS app and the share ext
   Clips/                  ClipKind, ContentHasher, ImageProcessor, TextPreview
   Support/Log.swift
 iOS/App/                  "Clipboard2 iOS" target: SwiftUI app, AppModel, App Intent
-iOS/Shared/               App + share extension: store, session, sync client, importers
+iOS/Shared/               App + extensions: store, session, sync client, importers
+iOS/Design/               App + share extension: the design system (below) and the Save/Send pickers
 iOS/ShareExtension/       "Clipboard2 Share" target
 iOS/Tests/                "Clipboard2 iOS Tests" (Swift Testing, Simulator)
 ```
@@ -37,6 +38,40 @@ iOS/Tests/                "Clipboard2 iOS Tests" (Swift Testing, Simulator)
 The Mac app compiles `Core/` exactly as before; only Mac-specific mappings (payloads to and from
 SwiftData models, `AuthSource.of(SecretRef)`, `CodeBatch.make(for: Authenticator)`) stayed in
 `Clipboard2/`. The Mac suite is unchanged and green.
+
+## Design (`iOS/Design`)
+
+The iPhone app is the Mac app's sibling: the same look, adapted to touch. Every screen styles
+itself through a small design system shared by the app and the share extension:
+
+- **Theme:** spacing, the Mac's corner radii (chips 8, rows 10, cards 14, panel 22), the system
+  accent (the Mac has none of its own; blue, like the icon), and the Mac's tints per kind of item:
+  links and folders blue, email and phone teal, JSON and commands indigo, credentials orange,
+  groups purple, authenticators green, text messages mint. The icon's sky-to-indigo gradient is
+  only for hero moments (sign-in, first sync, locked Auth). Light and dark come from the grouped
+  system colours (canvas, cards on it, hairline edges).
+- **Components:** `ContentBadge` (the Mac's tinted tile: a colour shows its swatch, a link a
+  chain, code braces, a credential a shield, images their thumbnail, files a symbol for their
+  type), `SourceIcon` (a site's letter on the Mac's stable colour), `FilterChip`/`ChipBar` (the
+  Mac panel's chips), cards and card rows, `SectionHeading` ("Today", a site), `EmptyState`,
+  `SkeletonRow`, `ToastView` (the Mac's `ActionToast`, with a success haptic and a VoiceOver
+  announcement), `CountdownRing` (red for the last 5 s), `TagLabel`, `TileLabel`, `BrandMark`,
+  the prominent button, and `SearchHighlight` (matches in yellow, like the Mac).
+- **Motion:** `Motion.quick` and `Motion.morph` (the Mac's chip spring), always through
+  `.motion(_:value:)` or `withMotion`, which turn into no animation with Reduce Motion.
+- **Screens:** Copies as cards grouped by day, with filter chips (All, Text, Links, Images, Files,
+  Saved), type-aware text (a link shows its site, code is monospaced, a colour its swatch, a
+  credential stays hidden), images as a wide thumbnail, files by name, size and type; tap copies
+  (toast and haptic), swipe right copies or saves, swipe left deletes or sends, long-press shows a
+  preview with the menu. Saved shows folders as tiles, then items. Auth groups cards by site with
+  large monospaced codes and a ring; locked, it shows the mark and one Unlock button. Settings
+  starts with the account and sync status. On iPad the sections sit in a sidebar.
+- **Sample data:** Debug builds launched with `-demo` show made-up items (`iOS/App/DemoData.swift`)
+  and never sync; `-demoTab saved|auth|settings`, `-demoLocked`, `-demoFirstSync`, `-demoSignIn`,
+  `-demoEmpty` and `-demoSignedOut` pick the screen. Use it for screenshots, never real data.
+
+`ClipContent` (what a text is) and `FolderCaption` moved from the Mac app to `Core/Clips`, so
+both platforms classify and caption alike.
 
 ## How it works
 
@@ -206,9 +241,9 @@ and isn't needed because the action ships with the app. So:
    when you build to a device while signed in to the team, but creating them explicitly avoids surprises.)
 3. App Store Connect → New App: platform iOS, bundle id `at.softmaze.Clippy.ios`, name "Clipboard2"
    (or the store name you want), SKU of your choice.
-4. Export compliance: the app uses standard encryption (AES-GCM, P-256, PBKDF2) for end-to-end
-   encrypted user data. Answer the questionnaire accordingly; then add `ITSAppUsesNonExemptEncryption`
-   to project.yml so uploads stop asking.
+4. Export compliance: answered once in App Store Connect ("None of the algorithms mentioned
+   above": only Apple's CryptoKit and CommonCrypto). project.yml sets
+   `ITSAppUsesNonExemptEncryption: false`, so new builds skip the question and reach testers.
 5. Privacy: a privacy policy URL, and the App Privacy answers (email address and user content,
    linked to the user, used for app functionality only; content is end-to-end encrypted).
 6. Replace the placeholder app icon (iOS/Resources/Assets.xcassets).

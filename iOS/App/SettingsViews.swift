@@ -14,48 +14,23 @@ struct SettingsView: View {
                 } else if let recovery = model.recovery {
                     RecoveryWaitingSection(progress: recovery)
                 }
-                Section {
-                    if let session = model.session {
-                        LabeledContent("Account", value: session.username ?? session.email)
+                AccountSection(showSignIn: $showSignIn)
+
+                if let session = model.session {
+                    Section {
+                        Toggle(isOn: Bindable(model).notifiesCopies) {
+                            TileLabel("Notify About New Copies", symbol: "bell.badge.fill", tint: .red)
+                        }
                         if session.isDeviceSession {
-                            LabeledContent("Signed in") {
+                            LabeledContent {
                                 Text(SessionExpiry.describe(session.expiresAt, now: .now))
-                            }
-                        }
-                        if session.expired {
-                            Button("Sign In Again…") { showSignIn = true }
-                        } else {
-                            Button {
-                                Task { await model.syncNow() }
                             } label: {
-                                HStack {
-                                    Text("Sync Now")
-                                    Spacer()
-                                    if model.isSyncing { ProgressView() }
-                                }
+                                TileLabel("Signed in", symbol: "clock.fill", tint: .gray)
                             }
-                            .disabled(model.isSyncing)
                         }
-                        if let last = model.store.state.lastSync {
-                            LabeledContent("Last synced") { Text(last, format: .relative(presentation: .named)) }
-                        }
-                        if let error = model.errorMessage {
-                            Text(error).font(.footnote).foregroundStyle(.red)
-                        }
-                        Toggle("Notify About New Copies", isOn: Bindable(model).notifiesCopies)
-                        Button("Sign Out", role: .destructive) { confirmSignOut = true }
-                    } else {
-                        Button("Sign In…") { showSignIn = true }
-                        if let error = model.errorMessage {
-                            Text(error).font(.footnote).foregroundStyle(.orange)
-                        }
-                        Text("Copies, Saved and Auth come from your Mac once you sign in with your Clipboard2 Sync account.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Sync")
-                } footer: {
-                    if model.isSignedIn {
+                    } header: {
+                        Text("Sync")
+                    } footer: {
                         Text("New copies from your other devices arrive by themselves while Clipboard2 is open. With notifications on, you're told about them when it isn't (“Meeting at 3” copied on your Mac); the preview is decrypted on this iPhone.")
                     }
                 }
@@ -70,7 +45,7 @@ struct SettingsView: View {
                                     Text("\(model.security.contactRequests.incoming.count) waiting")
                                 }
                             } label: {
-                                Label("Contacts", systemImage: "person.2")
+                                TileLabel("Contacts", symbol: "person.2.fill", tint: Theme.Tint.contact)
                             }
                         }
                     } footer: {
@@ -82,8 +57,9 @@ struct SettingsView: View {
                     Button {
                         showSMSSetup = true
                     } label: {
-                        Label("Set up SMS codes", systemImage: "message.badge")
+                        TileLabel("Set up SMS codes", symbol: "message.badge.filled.fill", tint: Theme.Tint.message)
                     }
+                    .foregroundStyle(.primary)
                 } header: {
                     Text("Codes from text messages")
                 } footer: {
@@ -91,8 +67,22 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    Link("Sync protocol and privacy", destination: URL(string: "https://github.com/RohamJabbari/clipboard2-macOS")!)
+                    LabeledContent {
+                        Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    } label: {
+                        TileLabel("Version", symbol: "info.circle.fill", tint: .gray)
+                    }
+                    Link(destination: URL(string: "https://github.com/RohamJabbari/clipboard2-macOS")!) {
+                        TileLabel("Sync protocol and privacy", symbol: "lock.doc.fill", tint: Theme.Tint.code)
+                    }
+                    .foregroundStyle(.primary)
+                }
+
+                if model.isSignedIn {
+                    Section {
+                        Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
             .navigationTitle("Settings")
@@ -104,6 +94,93 @@ struct SettingsView: View {
                 Text("Synced items, passwords and authenticators are removed from this iPhone. They stay on your other devices.")
             }
         }
+    }
+}
+
+/// The account at the top of Settings: who's signed in and how sync is doing, or a way in.
+private struct AccountSection: View {
+    @Environment(AppModel.self) private var model
+    @Binding var showSignIn: Bool
+
+    var body: some View {
+        Section {
+            if let session = model.session {
+                HStack(spacing: Theme.Space.m) {
+                    SourceIcon(name: session.username ?? session.email, key: session.uid, size: 52)
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.username ?? session.email)
+                            .font(.headline)
+                            .lineLimit(1)
+                        if session.username != nil {
+                            Text(session.email).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        status(session)
+                    }
+                }
+                .padding(.vertical, Theme.Space.xs)
+                .accessibilityElement(children: .combine)
+                if session.expired {
+                    Button("Sign In Again…") { showSignIn = true }
+                } else {
+                    Button {
+                        Task { await model.syncNow() }
+                    } label: {
+                        HStack {
+                            TileLabel("Sync Now", symbol: "arrow.triangle.2.circlepath", tint: Theme.accent)
+                            Spacer()
+                            if model.isSyncing { ProgressView() }
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    .disabled(model.isSyncing)
+                }
+                if let error = model.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Tint.warning)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    HStack(spacing: Theme.Space.m) {
+                        BrandMark(size: 52)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Clipboard2 Sync").font(.headline)
+                            Text("Copies, Saved and Auth come from your Mac once you sign in.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Button("Sign In…") { showSignIn = true }
+                        .buttonStyle(.prominent)
+                }
+                .padding(.vertical, Theme.Space.xs)
+                if let error = model.errorMessage {
+                    Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func status(_ session: MobileSession) -> some View {
+        Group {
+            if session.expired {
+                Label("Signed out by the server", systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(Theme.Tint.warning)
+            } else if model.isSyncing {
+                Label("Syncing…", systemImage: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(.secondary)
+            } else if let last = model.store.state.lastSync {
+                Label {
+                    Text("Synced \(last.formatted(.relative(presentation: .named)))")
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.Tint.authenticator)
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption)
+        .labelStyle(.titleAndIcon)
     }
 }
 
@@ -133,12 +210,17 @@ struct SignInView: View {
                 } else if let recovery = model.recovery {
                     RecoveryWaitingSection(progress: recovery)
                 } else {
+                    welcome
                     form
                 }
                 if let error {
-                    Text(error).foregroundStyle(.red)
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Theme.Tint.danger)
+                    }
                 }
             }
+            .motion(Motion.quick, value: error)
             .navigationTitle(model.needsPassword ? "Sign In Again" : "Sign In")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -153,6 +235,26 @@ struct SignInView: View {
             }
         }
         .interactiveDismissDisabled(working)
+    }
+
+    /// The Mac's welcome, on the phone: the mark, a greeting and what signing in brings.
+    private var welcome: some View {
+        Section {
+            VStack(spacing: Theme.Space.m) {
+                BrandMark(size: 76)
+                    .padding(.bottom, Theme.Space.xs)
+                Text(model.needsPassword ? "Welcome Back" : "Welcome to Clipboard2")
+                    .font(.title2.weight(.bold))
+                    .multilineTextAlignment(.center)
+                Text("Everything you copy on your Mac, here on your iPhone. Encrypted on your devices, never readable by the server.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Theme.Space.s)
+            .listRowBackground(Color.clear)
+        }
     }
 
     @ViewBuilder private var form: some View {
@@ -173,20 +275,26 @@ struct SignInView: View {
                 .focused($focus, equals: .password)
                 .submitLabel(.go)
                 .onSubmit { Task { await signIn() } }
-            Button {
-                Task { await signIn() }
-            } label: {
-                HStack {
-                    Text("Sign In with Password")
-                    Spacer()
-                    if working { ProgressView() }
-                }
-            }
-            .disabled(working || !identifier.contains("@") || password.isEmpty)
         } header: {
             Text("With your password")
         } footer: {
             Text("Use your email for this. Your password never leaves this iPhone: it unlocks your encryption keys here.")
+        }
+
+        Section {
+            Button {
+                Task { await signIn() }
+            } label: {
+                if working {
+                    ProgressView().tint(.white)
+                } else {
+                    Text("Sign In with Password")
+                }
+            }
+            .buttonStyle(.prominent)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .disabled(working || !identifier.contains("@") || password.isEmpty)
         }
 
         Section {
@@ -196,8 +304,12 @@ struct SignInView: View {
                 Text("Your recovery contacts approve it, then there's a **72-hour wait** during which all your devices are told and can stop it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Button(recovering ? "Recover with Contacts" : "Ask My Other Device") {
+            Button {
                 Task { await startPasswordless() }
+            } label: {
+                Label(recovering ? "Recover with Contacts" : "Ask My Other Device",
+                      systemImage: recovering ? "person.2.badge.key.fill" : "laptopcomputer.and.iphone")
+                    .fontWeight(.semibold)
             }
             .disabled(working || !hasIdentifier || !window.canStart(acknowledgement: acknowledgement))
         } header: {

@@ -24,7 +24,11 @@ struct Clipboard2iOSApp: App {
 
 /// Push (PROTOCOL.md → Push): the APNs token, background wake-ups, and alerts while in front.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    #if DEBUG
+    let model = DemoData.launch?.model() ?? AppModel()
+    #else
     let model = AppModel()
+    #endif
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -61,8 +65,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showSignIn = false
     @State private var tab = Tab.copies
+    /// iPad: the sidebar shows in portrait too, like the Mac panel's chips are always there.
+    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
         Group {
@@ -70,52 +77,91 @@ struct RootView: View {
                 FirstSyncView(state: firstSync)
                     .transition(.opacity)
             } else {
-                tabs.transition(.opacity)
+                Group {
+                    if sizeClass == .regular { sidebar } else { tabs }
+                }
+                .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: model.firstSync == nil)
+        .motion(Motion.morph, value: model.firstSync == nil)
+        .toast(model.notice)
         .sheet(isPresented: $showSignIn) {
             SignInView()
-        }
-        .onAppear {
-            if !model.isSignedIn || model.needsPassword { showSignIn = true }
-        }
-    }
-
-    enum Tab: Hashable { case copies, saved, auth, settings }
-
-    private var tabs: some View {
-        TabView(selection: $tab) {
-            CopiesView(showSignIn: $showSignIn)
-                .tabItem { Label("Copies", systemImage: "doc.on.clipboard") }
-                .tag(Tab.copies)
-            SavedView()
-                .tabItem { Label("Saved", systemImage: "bookmark") }
-                .tag(Tab.saved)
-            AuthView()
-                .tabItem { Label("Auth", systemImage: "key") }
-                .tag(Tab.auth)
-            SettingsView(showSignIn: $showSignIn)
-                .tabItem { Label("Settings", systemImage: "gear") }
-                .badge(model.security.attentionCount)
-                .tag(Tab.settings)
         }
         // Auth asks every time it's opened, and locks when left.
         .onChange(of: tab) { old, new in
             if old == .auth { model.authLock.hide() }
             if new == .auth { Task { await model.authLock.show() } }
         }
-        .overlay(alignment: .top) {
-            if let notice = model.notice {
-                Text(notice)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(.thinMaterial, in: Capsule())
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+        .onAppear {
+            #if DEBUG
+            if let demo = DemoData.launch {
+                tab = demo.tab
+                showSignIn = demo.showsSignIn
+                if tab == .auth { Task { await model.authLock.show() } }
+                return
+            }
+            #endif
+            if !model.isSignedIn || model.needsPassword { showSignIn = true }
+        }
+    }
+
+    enum Tab: String, Hashable, CaseIterable, Identifiable {
+        case copies, saved, auth, settings
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .copies: "Copies"
+            case .saved: "Saved"
+            case .auth: "Auth"
+            case .settings: "Settings"
             }
         }
-        .animation(.snappy, value: model.notice)
+
+        var symbol: String {
+            switch self {
+            case .copies: "doc.on.clipboard"
+            case .saved: "bookmark"
+            case .auth: "key"
+            case .settings: "gear"
+            }
+        }
+    }
+
+    @ViewBuilder private func screen(_ tab: Tab) -> some View {
+        switch tab {
+        case .copies: CopiesView(showSignIn: $showSignIn)
+        case .saved: SavedView()
+        case .auth: AuthView()
+        case .settings: SettingsView(showSignIn: $showSignIn)
+        }
+    }
+
+    private var tabs: some View {
+        TabView(selection: $tab) {
+            ForEach(Tab.allCases) { tab in
+                screen(tab)
+                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                    .badge(tab == .settings ? model.security.attentionCount : 0)
+                    .tag(tab)
+            }
+        }
+    }
+
+    /// iPad: the sections in a sidebar, the chosen one beside it at full width.
+    private var sidebar: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            List(Tab.allCases, selection: Binding<Tab?>(get: { tab }, set: { if let new = $0 { tab = new } })) { tab in
+                Label(tab.title, systemImage: tab.symbol)
+                    .badge(tab == .settings ? model.security.attentionCount : 0)
+                    .tag(tab)
+            }
+            .navigationTitle("Clipboard2")
+        } detail: {
+            screen(tab)
+        }
+        .navigationSplitViewStyle(.balanced)
     }
 }

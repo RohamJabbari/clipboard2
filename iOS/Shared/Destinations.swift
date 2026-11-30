@@ -45,7 +45,6 @@ nonisolated struct SaveDestination: Identifiable, Hashable, Sendable {
     var id: String { spaceId + "/" + (folderId ?? "") }
     /// "Family ▸ Recipes", "Work ▸ Clients", or "Saved" for the personal top level.
     var title: String { path.isEmpty ? "Saved" : path.joined(separator: " ▸ ") }
-    var symbol: String { folderId != nil ? "folder" : isGroup ? "person.2" : "bookmark" }
 
     static func personalRoot(_ spaceId: String) -> SaveDestination {
         SaveDestination(spaceId: spaceId, folderId: nil, path: [], isGroup: false)
@@ -57,7 +56,6 @@ nonisolated struct SendTarget: Identifiable, Hashable, Sendable {
     var space: MobileSpace
     var id: String { space.id }
     var name: String { space.name }
-    var symbol: String { space.isContact ? "person.crop.circle" : "person.2" }
     var subtitle: String { space.isContact ? "Contact" : "Group" }
 }
 

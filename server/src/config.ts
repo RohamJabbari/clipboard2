@@ -13,6 +13,10 @@ export interface Limits {
   groupsOwned: number;
   membersPerGroup: number;
   historyPerSpace: number;
+  /**
+   * Per session (device), not per account. A shared allowance let one device's failing syncs keep
+   * every device of the account retrying, and the allowance never refilled.
+   */
   requestsPerMinute: number;
   /** GET /v1/heads, per session (device), outside requestsPerMinute. */
   headsPerMinute: number;

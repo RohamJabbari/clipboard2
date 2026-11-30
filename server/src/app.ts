@@ -472,7 +472,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     );
     const session = rows[0];
     if (!session) throw new ApiError(401, "unauthenticated", "Your session ended; sign in again");
-    const wait = request.url.split("?")[0] === "/v1/heads" ? headPolls.take(hash.toString("hex")) : requests.take(session.uid);
+    const wait = request.url.split("?")[0] === "/v1/heads" ? headPolls.take(hash.toString("hex")) : requests.take(session.id);
     if (wait > 0) throw new ApiError(429, "rate_limited", "Too many requests", { retryAfter: wait });
     if (session.stale) {
       // Password sessions slide; device sessions keep the hard expiry of their window.

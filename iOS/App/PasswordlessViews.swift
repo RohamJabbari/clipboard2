@@ -18,7 +18,7 @@ struct SessionWindowPicker: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Staying signed in indefinitely", systemImage: "exclamationmark.shield.fill")
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.Tint.warning)
                 Text("If this iPhone is lost or stolen, it keeps full access to your synced data until you sign it out from another device. Anyone who can use it unlocked can read your items, approve new devices and delete your account.")
                     .font(.footnote)
                 Text("To continue, type: **\(SessionWindow.acknowledgement)**")
@@ -28,7 +28,7 @@ struct SessionWindowPicker: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             if !acknowledgement.isEmpty && !SessionWindow.isAcknowledged(acknowledgement) {
-                Text("Type it exactly as shown.").font(.footnote).foregroundStyle(.orange)
+                Text("Type it exactly as shown.").font(.footnote).foregroundStyle(Theme.Tint.warning)
             }
         } else {
             Text("After that, this iPhone signs out by itself and removes everything it synced.")
@@ -62,7 +62,7 @@ struct DeviceLoginWaitingSection: View {
                 .padding(.vertical, 8)
                 Button("Cancel", role: .cancel) { model.cancelDeviceLogin() }
             } else {
-                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.orange)
+                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(Theme.Tint.warning)
                 Button("Start Again") { model.cancelDeviceLogin() }
             }
         }
@@ -103,7 +103,7 @@ struct RecoveryWaitingSection: View {
                 .padding(.vertical, 8)
                 Button("Stop Recovery", role: .destructive) { model.cancelRecoveryHere() }
             } else {
-                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.orange)
+                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(Theme.Tint.warning)
                 Button("OK") { model.dismissRecovery() }
             }
         }
@@ -126,8 +126,12 @@ private struct BigNumber: View {
 
     var body: some View {
         Text("\(number)")
-            .font(.system(size: 64, weight: .bold, design: .rounded))
+            .font(Theme.Font.heroNumber)
             .monospacedDigit()
+            .foregroundStyle(Theme.brandGradient)
+            .padding(.horizontal, Theme.Space.xl)
+            .padding(.vertical, Theme.Space.xs)
+            .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
             .accessibilityLabel("Number \(number)")
     }
 }
@@ -181,7 +185,7 @@ private struct DeviceRequestCard: View {
                 .font(.footnote).foregroundStyle(.secondary)
             if request.newCountry == true {
                 Label("New location: this account has never signed in from there.", systemImage: "globe")
-                    .font(.footnote).foregroundStyle(.orange)
+                    .font(.footnote).foregroundStyle(Theme.Tint.warning)
             }
             Text("Only approve if you are signing in yourself right now. Pick the number shown on that device:")
                 .font(.callout)
@@ -196,7 +200,7 @@ private struct DeviceRequestCard: View {
             }
             .buttonStyle(.borderless)
             .disabled(busy)
-            if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
         .padding(.vertical, 4)
     }
@@ -219,7 +223,7 @@ private struct AccountRecoveryBanner: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .disabled(busy)
-            if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
         .padding(.vertical, 4)
     }
@@ -244,7 +248,7 @@ private struct RecoveryHelpCard: View {
             Button("Decline", role: .destructive) { action.run { try await security.deny(help) } }
                 .buttonStyle(.borderless)
                 .disabled(busy)
-            if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
         .padding(.vertical, 4)
     }
@@ -271,7 +275,7 @@ private struct RecoveryInvitationRow: View {
             }
             .buttonStyle(.borderless)
             .disabled(busy)
-            if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
         .padding(.vertical, 4)
     }
@@ -303,7 +307,7 @@ struct ContactsView: View {
                     Button("Add") { add() }
                         .disabled(working || username.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+                if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
             } header: {
                 Text("Add a contact")
             } footer: {

@@ -168,26 +168,29 @@ struct SharePreviewPage: View {
         switch item {
         case .text(let text):
             ScrollView {
-                Text(text)
-                    .font(.body)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    ContentBadge(kind: .content(ClipContent.classify(text)), size: 28)
+                    Text(text)
+                        .font(.body)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Theme.Space.m)
             }
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+            .card()
         case .link(let url):
-            VStack(spacing: 8) {
-                Image(systemName: "link")
-                    .font(.largeTitle)
-                    .foregroundStyle(.tint)
+            VStack(spacing: Theme.Space.s) {
+                ContentBadge(kind: .content(.link(url)), size: 56)
                 Text(url.host() ?? url.absoluteString)
                     .font(.headline)
                 Text(url.absoluteString)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Tint.link)
                     .lineLimit(3)
                     .multilineTextAlignment(.center)
             }
             .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .card()
         case .image(let url), .file(let url):
             Button(action: open) {
                 VStack(spacing: 6) {
@@ -214,15 +217,14 @@ struct SharePreviewPage: View {
             Image(uiImage: thumbnail)
                 .resizable()
                 .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.hairline))
+                .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
                 .transition(.opacity)
         } else if loading {
             ProgressView()
         } else {
-            Image(systemName: "doc")
-                .font(.system(size: 56))
-                .foregroundStyle(.secondary)
+            ContentBadge(kind: .file(item.previewURL?.lastPathComponent), size: 72)
         }
     }
 }
