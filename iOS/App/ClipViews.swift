@@ -83,6 +83,8 @@ struct CopiesView: View {
     @State private var search = ""
     @State private var filter = CopiesFilter.all
     @State private var previewing: PreviewRequest?
+    @State private var selection = SelectionModel()
+    @State private var selectionCommand: ClipCommand?
 
     private var clips: [MobileClip] {
         model.store.state.clips
@@ -98,7 +100,10 @@ struct CopiesView: View {
     var body: some View {
         let clips = clips
         NavigationStack {
-            TabScreen(title: "Copies", search: $search, prompt: "Search copies") {
+            TabScreen(title: "Copies", search: $search, prompt: "Search copies", selection: selection,
+                      selectionActions: {
+                          ClipCommand.selectionActions(canSend: model.canSend, selected: selection.count, command: $selectionCommand)
+                      }) {
                 ChipBar(values: CopiesFilter.allCases, selection: $filter, title: \.title, symbol: \.symbol)
             } actions: {
                 PasteButton(supportedContentTypes: [.image, .url, .plainText]) { providers in
@@ -126,7 +131,9 @@ struct CopiesView: View {
                 .canvasBackground()
                 .overlay { overlay(isEmpty: clips.isEmpty) }
                 .motion(Motion.morph, value: filter)
+                .selectionAvailable(clips.map(\.id))
             }
+            .clipSelection(selection, command: $selectionCommand)
             .itemPreview($previewing)
         }
     }
@@ -214,11 +221,12 @@ struct StatusCard: View {
 }
 
 /// A clip in a list: a card (Copies) or a slim row (Saved). Tap opens the preview; swipes and
-/// long-press carry the clip's commands (ClipActions).
+/// long-press carry the clip's commands (ClipActions). While the tab is selecting, a tap selects.
 struct ClipRow: View {
     enum Style { case card, slim }
 
     @Environment(AppModel.self) private var model
+    @Environment(SelectionModel.self) private var selection: SelectionModel?
     let clip: MobileClip
     var query = ""
     var style = Style.card
@@ -233,9 +241,10 @@ struct ClipRow: View {
             }
         }
         .buttonStyle(CardPressStyle(scales: style == .card))
+        .selectable(clip.id, in: selection)
         .modifier(RowPlacement(style: style))
-        .clipRowActions(clip, canSend: model.isSignedIn && !model.needsPassword, command: $command)
-        .clipCommands(clip, command: $command)
+        .clipRowActions(clip, canSend: model.canSend, selecting: selection?.isActive == true, command: $command)
+        .clipCommands([clip], command: $command)
     }
 }
 

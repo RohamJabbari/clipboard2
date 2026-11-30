@@ -46,6 +46,11 @@ struct ItemPreview: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .background(Theme.canvas)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let current {
+                    UploadStatusBanner(state: model.uploadState(of: current)) { model.retryUpload([current]) }
+                }
+            }
             .navigationTitle(current.map { $0.payload.label ?? $0.content.title ?? $0.kind.displayName } ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -62,14 +67,14 @@ struct ItemPreview: View {
                         Button { command = .share } label: { Label("Share", systemImage: ClipCommand.share.symbol) }
                         Spacer()
                         Menu {
-                            ClipMenu(clip: current, canSend: model.isSignedIn && !model.needsPassword) { command = $0 }
+                            ClipMenu(clip: current) { command = $0 }
                         } label: {
                             Label("More", systemImage: "ellipsis.circle")
                         }
                     }
                 }
             }
-            .modifier(OptionalClipCommands(clip: current, command: $command))
+            .clipCommands(current.map { [$0] } ?? [], command: $command)
         }
         // Deleted here: the next one shows, or the preview closes after the last.
         .onChange(of: clips.map(\.id)) { _, ids in
@@ -79,19 +84,6 @@ struct ItemPreview: View {
     }
 }
 
-/// `clipCommands` for whichever clip shows; nothing while none does.
-private struct OptionalClipCommands: ViewModifier {
-    let clip: MobileClip?
-    @Binding var command: ClipCommand?
-
-    func body(content: Content) -> some View {
-        if let clip {
-            content.clipCommands(clip, command: $command)
-        } else {
-            content
-        }
-    }
-}
 
 /// One item, full size.
 private struct PreviewPage: View {

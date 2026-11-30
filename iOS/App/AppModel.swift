@@ -37,6 +37,15 @@ final class AppModel {
     private var isActive = false
     /// One sync at a time; a request meanwhile makes it run once more (nothing is skipped).
     private let syncs = CoalescingRunner()
+    /// Uploads, apart from pulls: a change made during a long pull goes up at once.
+    private let pushes = CoalescingRunner()
+    /// Uploads failing in a row, and why the last one did (rows say "Not uploaded" after a few).
+    private(set) var pushProblem: PushProblem?
+
+    struct PushProblem: Equatable {
+        var reason: String
+        var failures: Int
+    }
     /// The APNs token and the session it was registered with.
     private var pushToken: String?
     private var registeredPush: (token: String, session: String)?
@@ -326,28 +335,68 @@ final class AppModel {
 
     // MARK: Sync
 
-    /// Syncs now. While a sync runs, it runs once more afterwards instead (a clip added during a
-    /// sync is pushed right after it, not at some later trigger); either way this returns once the
-    /// sync that covers the call is done.
+    private var canSync: Bool { !endIfOver() && sync != nil && session?.expired == false }
+
+    /// Syncs now: what's waiting goes up first, then what's new comes down, then thumbnails on
+    /// their own. Pushes and pulls run in separate lanes (`pushes`, `syncs`), so a change made
+    /// during a long pull is uploaded at once instead of after it. Each lane runs once more when
+    /// asked while it runs; this returns once the runs that cover the call are done.
     func syncNow() async {
-        guard !endIfOver(), sync != nil, firstSync == nil, session?.expired == false else { return }
+        guard canSync, firstSync == nil else { return }
+        await pushNow()
         await syncs.run { [weak self] in
             guard let self, let sync = self.sync, self.firstSync == nil, self.session?.expired == false else { return }
-            do {
-                try await self.run(sync)
-            } catch {
-                self.syncFailed(error)
-            }
+            self.isSyncing = true
+            defer { self.isSyncing = false }
+            self.store.reload()
+            await self.attempt(.pull) { try await sync.pull() }
+        }
+        if sync?.hasPending == true { await pushNow() }
+        fetchThumbnails()
+    }
+
+    /// Uploads what's waiting, now (a change made here, a retry).
+    func pushNow() async {
+        guard canSync else { return }
+        await pushes.run { [weak self] in
+            guard let self, let sync = self.sync, self.session?.expired == false else { return }
+            await self.attempt(.push) { try await sync.pushPending() }
         }
     }
 
-    /// Something changed here: sync it (the run after a running one picks it up).
+    /// Something changed here: upload it right away (not after the next pull or heads answer).
     func changed() {
-        Task { await syncNow() }
+        Task { await pushNow() }
     }
 
-    /// One sync. Copies that couldn't be sent and edits the server refused are reported once and
-    /// dropped. Cancelling isn't an error.
+    /// The two lanes of a sync, for counting failures.
+    private enum Lane { case push, pull }
+
+    /// One step of a sync. Success clears the problems of its lane and reports refusals once;
+    /// a failure retries quietly or is shown (`syncFailed`). Cancelling isn't an error.
+    private func attempt(_ lane: Lane, _ step: () async throws -> Void) async {
+        do {
+            try await step()
+            succeeded(lane)
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+        } catch {
+            if lane == .push { pushProblem = PushProblem(reason: error.localizedDescription, failures: (pushProblem?.failures ?? 0) + 1) }
+            syncFailed(error)
+        }
+    }
+
+    private func succeeded(_ lane: Lane) {
+        failures = 0
+        if lane == .push { pushProblem = nil }
+        retryTask?.cancel()
+        errorMessage = nil
+        let refused = store.takeSendFailures(personalSpaceId: personalSpaceId) + vault.update { $0.takeRefusals() }
+        if !refused.isEmpty { show(refused.joined(separator: "\n"), for: .seconds(5), warning: true) }
+    }
+
+    /// The first sync: everything in one go (push, pull, previews, push), with its progress.
+    /// Errors go to the first-sync screen.
     private func run(_ sync: MobileSync) async throws {
         isSyncing = true
         defer { isSyncing = false }
@@ -359,11 +408,18 @@ final class AppModel {
         } catch let error as URLError where error.code == .cancelled {
             return
         }
-        failures = 0
-        retryTask?.cancel()
-        errorMessage = nil
-        let refused = store.takeSendFailures(personalSpaceId: personalSpaceId) + vault.update { $0.takeRefusals() }
-        if !refused.isEmpty { show(refused.joined(separator: "\n"), for: .seconds(5), warning: true) }
+        succeeded(.push)
+    }
+
+    private var thumbnailTask: Task<Void, Never>?
+
+    /// Thumbnails of new images, after a sync and apart from it: they never hold up the next one.
+    private func fetchThumbnails() {
+        guard thumbnailTask == nil, let sync else { return }
+        thumbnailTask = Task { [weak self] in
+            await sync.fetchThumbnails()
+            self?.thumbnailTask = nil
+        }
     }
 
     /// A transient problem retries by itself after a backoff (the server's Retry-After when it
@@ -584,18 +640,21 @@ final class AppModel {
         }
     }
 
-    /// What the share sheet hands to other apps: the image or the files themselves, a link as a
-    /// URL, text as text.
-    func shareItems(of clip: MobileClip) async throws -> [Any] {
-        switch clip.kind {
-        case .image: return [try await imageFile(of: clip)]
-        case .file:
-            let urls = try await files(of: clip)
-            return urls.isEmpty ? [clip.payload.text ?? clip.title] : urls
-        case .text, .richText:
-            if case .link(let url) = clip.content { return [url] }
-            return [clip.payload.text ?? clip.title]
+    /// What the share sheet hands to other apps, for one share of every clip: images and files
+    /// themselves, links as URLs, text as text.
+    func shareItems(of clips: [MobileClip]) async throws -> [Any] {
+        var items: [Any] = []
+        for clip in clips {
+            switch clip.kind {
+            case .image: items.append(try await imageFile(of: clip))
+            case .file:
+                let urls = try await files(of: clip)
+                items += urls.isEmpty ? [clip.payload.text ?? clip.title] : urls
+            case .text, .richText:
+                if case .link(let url) = clip.content { items.append(url) } else { items.append(clip.payload.text ?? clip.title) }
+            }
         }
+        return items
     }
 
     /// The files a preview shows (QuickLook): the image, or every file.
@@ -614,20 +673,22 @@ final class AppModel {
 
     // MARK: Saving and deleting
 
-    /// Saves a clip into a place in Saved: the clip itself when it's in that space, else a copy
-    /// there (a group's Saved), like the share extension's Save.
-    func save(_ clip: MobileClip, to destination: SaveDestination, label: String?) async {
+    /// Saves clips into a place in Saved: each clip itself when it's in that space, else a copy
+    /// there (a group's Saved), like the share extension's Save. `label` (one clip only) names it;
+    /// nil keeps each clip's own.
+    func save(_ clips: [MobileClip], to destination: SaveDestination, label: String?) async {
         let label = label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        if destination.spaceId == clip.spaceId {
-            withMotion { store.setSaved(clip.id, true, label: label, folderId: destination.folderId) }
-            show(destination.folderId == nil ? "Saved" : "Saved to \(destination.path.last ?? "folder")")
-            return changed()
-        }
         do {
-            let options = SaveOptions(save: true, label: label, folderId: destination.folderId)
-            store.add(try ClipImporter.copy(clip, toSpace: destination.spaceId, options: options, sources: try await sources(of: clip)),
-                      options: options)
-            show("Saved to \(destination.title)")
+            for clip in clips {
+                if destination.spaceId == clip.spaceId {
+                    withMotion { store.setSaved(clip.id, true, label: label, folderId: destination.folderId) }
+                } else {
+                    let options = SaveOptions(save: true, label: label ?? clip.payload.label, folderId: destination.folderId)
+                    store.add(try ClipImporter.copy(clip, toSpace: destination.spaceId, options: options,
+                                                    sources: try await sources(of: clip)), options: options)
+                }
+            }
+            show(destination.folderId == nil && destination.spaceId == personalSpaceId ? "Saved" : "Saved to \(destination.title)")
             changed()
         } catch {
             warn("Couldn't save: \(error.localizedDescription)")
@@ -639,8 +700,48 @@ final class AppModel {
         changed()
     }
 
-    func delete(_ clip: MobileClip) {
-        withMotion { store.delete(clip.id) }
+    func delete(_ clips: [MobileClip]) {
+        withMotion { clips.forEach { store.delete($0.id) } }
+        if clips.count > 1 { show("Deleted \(clips.count) items") }
+        changed()
+    }
+
+    // MARK: Upload state
+
+    var canSend: Bool { isSignedIn && !needsPassword }
+
+    func uploadState(of clip: MobileClip) -> UploadState {
+        UploadState.of(waiting: clip.needsPush, refusal: clip.spaceId == personalSpaceId ? clip.pushError : nil,
+                       failures: pushProblem?.failures ?? 0, problem: pushProblem?.reason)
+    }
+
+    /// A secret, authenticator or origin: waiting while changed, or while its space isn't made yet.
+    func uploadState(of item: some VaultItem) -> UploadState {
+        UploadState.of(waiting: item.record.needsPush || item.spaceId == MobileOTP.newSpace,
+                       failures: pushProblem?.failures ?? 0, problem: pushProblem?.reason)
+    }
+
+    func uploadState(of folder: MobileFolder) -> UploadState {
+        UploadState.of(waiting: folder.needsPush == true, failures: pushProblem?.failures ?? 0, problem: pushProblem?.reason)
+    }
+
+    /// Changes here not on the server yet (Settings).
+    var pendingUploads: Int { store.state.pendingUploads + vault.state.pendingUploads }
+
+    /// Retry now: refused clips are queued again, the backoff starts over.
+    func retryUpload(_ clips: [MobileClip] = []) {
+        let refused = Set(clips.filter { $0.pushError != nil }.map(\.id))
+        if !refused.isEmpty {
+            store.update { state in
+                for index in state.clips.indices where refused.contains(state.clips[index].id) {
+                    state.clips[index].pushError = nil
+                    state.clips[index].needsPush = true
+                }
+            }
+        }
+        failures = 0
+        pushProblem = nil
+        retryTask?.cancel()
         changed()
     }
 
@@ -686,6 +787,19 @@ final class AppModel {
     func deleteSecret(_ secret: MobileSecret) {
         withMotion { vault.update { $0.delete(secret.id, in: \.secrets) } }
         show(secret.isLogin ? "Login deleted" : "Secret deleted")
+        changed()
+    }
+
+    /// Several of Auth's entries at once (selection): logins, secrets and notes; codes stay.
+    func deleteEntries(secrets: [MobileSecret], notes: [(origin: MobileOrigin, noteId: String)]) {
+        withMotion {
+            vault.update { state in
+                for secret in secrets { state.delete(secret.id, in: \.secrets) }
+                for note in notes { state.deleteNote(note.noteId, of: note.origin.id) }
+            }
+        }
+        let count = secrets.count + notes.count
+        show("Deleted \(count) \(count == 1 ? "entry" : "entries")")
         changed()
     }
 
@@ -752,14 +866,16 @@ final class AppModel {
 
     /// Puts a copy of the clip in each contact's or group's space, as the Mac's Send to Contact
     /// and Share to Group do; the next sync uploads them.
-    func send(_ clip: MobileClip, to targets: [SendTarget]) async {
+    func send(_ clips: [MobileClip], to targets: [SendTarget]) async {
         guard !targets.isEmpty else { return }
         do {
-            let sources = try await sources(of: clip)
-            let source = SaveOptions(save: clip.isSaved, label: clip.payload.label)
-            for target in targets {
-                let options = Destinations.sendOptions(for: target.space, source: source)
-                store.add(try ClipImporter.copy(clip, toSpace: target.id, options: options, sources: sources), options: options)
+            for clip in clips {
+                let sources = try await sources(of: clip)
+                let source = SaveOptions(save: clip.isSaved, label: clip.payload.label)
+                for target in targets {
+                    let options = Destinations.sendOptions(for: target.space, source: source)
+                    store.add(try ClipImporter.copy(clip, toSpace: target.id, options: options, sources: sources), options: options)
+                }
             }
             show(Destinations.sentText(to: targets.map(\.name)))
             changed()
@@ -771,16 +887,18 @@ final class AppModel {
     /// Groups that may see secrets and that you may send to (contacts never get secrets on iOS).
     var secretTargets: [SendTarget] { sendTargets.filter { !$0.space.isContact && $0.space.seesSecrets } }
 
-    /// A copy of a secret in each group (the Mac's Share to Group for secrets).
-    func send(_ secret: MobileSecret, to targets: [SendTarget]) {
+    /// A copy of each secret in each group (the Mac's Share to Group for secrets).
+    func send(_ secrets: [MobileSecret], to targets: [SendTarget]) {
         guard !targets.isEmpty else { return }
         vault.update { state in
-            for target in targets {
+            for secret in secrets {
                 var payload = secret.payload
                 payload.folder = nil
                 payload.origin = nil
                 payload.rev = nil
-                state.save(MobileSecret(id: SyncCrypto.newID(), spaceId: target.id, payload: payload), in: \.secrets)
+                for target in targets {
+                    state.save(MobileSecret(id: SyncCrypto.newID(), spaceId: target.id, payload: payload), in: \.secrets)
+                }
             }
         }
         show(Destinations.sentText(to: targets.map(\.name)))

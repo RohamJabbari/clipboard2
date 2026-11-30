@@ -52,11 +52,16 @@ struct SavedView: View {
     /// The folders opened, by id.
     @State private var path: [String] = []
     @State private var previewing: PreviewRequest?
+    @State private var selection = SelectionModel()
+    @State private var selectionCommand: ClipCommand?
 
     var body: some View {
         let chips = SpaceFilter.chips(personalSpaceId: model.personalSpaceId, spaces: model.store.state.spaces)
         NavigationStack(path: $path) {
-            TabScreen(title: "Saved", search: $search, prompt: "Search saved") {
+            TabScreen(title: "Saved", search: $search, prompt: "Search saved", selection: selection,
+                      selectionActions: {
+                          ClipCommand.selectionActions(canSend: model.canSend, selected: selection.count, command: $selectionCommand)
+                      }) {
                 if chips.count > 2 {
                     ChipBar(values: chips, selection: $filter, title: \.title, symbol: \.symbol)
                 }
@@ -65,6 +70,7 @@ struct SavedView: View {
             } content: {
                 SavedList(folderId: nil, filter: filter, search: search, previewing: $previewing)
             }
+            .clipSelection(selection, command: $selectionCommand)
             .navigationDestination(for: String.self) { id in
                 SavedList(folderId: id, filter: .all, search: "", previewing: $previewing)
                     .navigationTitle(model.store.state.folders.first { $0.id == id }?.name ?? "Folder")
@@ -136,6 +142,7 @@ struct SavedList: View {
         .overlay {
             if sections.isEmpty { emptyState }
         }
+        .selectionAvailable(clips.map(\.id))
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -176,6 +183,7 @@ struct SavedList: View {
 /// up a level, like on the Mac).
 struct FolderRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(SelectionModel.self) private var selection: SelectionModel?
     let folder: MobileFolder
     let caption: String
     @State private var renaming = false
@@ -188,16 +196,21 @@ struct FolderRow: View {
     }
 
     var body: some View {
+        let upload = model.uploadState(of: folder)
         NavigationLink(value: folder.id) {
             HStack(spacing: Theme.Space.m) {
                 ContentBadge(kind: .folder, size: 28)
                 Text(folder.name).font(Theme.Font.rowTitle).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
                 Text(caption).font(Theme.Font.rowSubtitle).foregroundStyle(.secondary).lineLimit(1)
+                UploadBadge(state: upload).font(.caption)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Folder \(folder.name), \(caption)")
+            .accessibilityLabel("Folder \(folder.name), \(caption)" + upload.spoken)
         }
+        // Folders aren't selected with items: they rest while selecting.
+        .disabled(selection?.isActive == true)
+        .opacity(selection?.isActive == true ? 0.5 : 1)
         .swipeActions(edge: .trailing) {
             if canChange {
                 Button { confirmingDelete = true } label: { Label("Delete", systemImage: "trash") }

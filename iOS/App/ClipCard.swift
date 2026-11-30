@@ -95,7 +95,7 @@ struct ClipCard: View {
         .card()
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(clip.accessibilityDescription)
+        .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens it")
     }
@@ -182,11 +182,7 @@ struct ClipCard: View {
 
     @ViewBuilder private var trailingMarkers: some View {
         HStack(spacing: 6) {
-            if clip.pushError != nil {
-                Image(systemName: "exclamationmark.icloud.fill").foregroundStyle(Theme.Tint.warning)
-            } else if clip.needsPush && model.isSignedIn {
-                Image(systemName: "icloud.and.arrow.up").foregroundStyle(.tertiary)
-            }
+            UploadBadge(state: model.uploadState(of: clip))
             if clip.isSaved {
                 Image(systemName: clip.payload.label == nil ? "bookmark.fill" : "tag.fill")
                     .foregroundStyle(Theme.Tint.saved)
@@ -200,6 +196,7 @@ struct ClipCard: View {
 /// One clip as a slim row (Saved): a small badge, the title on one line, and a quiet detail
 /// (label's value, size, source, time) beside it.
 struct SlimClipRow: View {
+    @Environment(AppModel.self) private var model
     let clip: MobileClip
     var query = ""
 
@@ -216,15 +213,11 @@ struct SlimClipRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .fixedSize()
-            if clip.needsPush || clip.pushError != nil {
-                Image(systemName: clip.pushError == nil ? "icloud.and.arrow.up" : "exclamationmark.icloud.fill")
-                    .font(.caption)
-                    .foregroundStyle(clip.pushError == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Theme.Tint.warning))
-            }
+            UploadBadge(state: model.uploadState(of: clip)).font(.caption)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(clip.accessibilityDescription)
+        .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens it")
     }

@@ -29,6 +29,16 @@ enum AuthEntry: Identifiable {
         }
     }
 
+    /// Logins, secrets and notes this account may change can be selected (to send or delete
+    /// together); codes can't.
+    func isSelectable(in model: AppModel) -> Bool {
+        switch self {
+        case .secret(let s): model.canEdit(spaceId: s.spaceId, author: s.record.authorUid)
+        case .note: true
+        case .otp, .shared, .code: false
+        }
+    }
+
     /// Only a group's secrets belong to the group; everything else is yours ("Me").
     var groupSpaceId: String? {
         if case .secret(let s) = self { return s.spaceId }
@@ -93,6 +103,9 @@ struct AuthView: View {
     @State private var search = ""
     @State private var filter = SpaceFilter.all
     @State private var editor: AuthEditor?
+    @State private var selection = SelectionModel()
+    @State private var sendingSelected = false
+    @State private var deletingSelected = false
 
     /// One site in a space.
     struct SiteSection: Identifiable {
@@ -148,7 +161,8 @@ struct AuthView: View {
         let unlocked = model.authLock.isUnlocked
         let chips = SpaceFilter.chips(personalSpaceId: model.personalSpaceId, spaces: model.store.state.spaces)
         NavigationStack {
-            TabScreen(title: "Auth", search: $search, prompt: "Search sites, accounts and codes", searchEnabled: unlocked) {
+            TabScreen(title: "Auth", search: $search, prompt: "Search sites, accounts and codes", searchEnabled: unlocked,
+                      selection: selection, selectionActions: selectionActions) {
                 if unlocked && chips.count > 2 {
                     ChipBar(values: chips, selection: $filter, title: \.title, symbol: \.symbol)
                 }
@@ -164,14 +178,53 @@ struct AuthView: View {
                 }
             }
         }
+        .environment(selection)
         .motion(Motion.fade, value: unlocked)
         .onChange(of: unlocked) { _, unlocked in
             if !unlocked {
                 search = ""
                 editor = nil
+                selection.end()
             }
         }
         .sheet(item: $editor) { AuthEditorSheet(editor: $0) }
+        .sheet(isPresented: $sendingSelected) {
+            let secrets = selectedSecrets
+            SendSheet(title: secrets.count == 1 ? secrets[0].payload.name : "\(secrets.count) secrets", badge: .secret,
+                      targets: model.secretTargets) {
+                model.send(secrets, to: $0)
+                selection.end()
+            }
+        }
+        .confirmDelete($deletingSelected, title: selection.count == 1 ? "Delete this entry?" : "Delete \(selection.count) entries?",
+                       message: "They're deleted on your other devices too, and group secrets for everyone in the group.") {
+            model.deleteEntries(secrets: selectedSecrets, notes: selectedNotes)
+            selection.end()
+        }
+    }
+
+    // MARK: Selecting
+
+    private var selectedSecrets: [MobileSecret] {
+        model.vault.state.secrets.filter { selection.contains(AuthEntry.secret($0).id) }
+    }
+
+    private var selectedNotes: [(origin: MobileOrigin, noteId: String)] {
+        model.vault.state.origins.flatMap { origin in
+            (origin.payload.notes ?? []).filter { selection.contains(AuthEntry.note(origin, $0).id) }.map { (origin, $0.id) }
+        }
+    }
+
+    /// Logins and secrets go to groups; anything selected can be deleted.
+    private func selectionActions() -> [SelectionAction] {
+        [SelectionAction(title: ClipCommand.send.shortTitle, symbol: ClipCommand.send.symbol,
+                         isEnabled: !selectedSecrets.isEmpty && !model.secretTargets.isEmpty) { sendingSelected = true },
+         SelectionAction(title: ClipCommand.delete.shortTitle, symbol: ClipCommand.delete.symbol, isDestructive: true,
+                         isEnabled: selection.count > 0) { deletingSelected = true }]
+    }
+
+    private func selectableIds(_ sections: [SpaceSection<SiteSection>]) -> [String] {
+        sections.flatMap(\.items).flatMap(\.items).filter { $0.isSelectable(in: model) }.map(\.id)
     }
 
     private var list: some View {
@@ -194,6 +247,7 @@ struct AuthView: View {
             .listStyle(.plain)
             .listSectionSeparator(.hidden)
             .canvasBackground()
+            .selectionAvailable(selectableIds(sections))
             .overlay {
                 if sections.isEmpty {
                     if search.isEmpty {
@@ -320,6 +374,7 @@ struct AuthLockedView: View {
 /// and swipes edit, send or delete what this account may change.
 struct AuthRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(SelectionModel.self) private var selection: SelectionModel?
     let entry: AuthEntry
     let source: AuthSource?
     let now: Date
@@ -338,6 +393,29 @@ struct AuthRow: View {
         case .shared(let shared): sharedRow(shared)
         case .code(let code): codeRow(code)
         case .note(let origin, let note): noteRow(note, in: origin)
+        }
+    }
+
+    private var selecting: Bool { selection?.isActive == true }
+
+    private var canSelect: Bool { entry.isSelectable(in: model) }
+
+    private var upload: UploadState {
+        switch entry {
+        case .secret(let secret): model.uploadState(of: secret)
+        case .otp(let otp): model.uploadState(of: otp)
+        case .note(let origin, _): model.uploadState(of: origin)
+        case .shared, .code: .uploaded
+        }
+    }
+
+    /// A long-press menu's items: none while selecting, Select first where a row can be selected.
+    @ViewBuilder private func menuItems(@ViewBuilder _ items: () -> some View) -> some View {
+        if !selecting {
+            if canSelect, let selection {
+                Button("Select", systemImage: "checkmark.circle") { withMotion { selection.start(with: entry.id) } }
+            }
+            items()
         }
     }
 
@@ -360,6 +438,7 @@ struct AuthRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: Theme.Space.s)
+                UploadBadge(state: upload).font(.caption)
                 trailing()
             }
             .padding(Theme.Space.m)
@@ -367,11 +446,12 @@ struct AuthRow: View {
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         }
         .buttonStyle(CardPressStyle())
-        .cardRow()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibility)
+        .accessibilityLabel(accessibility + upload.spoken)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(hint)
+        .selectable(entry.id, in: canSelect ? selection : nil)
+        .cardRow()
     }
 
     // MARK: Logins and secrets
@@ -391,32 +471,34 @@ struct AuthRow: View {
                 .font(.subheadline)
                 .foregroundStyle(.tertiary)
         }
-        .editSwipes(editable: editable, edit: { edit(secret) }, delete: { confirmingDelete = true })
+        .editSwipes(editable: editable && !selecting, edit: { edit(secret) }, delete: { confirmingDelete = true })
         .contextMenu {
-            Button(secret.isLogin ? "Copy password" : "Copy secret", systemImage: "key") { copyPassword(secret) }
-            if let username = p.username {
-                Button("Copy username", systemImage: "person") {
-                    UIPasteboard.general.string = username
-                    RecentSites.record(source?.domain)
+            menuItems {
+                Button(secret.isLogin ? "Copy password" : "Copy secret", systemImage: "key") { copyPassword(secret) }
+                if let username = p.username {
+                    Button("Copy username", systemImage: "person") {
+                        UIPasteboard.general.string = username
+                        RecentSites.record(source?.domain)
+                    }
                 }
-            }
-            Button(revealed ? "Hide" : "Show", systemImage: revealed ? "eye.slash" : "eye") {
-                withMotion { revealed.toggle() }
-            }
-            if let site = p.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
-                Link(destination: url) { Label("Open \(source?.name ?? site)", systemImage: "safari") }
-            }
-            if !model.secretTargets.isEmpty {
-                Button("Send to group…", systemImage: "paperplane") { sending = true }
-            }
-            if editable {
-                Button("Edit…", systemImage: "pencil") { edit(secret) }
-                Divider()
-                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                Button(revealed ? "Hide" : "Show", systemImage: revealed ? "eye.slash" : "eye") {
+                    withMotion { revealed.toggle() }
+                }
+                if let site = p.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
+                    Link(destination: url) { Label("Open \(source?.name ?? site)", systemImage: "safari") }
+                }
+                if !model.secretTargets.isEmpty {
+                    Button("Send to group…", systemImage: "paperplane") { sending = true }
+                }
+                if editable {
+                    Button("Edit…", systemImage: "pencil") { edit(secret) }
+                    Divider()
+                    Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                }
             }
         }
         .sheet(isPresented: $sending) {
-            SendSheet(title: p.username ?? p.name, badge: .secret, targets: model.secretTargets) { model.send(secret, to: $0) }
+            SendSheet(title: p.username ?? p.name, badge: .secret, targets: model.secretTargets) { model.send([secret], to: $0) }
         }
         .confirmDelete($confirmingDelete, title: "Delete this \(secret.isLogin ? "login" : "secret")?",
                        message: secret.spaceId == model.personalSpaceId
@@ -444,16 +526,15 @@ struct AuthRow: View {
         let edit = { editor = .authenticator(otp, draft: AuthenticatorDraft(p)) }
         return codeCard(code: code, period: p.period) {
             Text(p.issuer.isEmpty ? "Authenticator" : p.issuer)
-            if otp.spaceId == MobileOTP.newSpace || otp.record.needsPush {
-                Image(systemName: "icloud.and.arrow.up").foregroundStyle(.tertiary)
-            }
         }
-        .editSwipes(editable: true, edit: edit, delete: { confirmingDelete = true })
+        .editSwipes(editable: !selecting, edit: edit, delete: { confirmingDelete = true })
         .contextMenu {
-            if let code { Button("Copy code", systemImage: "doc.on.doc") { copyCode(code) } }
-            Button("Edit…", systemImage: "pencil", action: edit)
-            Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            menuItems {
+                if let code { Button("Copy code", systemImage: "doc.on.doc") { copyCode(code) } }
+                Button("Edit…", systemImage: "pencil", action: edit)
+                Divider()
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            }
         }
         .confirmDelete($confirmingDelete, title: "Delete this authenticator?",
                        message: "It's removed from all your devices, and anyone you shared its codes with stops getting them. Keep another way to sign in to \(source?.name ?? "the site").") {
@@ -470,7 +551,9 @@ struct AuthRow: View {
                 .foregroundStyle(Theme.Tint.group)
         }
         .contextMenu {
-            if let code { Button("Copy code", systemImage: "doc.on.doc") { copyCode(code) } }
+            menuItems {
+                if let code { Button("Copy code", systemImage: "doc.on.doc") { copyCode(code) } }
+            }
         }
     }
 
@@ -513,15 +596,17 @@ struct AuthRow: View {
                    accessibility: "Note, \(note.text)", hint: "Edits it", action: edit) {
             Text(rest.isEmpty ? Date(syncMillis: note.updatedAt).shortRelative : rest)
         }
-        .editSwipes(editable: true, edit: edit, delete: { confirmingDelete = true })
+        .editSwipes(editable: !selecting, edit: edit, delete: { confirmingDelete = true })
         .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = note.text
-                model.show("Copied")
+            menuItems {
+                Button("Copy", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = note.text
+                    model.show("Copied")
+                }
+                Button("Edit…", systemImage: "pencil", action: edit)
+                Divider()
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
             }
-            Button("Edit…", systemImage: "pencil", action: edit)
-            Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
         }
         .confirmDelete($confirmingDelete, title: "Delete this note?", message: "It's deleted on your other devices too.") {
             model.deleteNote(note.id, of: origin)
@@ -546,11 +631,13 @@ struct AuthRow: View {
                 .minimumScaleFactor(0.7)
         }
         .contextMenu {
-            Button(code.domain == nil ? "Assign to site…" : "Change site…", systemImage: "globe") {
-                assignSite = code.domain ?? ""
-                assigning = true
+            menuItems {
+                Button(code.domain == nil ? "Assign to site…" : "Change site…", systemImage: "globe") {
+                    assignSite = code.domain ?? ""
+                    assigning = true
+                }
+                Button("Remove", systemImage: "trash", role: .destructive) { model.codes.remove(code.id) }
             }
-            Button("Remove", systemImage: "trash", role: .destructive) { model.codes.remove(code.id) }
         }
         .alert("Which site is this code for?", isPresented: $assigning) {
             TextField("example.com", text: $assignSite)

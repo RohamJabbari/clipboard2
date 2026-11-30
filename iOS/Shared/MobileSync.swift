@@ -22,6 +22,8 @@ final class MobileSync {
     private var secretlessGroups: Set<String> = []
     /// Bumped when sync keeps more than before: every space is then walked from the start once.
     static let contentVersion = 1
+    /// The push running now, if any (`push` runs one at a time).
+    private var pushing: Task<Void, any Error>?
     var onSessionChange: ((MobileSession) -> Void)?
     /// Set for the first sync after sign-in: heads are fetched to estimate it, and every step reports.
     var onProgress: ((SyncProgress) -> Void)?
@@ -58,8 +60,20 @@ final class MobileSync {
 
     /// Pull, then push. The app's "Sync now", launch and foreground.
     func sync() async throws {
-        do {
-            progress = SyncProgress()
+        progress = SyncProgress()
+        // What's waiting goes up first: a long pull (a first sync, a re-read) never holds it back.
+        try await pushPending()
+        try await pull()
+        if onProgress != nil { await fetchThumbnails() }
+        report { $0.beginFinishing() }
+        try await pushPending()
+        report { $0.finish() }
+    }
+
+    /// Everything new on the server: spaces, their changes, shared codes. Pushes don't wait for it
+    /// (the app runs them on their own, `pushPending`), and thumbnails come after (`fetchThumbnails`).
+    func pull() async throws {
+        try await authenticated {
             if store.state.contentVersion < Self.contentVersion {
                 store.update { state in
                     state.cursors = [:]
@@ -78,12 +92,15 @@ final class MobileSync {
                 try await pull(spaceId: space.id, itemKey: key)
             }
             removeGoneSpaces(keeping: Set(pulled.map(\.id)))
-            await fetchThumbnails()
-            report { $0.beginFinishing() }
             try await pullSharedCodes()
-            try await push()
             store.update { $0.lastSync = .now }
-            report { $0.finish() }
+        }
+    }
+
+    /// A 401 ends the session here too.
+    private func authenticated<T>(_ work: () async throws -> T) async throws -> T {
+        do {
+            return try await work()
         } catch let error as SyncAPIError where error.code == "unauthenticated" {
             expire()
             throw error
@@ -92,12 +109,9 @@ final class MobileSync {
 
     /// Heads, held open by a server that waits until they differ from `rev` (PROTOCOL.md → Heads).
     func heads(after rev: String?) async throws -> RemoteHeads {
-        do {
+        try await authenticated {
             if let rev { return try await api.heads(after: rev) }
             return try await api.heads()
-        } catch let error as SyncAPIError where error.code == "unauthenticated" {
-            expire()
-            throw error
         }
     }
 
@@ -110,22 +124,38 @@ final class MobileSync {
         try await api.removePushToken()
     }
 
-    /// Only what waits to be pushed (the share extension): unlocks just the spaces it goes to.
+    /// Only what waits to be pushed, right away: a change made here (the app), or what the share
+    /// extension made. Asks for the spaces list only when a key it needs isn't open yet.
     func pushPending() async throws {
-        do {
-            let state = store.state
-            let needed = Set(state.clips.filter(\.needsPush).map(\.spaceId) + state.deletes.map(\.spaceId))
-                .filter { spaceKeys[$0] == nil }
-            if !needed.isEmpty {
-                for space in try await api.spaces() where needed.contains(space.id) {
-                    _ = try? spaceKey(for: space)
-                }
-            }
+        guard hasPending else { return }
+        let needed = pendingSpaces.filter { spaceKeys[$0] == nil }
+        try await authenticated {
+            if !needed.isEmpty { _ = try unlockSpaces(try await api.spaces()) }
             try await push()
-        } catch let error as SyncAPIError where error.code == "unauthenticated" {
-            expire()
-            throw error
         }
+    }
+
+    /// Something is waiting to be pushed.
+    var hasPending: Bool {
+        let state = store.state
+        return !state.deletes.isEmpty || state.clips.contains(where: \.needsPush) || state.folders.contains { $0.needsPush == true }
+            || vault?.state.hasChanges == true
+    }
+
+    /// The spaces what's waiting goes to (an authenticator added here has none yet).
+    var pendingSpaces: Set<String> {
+        let state = store.state
+        var spaces = Set(state.clips.filter(\.needsPush).map(\.spaceId) + state.deletes.map(\.spaceId)
+                         + state.folders.filter { $0.needsPush == true }.map(\.spaceId))
+        if let vault = vault?.state {
+            spaces.formUnion(vault.secrets.filter(\.record.needsPush).map(\.spaceId))
+            spaces.formUnion(vault.otps.filter(\.record.needsPush).map(\.spaceId))
+            spaces.formUnion(vault.origins.filter(\.record.needsPush).map(\.spaceId))
+            spaces.formUnion(vault.deletes.filter { $0.wholeSpace != true }.map(\.spaceId))
+        }
+        spaces.remove(MobileOTP.newSpace)
+        spaces.remove(MobileState.localSpaceId)
+        return spaces
     }
 
     private func expire() {
@@ -197,6 +227,11 @@ final class MobileSync {
         return try spaceKey(for: space)
     }
 
+    /// A group, from this run's spaces or the ones stored (a push can run before the first pull).
+    private func isGroupSpace(_ spaceId: String) -> Bool {
+        groupSpaces.contains(spaceId) || store.state.space(spaceId)?.kind == .group
+    }
+
     private func itemKey(_ spaceId: String) -> Data? {
         spaceKeys[spaceId].map { SyncCrypto.itemKey(spaceKey: $0) }
     }
@@ -234,7 +269,7 @@ final class MobileSync {
     /// you may see them) secrets; an item that leaves a group's Saved leaves this device.
     func apply(_ remotes: [RemoteItem], spaceId: String, itemKey: Data, cursor: Int64? = nil, now: Date = .now) {
         let isPersonal = spaceId == session.personalSpaceId
-        let isGroup = groupSpaces.contains(spaceId)
+        let isGroup = isGroupSpace(spaceId)
         let opened: [(remote: RemoteItem, payload: SyncPayload?)] = remotes.map { remote in
             (remote, remote.deleted == nil ? open(remote, spaceId: spaceId, itemKey: itemKey) : nil)
         }
@@ -340,7 +375,21 @@ final class MobileSync {
 
     // MARK: Push
 
+    /// One push at a time: a push asked for while one runs waits for it, then sends what's still
+    /// waiting (never the same item twice at once).
     private func push() async throws {
+        while let running = pushing { _ = try? await running.value }
+        // Cleared inside the task, before anyone waiting on it resumes, so they never see a
+        // finished push as still running.
+        let task = Task {
+            defer { pushing = nil }
+            try await pushOnce()
+        }
+        pushing = task
+        try await task.value
+    }
+
+    private func pushOnce() async throws {
         for delete in store.state.deletes {
             guard itemKey(delete.spaceId) != nil else { continue }
             let updatedAt = max(Date.now.syncMillis, delete.at)
@@ -512,7 +561,7 @@ final class MobileSync {
                                     sortAt: payload.lastCopiedAt, updatedAt: updatedAt)
         // A copy sent to a contact, or an unsaved one in a group, lives there now; this device
         // shows a group's Saved only.
-        let staysHere = clip.spaceId == session.personalSpaceId || (groupSpaces.contains(clip.spaceId) && payload.isPinned)
+        let staysHere = clip.spaceId == session.personalSpaceId || (isGroupSpace(clip.spaceId) && payload.isPinned)
         if !staysHere {
             store.update { $0.remove(clip.id) }
             return
@@ -572,7 +621,7 @@ final class MobileSync {
     // MARK: Blobs
 
     /// Thumbnails of the newest image clips that don't have one here yet, a few at a time.
-    private func fetchThumbnails() async {
+    func fetchThumbnails() async {
         let missing = store.state.clips
             .filter { $0.kind == .image && $0.payload.thumbBlob != nil && $0.thumbnailFile == nil && itemKey($0.spaceId) != nil }
             .sorted { $0.payload.lastCopiedAt > $1.payload.lastCopiedAt }

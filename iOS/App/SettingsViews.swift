@@ -35,7 +35,7 @@ struct SettingsView: View {
                     }
                 }
 
-                if model.isSignedIn && !model.needsPassword {
+                if model.canSend {
                     Section {
                         NavigationLink {
                             ContactsView()
@@ -161,6 +161,18 @@ private struct AccountSection: View {
             if session.expired {
                 Label("Signed out by the server", systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(Theme.Tint.warning)
+            } else if model.pendingUploads > 0 {
+                // Everything here that isn't on the server yet, deletions included.
+                let count = model.pendingUploads
+                let failing = (model.pushProblem?.failures ?? 0) >= UploadState.failingAfter
+                Label(failing ? "\(count) \(count == 1 ? "change" : "changes") not uploaded"
+                              : "Waiting to upload \(count) \(count == 1 ? "change" : "changes")",
+                      systemImage: failing ? "exclamationmark.arrow.circlepath" : "arrow.up.circle")
+                    .foregroundStyle(failing ? AnyShapeStyle(Theme.Tint.warning) : AnyShapeStyle(.secondary))
+                if failing {
+                    Button("Retry now") { model.retryUpload() }
+                        .font(.caption.weight(.semibold))
+                }
             } else if model.isSyncing {
                 Label("Syncing…", systemImage: "arrow.triangle.2.circlepath")
                     .foregroundStyle(.secondary)

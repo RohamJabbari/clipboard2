@@ -81,6 +81,16 @@ itself through a small design system shared by the app and the share extension:
   Copy, Share (the system share sheet with the image or files themselves), Send to, Save to (a
   label and a place, personal or a group's), Delete after a confirmation. Folders rename and delete
   (their contents move up a level, like on the Mac).
+- **Selecting** (`Selection`): Select in a tab's header (or Select in a row's menu) puts circles on
+  the rows; a tap toggles, the title counts what's chosen, Select all and Cancel sit beside it, and
+  a bar replaces the search field. In Copies and Saved the bar is the same commands for all of
+  them at once (Share as one share sheet with every file, image and text, Send to, Save to, Delete
+  with one confirmation); in Auth, logins, secrets and notes can be selected (Send to group,
+  Delete), codes can't. Folders rest while selecting.
+- **Upload state** (`UploadState`): a row whose item isn't on the server yet shows a quiet arrow
+  ("Waiting to upload"); one the server refused, or that keeps failing (three pushes in a row),
+  shows a warning ("Not uploaded"). The preview says the same, with the reason and Retry; a row's
+  menu has Retry upload. Settings counts the changes waiting, deletions included.
 - **Editing Auth** (`AuthEditors`, `VaultEdits`): + beside a site (or beside the title) adds a
   login, a secret, an authenticator (setup key or pasted `otpauth://` link, the Mac's advanced
   settings) or a note; long-press or swipe edits, sends a secret to a group, or deletes. Notes live
@@ -152,9 +162,12 @@ Follows PROTOCOL.md → Client sync rules on the shared `SyncAPI`/`SyncCrypto`/p
   errors are retried quietly with backoff while the data on screen stays; the first-sync screen
   rides out five of them before it offers Try Again. Only a problem the user must act on (storage
   full, clock off) shows, as "Sync needs your attention"; signed out asks to sign in again.
-- Also after each local change. A sync asked for while one runs runs once
-  more right after (`CoalescingRunner`); before, it was skipped, and a clip pasted during a sync
-  waited for some later trigger.
+- **Pushes don't wait:** a change here (capture, save, edit, send, delete) is pushed at once on
+  its own lane (`AppModel.pushNow`, `MobileSync.pushPending`), not after the next pull or heads
+  answer. A sync pushes first, then pulls; thumbnails download after it, apart, so they never
+  hold up the next sync, and a re-read of every space (`contentVersion`) never holds back a new
+  item. Pushes run one at a time, so an item is never sent twice at once. Each lane runs once
+  more when asked while it runs (`CoalescingRunner`).
 - **In the background** (PROTOCOL.md → Push): the app registers for remote notifications and sends
   its APNs token for its session (`PUT /v1/push-token`, sandbox for Debug, production otherwise).
   A copy on another device sends an alert with the sealed item; the **Clipboard2 Notifications**
@@ -316,6 +329,10 @@ and isn't needed because the action ships with the app. So:
   as sections, vault edits (stamping, last write wins, a push racing an edit, tombstones, refusals
   reported once, vaults from earlier builds), notes going into a site's origin, the login, secret
   and authenticator drafts (validation, kept fields, pasted links), deleting and renaming folders.
+- `PushLaneTests` (against an in-memory server behind `SyncAPI`'s transport): a change pushed
+  without a pull, a sync pushing before it pulls, a push not waiting for a long pull or a re-read,
+  two pushes at once sending an item once, what counts as waiting. Also `UploadStateTests` and
+  `SelectionTests`.
 
 Not covered by automated tests: the network round trip against a real server, the share extension
 UI and the Shortcuts automation itself (manual, below).

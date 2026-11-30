@@ -4,16 +4,24 @@ import SwiftUI
 /// fixed at the top, the content below, and the search field at the bottom, just above the tab
 /// bar (the iOS 26 placement, within thumb reach). Plain stacked layout, so it holds in portrait,
 /// landscape and after rotating back. Screens pushed from a tab use the navigation bar as usual.
+///
+/// With a `selection`, the header offers Select; while selecting, the title counts what's chosen,
+/// Select all and Cancel replace the buttons, and the selection's actions replace the search field.
 struct TabScreen<Chips: View, Actions: View, Content: View>: View {
     let title: String
     @Binding var search: String
     let prompt: String
     /// Off while there's nothing to search (Auth locked).
     var searchEnabled = true
+    var selection: SelectionModel?
+    /// The selection bar's buttons, for what's selected now.
+    var selectionActions: () -> [SelectionAction] = { [] }
     @ViewBuilder var chips: Chips
     /// Buttons beside the title (Paste, New).
     @ViewBuilder var actions: Actions
     @ViewBuilder var content: Content
+
+    private var isSelecting: Bool { selection?.isActive == true }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,21 +31,37 @@ struct TabScreen<Chips: View, Actions: View, Content: View>: View {
         }
         .background(Theme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if searchEnabled {
+            if isSelecting {
+                SelectionBar(actions: selectionActions())
+            } else if searchEnabled {
                 BottomSearchField(text: $search, prompt: prompt)
             }
         }
+        .motion(Motion.quick, value: isSelecting)
         .toolbar(.hidden, for: .navigationBar)
+        .onDisappear { selection?.end() }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             HStack(alignment: .center, spacing: Theme.Space.s) {
-                Text(title)
+                Text(isSelecting ? selection?.title ?? title : title)
                     .font(.largeTitle.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                actions
+                if let selection, isSelecting {
+                    Button(selection.allSelected ? "Deselect all" : "Select all") { withMotion { selection.toggleAll() } }
+                    Button("Cancel") { withMotion { selection.end() } }
+                        .fontWeight(.semibold)
+                } else {
+                    actions
+                    if let selection, searchEnabled, !selection.available.isEmpty {
+                        Button("Select") { withMotion { selection.start() } }
+                    }
+                }
             }
             .padding(.horizontal, Theme.Space.l)
             .padding(.top, Theme.Space.s)
