@@ -52,6 +52,10 @@ nonisolated struct ClipPayload: Codable, Equatable, Sendable {
     var toDevice: String?
     /// The sending device's name, for that notice (an extension; readers ignore unknown fields).
     var fromDevice: String?
+    /// The device it was last copied on: its name, and its `DeviceIdentity.id`, so each device can
+    /// tell its own copies from another's ("on Roham's iPhone"). Extensions; nil from older apps.
+    var copiedOn: String?
+    var copiedOnId: String?
 
     init(kind: String, text: String? = nil, preview: String? = nil, isPinned: Bool = false, copyCount: Int = 1,
          createdAt: Int64, lastCopiedAt: Int64, contentHash: String) {
@@ -94,6 +98,21 @@ nonisolated struct ClipPayload: Codable, Equatable, Sendable {
         rev = try c.decodeIfPresent(Int64.self, forKey: .rev)
         toDevice = try c.decodeIfPresent(String.self, forKey: .toDevice)
         fromDevice = try c.decodeIfPresent(String.self, forKey: .fromDevice)
+        copiedOn = try c.decodeIfPresent(String.self, forKey: .copiedOn)
+        copiedOnId = try c.decodeIfPresent(String.self, forKey: .copiedOnId)
+    }
+
+    /// Marks it as copied on this device.
+    mutating func stampCopied(on device: DeviceIdentity) {
+        copiedOn = device.name
+        copiedOnId = device.id
+    }
+
+    /// The other device it was last copied on, for "on Roham's iPhone"; nil when that was this
+    /// device, or when an older app wrote it.
+    func copiedElsewhere(than device: DeviceIdentity) -> String? {
+        guard let copiedOn, !copiedOn.isEmpty, copiedOnId != device.id else { return nil }
+        return copiedOn
     }
 
     var category: SyncCategory { isPinned ? .pinned : .history }

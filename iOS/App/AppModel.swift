@@ -103,6 +103,7 @@ final class AppModel {
 
     private func adopt(_ session: MobileSession) {
         self.session = session
+        DeviceIdentity.rememberPhoneName(username: session.username)
         let sync = MobileSync(session: session, store: store, vault: vault, deviceName: UIDevice.current.name)
         sync.onSessionChange = { [weak self] changed in
             // A passwordless iPhone signed out elsewhere can't sign in again with a password.
@@ -877,22 +878,29 @@ final class AppModel {
 
     /// The clip's files under their names, downloaded if needed.
     func files(of clip: MobileClip) async throws -> [URL] {
-        if let local = clip.localFiles {
-            return local.map { SharedContainer.filesDirectory.appending(path: $0.path) }
-        }
-        guard let blobs = clip.payload.fileBlobs, let sync else { return [] }
-        let folder = FileManager.default.temporaryDirectory.appending(path: clip.id, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let count = clip.localFiles?.count ?? clip.payload.fileBlobs?.count ?? 0
         var urls: [URL] = []
-        for blob in blobs {
-            let cached = try await sync.downloadBlob(blob.blob, spaceId: clip.spaceId)
-            let name = URL(filePath: blob.localName).lastPathComponent
-            let named = folder.appending(path: name.isEmpty ? blob.blob : name)
-            try? FileManager.default.removeItem(at: named)
-            try FileManager.default.copyItem(at: cached, to: named)
-            urls.append(named)
-        }
+        for index in 0..<count { urls.append(try await file(of: clip, at: index)) }
         return urls
+    }
+
+    /// One of the clip's files under its name, downloaded if needed (a thumbnail needs only the first).
+    func file(of clip: MobileClip, at index: Int) async throws -> URL {
+        if let local = clip.localFiles {
+            guard local.indices.contains(index) else { throw CocoaError(.fileNoSuchFile) }
+            return SharedContainer.filesDirectory.appending(path: local[index].path)
+        }
+        guard let blobs = clip.payload.fileBlobs, blobs.indices.contains(index), let sync else { throw CocoaError(.fileNoSuchFile) }
+        let blob = blobs[index]
+        // One folder per blob: a file under its own name, and an edited item never meets the old copy.
+        let folder = FileManager.default.temporaryDirectory.appending(path: blob.blob, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = URL(filePath: blob.localName).lastPathComponent
+        let named = folder.appending(path: name.isEmpty ? blob.blob : name)
+        if FileManager.default.fileExists(atPath: named.path) { return named }
+        let cached = try await sync.downloadBlob(blob.blob, spaceId: clip.spaceId)
+        try FileManager.default.copyItem(at: cached, to: named)
+        return named
     }
 
     func thumbnailFile(of clip: MobileClip) async throws -> URL {

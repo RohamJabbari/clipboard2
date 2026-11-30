@@ -115,6 +115,15 @@ struct DemoData {
             clip("c13", text: "Thank you for reaching out! I'll get back to you within one business day.",
                  source: "Mail", ago: 12 * 24 * hour, space: space) { saved(&$0, label: "Auto reply", ago: 12 * 24 * hour) },
         ]
+        // Copied on the Mac, and contents on this device, so the full preview opens offline.
+        for index in state.clips.indices {
+            switch state.clips[index].id {
+            case "c1", "c2", "c5": state.clips[index].payload.stampCopied(on: DeviceIdentity(id: "demo-mac", name: "Alex’s MacBook Pro"))
+            case "c3": state.clips[index].localImage = thumbnail()
+            case "c6": state.clips[index].localFiles = demoFiles()
+            default: break
+            }
+        }
         let created = ago(30 * 24 * hour)
         state.folders = [
             MobileFolder(id: "f-work", spaceId: space, payload: FolderPayload(name: "Work", label: "Office", createdAt: created, updatedAt: created), updatedAt: created),
@@ -161,6 +170,28 @@ struct DemoData {
                                                 createdAt: created, updatedAt: created)),
         ]
         return vault
+    }
+
+    /// A three-page PDF and the landscape as a photo, as the file clip's files.
+    private static func demoFiles() -> [LocalFile] {
+        let folder = SharedContainer.filesDirectory.appending(path: "demo-c6", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pdf = folder.appending(path: "Quarterly Report.pdf")
+        let page = CGRect(x: 0, y: 0, width: 612, height: 792)
+        try? UIGraphicsPDFRenderer(bounds: page).writePDF(to: pdf) { context in
+            for number in 1...3 {
+                context.beginPage()
+                ("Quarterly Report\n\nPage \(number) of 3" as NSString)
+                    .draw(in: page.insetBy(dx: 72, dy: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 28, weight: .semibold)])
+            }
+        }
+        let photo = folder.appending(path: "Site photo.png")
+        try? FileManager.default.removeItem(at: photo)
+        try? FileManager.default.copyItem(at: SharedContainer.blobsDirectory.appending(path: thumbnail()), to: photo)
+        return [pdf, photo].map { url in
+            LocalFile(name: url.lastPathComponent, path: "demo-c6/\(url.lastPathComponent)",
+                      size: (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
     }
 
     /// A made-up picture (a gradient landscape), written once as the image clip's thumbnail.

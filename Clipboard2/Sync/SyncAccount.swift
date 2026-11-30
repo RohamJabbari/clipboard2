@@ -686,7 +686,7 @@ final class SyncAccount {
         }
     }
 
-    private var deviceName: String? { Host.current().localizedName }
+    private var deviceName: String? { DeviceIdentity.current.name }
 
     private func rememberPins(_ pins: [String: String]) {
         guard var current = session, current.spaceKeyPins != pins else { return }

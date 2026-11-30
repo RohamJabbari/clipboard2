@@ -585,6 +585,10 @@ up in one ("3 new copies from Roham's Mac", no item). The app syncs when it open
 - **Device names:** every client write puts its device name in the payload as `fromDevice`
   (ignored unless `toDevice` matches the reader); the Mac names the device in its own notification
   of copies from your other devices from it.
+- **Copied on:** a clip also carries the device it was last copied on, `copiedOn` (its name,
+  "Roham's iPhone") and `copiedOnId` (a random id each device makes once). The writer sets both
+  when it records a copy (a new item, or the same content copied again); every other change keeps
+  them. Readers show "on ‹copiedOn›" when `copiedOnId` isn't their own. Older apps don't write them.
 
 **Server configuration**, all from the environment; with any of the first four missing nothing is sent:
 

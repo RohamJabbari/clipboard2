@@ -15,9 +15,9 @@ extension View {
     }
 }
 
-/// Tapping an item: the whole thing, full screen. Images and files in QuickLook (zoom, every
-/// page of a PDF), text in full and selectable, a link with its address and Open. Swipe for the
-/// next item; the toolbar copies, shares and has the rest of the item's menu.
+/// Tapping an item: the whole thing, full screen. A picture to pinch, pan and double-tap, a PDF
+/// with its pages, other files in QuickLook, text in full and selectable, a link with its address
+/// and Open. Swipe for the next item; the toolbar copies, shares and has the rest of the menu.
 struct ItemPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -51,7 +51,7 @@ struct ItemPreview: View {
                     UploadStatusBanner(state: model.uploadState(of: current)) { model.retryUpload([current]) }
                 }
             }
-            .navigationTitle(current.map { $0.payload.label ?? $0.content.title ?? $0.kind.displayName } ?? "")
+            .navigationTitle(current.map(\.previewTitle) ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
@@ -175,17 +175,23 @@ private struct LinkPreview: View {
     }
 }
 
-/// An image or files in QuickLook, downloaded first.
+/// An image or files, downloaded first: a picture zooms and pans, a PDF pages through, other
+/// files open in QuickLook. Several files: a bar of their names to switch between them.
 private struct FilePreview: View {
     @Environment(AppModel.self) private var model
     let clip: MobileClip
     @State private var urls: [URL]?
+    @State private var shown = 0
     @State private var error: String?
 
     var body: some View {
         Group {
-            if let urls, !urls.isEmpty {
-                QuickLookView(urls: urls)
+            if let urls, urls.indices.contains(shown) {
+                FileViewer(url: urls[shown])
+                    .id(urls[shown])
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if urls.count > 1 { fileBar(urls) }
+                    }
             } else if let error {
                 EmptyState(symbol: "exclamationmark.triangle.fill", tint: Theme.Tint.warning, title: "Can't open this item",
                            message: error)
@@ -193,7 +199,7 @@ private struct FilePreview: View {
                 EmptyState(symbol: "doc", tint: .secondary, title: "Nothing to show",
                            message: "This item's files weren't synced.")
             } else {
-                ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                loading
             }
         }
         .task(id: clip.id) {
@@ -204,6 +210,44 @@ private struct FilePreview: View {
             }
         }
     }
+
+    /// While it downloads: the thumbnail, so there's something to look at straight away.
+    private var loading: some View {
+        ClipThumbnail(clip: clip) { image in
+            ZStack {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit().opacity(0.6)
+                }
+                ProgressView("Loading…")
+                    .padding(Theme.Space.l)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func fileBar(_ urls: [URL]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Theme.Space.s) {
+                ForEach(urls.indices, id: \.self) { index in
+                    let name = urls[index].lastPathComponent
+                    Button {
+                        withMotion { shown = index }
+                    } label: {
+                        Label(name, systemImage: ContentBadge.fileSymbol(for: name))
+                            .lineLimit(1)
+                            .frame(maxWidth: 200)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(index == shown ? .accentColor : .secondary)
+                    .accessibilityAddTraits(index == shown ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.vertical, Theme.Space.s)
+        }
+        .background(.bar)
+    }
 }
 
 /// Where and when it was copied, under the content.
@@ -211,8 +255,7 @@ private struct PreviewCaption: View {
     let clip: MobileClip
 
     var body: some View {
-        Text([clip.payload.sourceName, clip.lastCopiedAt.formatted(date: .abbreviated, time: .shortened)]
-            .compactMap { $0 }.joined(separator: " · "))
+        Text(clip.originAndTime)
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)

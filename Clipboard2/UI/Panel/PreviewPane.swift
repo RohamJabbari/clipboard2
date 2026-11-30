@@ -151,6 +151,9 @@ struct PreviewPane: View {
                     }
                 }
                 row("Copied", item.lastCopiedAt.formatted(date: .abbreviated, time: .shortened))
+                if let device = item.copiedElsewhere() {
+                    row("Copied on", device)
+                }
                 if item.copyCount > 1 {
                     row("Times copied", "\(item.copyCount)")
                 }

@@ -62,6 +62,7 @@ Each entry is a clip payload exactly as in [sync/PROTOCOL.md → Item payloads](
 | `image` | image items: the full PNG, standard base64 with padding |
 | `thumb` | image items: the thumbnail PNG, standard base64. Optional: without it the reader makes one or uses the image |
 | `files` | file items: the file URLs as in ClipPayload (`file:///…`). Only names/paths, never contents |
+| `copiedOn`, `copiedOnId` | the device it was last copied on (name and id), as in ClipPayload. Optional; older readers ignore them |
 
 Sync-only fields are left out: `imageBlob`, `thumbBlob`, `fileBlobs` and `rev`. Readers ignore them if they're
 present. `isPinned`, `pinnedAt` and `label` carry pins and labels, so pinned items need no separate list.

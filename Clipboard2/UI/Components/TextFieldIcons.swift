@@ -671,7 +671,7 @@ private enum PasteRowText {
     }
 
     static func subtitle(_ item: ClipItem, byline: String? = nil) -> String {
-        let place = [byline ?? item.sourceAppName, item.lastCopiedAt.shortRelative].compactMap { $0 }.joined(separator: " · ")
+        let place = [byline ?? item.origin(), item.lastCopiedAt.shortRelative].compactMap { $0 }.joined(separator: " · ")
         if let kind = hiddenKind(item) { return "Hidden \(kind.inlineName) · \(place)" }
         return place
     }

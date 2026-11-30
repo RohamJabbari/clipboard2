@@ -1177,7 +1177,7 @@ struct PanelRow: View {
                 return item.preview.isEmpty ? item.kind.displayName : item.preview
             }
             if sharing != nil { return item.lastCopiedAt.shortRelative }
-            return [item.sourceAppName, item.lastCopiedAt.shortRelative].compactMap { $0 }.joined(separator: " · ")
+            return [item.origin(), item.lastCopiedAt.shortRelative].compactMap { $0 }.joined(separator: " · ")
         case .snippet(let snippet):
             return snippet.keyword.isEmpty ? "Snippet" : "Snippet · \(snippet.keyword)"
         case .secret(let ref):

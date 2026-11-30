@@ -989,15 +989,16 @@ final class SyncEngine {
         let forThisDevice = payload.toDevice != nil && payload.toDevice == deviceId
         let existing = store.item(withID: uuid)
         let item = existing ?? ClipItem(syncID: uuid, spaceID: localSpaceID(spaceId))
-        let localCopied = item.lastCopiedAt
+        let localCopy = item.lastCopy
         let localCount = item.copyCount
         let oldImage = item.imageFile
         let oldThumb = item.thumbnailFile
         payload.apply(to: item, localFiles: hasFiles ? keptFiles : written.map(\.url), arrivedAt: arrived)
         item.spaceID = localSpaceID(spaceId)
         if dirty && existing != nil {
-            // Unpushed local copy activity survives; content and pin state come from the server.
-            item.lastCopiedAt = max(localCopied, item.lastCopiedAt)
+            // Unpushed local copy activity survives (with the device it was on); content and pin
+            // state come from the server.
+            if localCopy.at > item.lastCopiedAt { item.lastCopy = localCopy }
             item.copyCount = max(localCount, item.copyCount)
         }
         // Sent to this Mac: it goes to the top.
@@ -1877,7 +1878,7 @@ final class SyncEngine {
     /// A digest of every field the payload is built from, without loading rich text or reading
     /// files: cheap enough to check each item on every tick.
     static func stamp(_ item: ClipItem) -> String {
-        let fields: [String] = [
+        var fields: [String] = [
             item.kindRaw, item.contentHash, item.preview, item.fileURLStrings.joined(separator: "\n"),
             item.imageFile ?? "", item.thumbnailFile ?? "", "\(item.imageWidth)x\(item.imageHeight)", "\(item.byteCount)",
             item.sourceBundleID ?? "", item.sourceAppName ?? "", item.isPinned ? "pinned" : "",
@@ -1885,6 +1886,8 @@ final class SyncEngine {
             "\(item.createdAt.syncMillis)", "\(item.lastCopiedAt.syncMillis)", item.spaceID ?? "",
             item.folderID?.uuidString ?? "",
         ]
+        // The device joins only when set, so items copied before it was recorded keep their stamps.
+        if let device = item.copiedOnId { fields += [device, item.copiedOn ?? ""] }
         return SyncCrypto.sha256Hex(Data(fields.joined(separator: "\u{1F}").utf8))
     }
 
