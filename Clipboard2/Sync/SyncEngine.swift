@@ -128,6 +128,11 @@ final class SyncEngine {
     private var rejectedDeletes: Set<String> = []
     /// Item id → session id it goes to with its next push (`toDevice`).
     private var pendingToDevice: [String: String] = [:]
+    /// Item id → fingerprint of the version the server last accepted from this Mac, until the
+    /// server's copy changes. A push of that same version again is a bug: it's stopped and logged.
+    private var accepted: [String: String] = [:]
+    /// Items already logged as re-pushed unchanged (logged once each).
+    private var repushLogged: Set<String> = []
     /// The server said this Mac's clock is off; cleared by the next accepted write.
     private(set) var clockSkew = false
     /// Refusals from the current tick worth showing.
@@ -236,6 +241,8 @@ final class SyncEngine {
         var spaces = updateSpaces(remote).sorted { !$0.isPersonal && $1.isPersonal }
         onSpacesUpdated?()
         indexesMetas = true
+        // Built now, so duplicate records are gone before anything is compared or pushed.
+        metaIndex = loadMetaIndex()
         defer {
             prefetched = [:]
             indexesMetas = false
@@ -311,7 +318,16 @@ final class SyncEngine {
     /// Updates the cached space rows (names, roles), unwraps new keys and drops local data of
     /// spaces this account no longer belongs to. Returns the usable spaces, personal first.
     private func updateSpaces(_ remote: [RemoteSpace]) -> [SyncSpace] {
-        var rows = Dictionary(allSpaces().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // One row per space: a second one (left by an older bug) is never read, only kept.
+        var rows: [String: SyncSpace] = [:]
+        for row in allSpaces() {
+            if rows[row.id] == nil {
+                rows[row.id] = row
+            } else {
+                Log.sync.error("Dropped a duplicate record of space \(row.id, privacy: .public)")
+                context.delete(row)
+            }
+        }
         var result: [SyncSpace] = []
         for space in remote {
             let existing = rows.removeValue(forKey: space.id)
@@ -549,6 +565,9 @@ final class SyncEngine {
             if meta.authorUid == nil, let author = remote.authorUid { meta.authorUid = author }
             return
         }
+        // The server's copy moved on (another writer, a deletion, a conflict): the next push of
+        // this item is judged against what's applied now.
+        accepted[remote.id] = nil
         let isPersonal = spaceId == identity.personalSpaceId
 
         if let deleted = remote.deleted {
@@ -1409,8 +1428,9 @@ final class SyncEngine {
         let hidesSecrets = !space.canSeeSecrets
 
         let localSpace = localSpaceID(spaceId)
+        // The very record `recordMeta` updates after an accepted write, so the two never disagree.
         var metaByID: [String: SyncMeta] = [:]
-        for meta in metas(inSpace: spaceId) { metaByID[meta.localId] = meta }
+        for meta in metas(inSpace: spaceId) { metaByID[meta.localId] = self.meta(for: meta.localId) ?? meta }
         let nowMs = now().syncMillis
         // A contact's item stays theirs: the server would make an edit (a label, a copy) ours, and
         // it would show up in their Inbox as sent by us. The edit stays on this Mac.
@@ -1438,7 +1458,10 @@ final class SyncEngine {
             }
         }
         var history = 0
+        var seen: Set<UUID> = []
         for item in store.items(inSpace: localSpace) {
+            // Two rows of one clip (an older bug) would each be sent, every pass: the newest goes.
+            guard seen.insert(item.id).inserted else { continue }
             if !item.isPinned {
                 // Only the newest 200 history items, so the server doesn't trim right away.
                 history += 1
@@ -1487,9 +1510,26 @@ final class SyncEngine {
 
         for job in jobs {
             try checkActive()
+            if isRepush(job, meta: metaByID[job.id]) { continue }
             try await send(job, spaceId: spaceId, itemKey: itemKey)
         }
         try checkActive()
+    }
+
+    /// The server already accepted exactly this version from this Mac and nothing has changed it
+    /// since: sending it again could only loop. The record that let it through is repaired so the
+    /// item settles, and the bug is logged once per item.
+    private func isRepush(_ job: PushJob, meta: SyncMeta?) -> Bool {
+        guard job.toDevice == nil, let fingerprint = accepted[job.id], fingerprint == job.fingerprint else { return false }
+        if repushLogged.insert(job.id).inserted {
+            Log.sync.fault("Item \(job.id, privacy: .public) was about to be sent again unchanged; not sending it")
+        }
+        if let meta {
+            meta.fingerprint = job.fingerprint
+            if !job.localStamp.isEmpty { meta.localStamp = job.localStamp }
+            if !job.fileBlobs.isEmpty { meta.fileBlobs = job.fileBlobs }
+        }
+        return true
     }
 
     /// Tracked items that no longer exist here were deleted by the user.
@@ -1511,6 +1551,7 @@ final class SyncEngine {
                 switch outcome {
                 case .saved:
                     if let meta = meta(for: id) { context.delete(meta) }
+                    accepted[id] = nil
                     clockSkew = false
                     // Space was freed: items refused for quota may fit now.
                     rejected = rejected.filter { !$0.value.quota }
@@ -1672,6 +1713,7 @@ final class SyncEngine {
                 recordMeta(id: job.id, spaceId: spaceId, category: job.category, fingerprint: job.fingerprint,
                            seq: seq, updatedAt: job.updatedAt, blobIds: job.blobIds, fileBlobs: job.fileBlobs,
                            localStamp: job.localStamp, authorUid: meta(for: job.id)?.authorUid ?? identity.uid)
+                accepted[job.id] = job.fingerprint
                 for id in trimmed { handleTrimmed(id, spaceId: spaceId) }
             case .conflict(let current):
                 try await apply(current, spaceId: spaceId, itemKey: itemKey, force: true)
@@ -1788,6 +1830,7 @@ final class SyncEngine {
     }
 
     private func handleTrimmed(_ id: String, spaceId: String) {
+        accepted[id] = nil
         quietly {
             if spaceId != identity.personalSpaceId { deleteLocal(id) }
             if let meta = meta(for: id) { context.delete(meta) }
@@ -2001,13 +2044,34 @@ final class SyncEngine {
             descriptor.fetchLimit = 1
             return (try? context.fetch(descriptor))?.first
         }
-        if metaIndex == nil {
-            let all = (try? context.fetch(FetchDescriptor<SyncMeta>())) ?? []
-            metaIndex = Dictionary(all.map { ($0.localId, $0) }, uniquingKeysWith: { first, _ in first })
-        }
+        if metaIndex == nil { metaIndex = loadMetaIndex() }
         // Deleted since the index was built (sign-out, tombstones, resync): gone.
         guard let meta = metaIndex?[id], !meta.isDeleted, meta.modelContext != nil else { return nil }
         return meta
+    }
+
+    /// Every sync record by local id, one per item. A second record of an item (stores kept them
+    /// from an older bug) is deleted: the push compared the item against one while accepted
+    /// writes updated the other, so the item was sent again on every pass. The one kept is the
+    /// one that heard from the server last.
+    private func loadMetaIndex() -> [String: SyncMeta] {
+        var index: [String: SyncMeta] = [:]
+        var dropped = 0
+        for meta in (try? context.fetch(FetchDescriptor<SyncMeta>())) ?? [] {
+            guard let kept = index[meta.localId] else {
+                index[meta.localId] = meta
+                continue
+            }
+            let newer = (meta.remoteSeq, meta.updatedAt) > (kept.remoteSeq, kept.updatedAt)
+            context.delete(newer ? kept : meta)
+            if newer { index[meta.localId] = meta }
+            dropped += 1
+        }
+        if dropped > 0 {
+            Log.sync.error("Dropped \(dropped) duplicate sync records")
+            save()
+        }
+        return index
     }
 
     func metas(inSpace spaceId: String) -> [SyncMeta] {

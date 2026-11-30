@@ -3042,3 +3042,121 @@ struct SyncAPIHardeningTests {
         #expect(member.email == nil && member.displayName == "sam")
     }
 }
+
+// MARK: - Push loop
+
+/// An item the server accepted is never sent again unless it changed here (the 1.12.3 loop: a
+/// Mac re-sent the same items on every pass, each answered 200).
+@MainActor
+struct SyncPushLoopTests {
+    /// Writes an older second sync record for `item`, as a real store kept for 105 items.
+    private func addStaleRecord(for item: ClipItem, on mac: FakeDevice) throws {
+        let id = item.id.uuidString.lowercased()
+        let real = try #require(mac.engine.meta(for: id))
+        let stale = SyncMeta(localId: id, spaceId: real.spaceId, category: real.category)
+        stale.fingerprint = "stale"
+        stale.localStamp = "stale"
+        stale.remoteSeq = 1
+        stale.updatedAt = 1
+        stale.authorUid = real.authorUid
+        mac.container.mainContext.insert(stale)
+        try mac.container.mainContext.save()
+    }
+
+    /// The push compared the item against the stale record while every accepted write updated
+    /// the other one, so the item never settled.
+    @Test func aDuplicateSyncRecordDoesNotResendTheItemEveryPass() async throws {
+        let server = FakeSyncServer()
+        let user = try await FakeUser.make("alice", on: server)
+        let group = try await makeGroup("Team", owner: user)
+        let mac = try FakeDevice(user)
+        let shared = mac.store.ingest(.text("shared note"), spaceID: group, now: Date(timeIntervalSince1970: 1_000))
+        mac.store.togglePin(shared)
+        let mine = mac.store.ingest(.text("my note"), now: Date(timeIntervalSince1970: 1_100))
+        try await mac.engine.tick()
+        #expect(await server.live(space: group).count == 1)
+        #expect(await server.live(space: user.personal).count == 1)
+        try addStaleRecord(for: shared, on: mac)
+        try addStaleRecord(for: mine, on: mac)
+        // And a second, older row of the clip itself, with other content.
+        let twin = ClipItem(syncID: mine.id, spaceID: nil)
+        twin.text = "an older my note"
+        twin.preview = twin.text
+        twin.contentHash = "twin"
+        twin.lastCopiedAt = Date(timeIntervalSince1970: 500)
+        mac.container.mainContext.insert(twin)
+        try mac.container.mainContext.save()
+
+        let puts = await server.putCount
+        for _ in 0..<3 {
+            mac.engine.noteLocalChange()
+            try await mac.engine.tick()
+        }
+        #expect(await server.putCount == puts)
+        let metas = try mac.container.mainContext.fetch(FetchDescriptor<SyncMeta>())
+        #expect(metas.count == Set(metas.map(\.localId)).count)
+        #expect(mac.engine.meta(for: shared.id.uuidString.lowercased())?.fingerprint != "stale")
+
+        // A real change still goes out, once.
+        mac.store.setLabel("Edited", for: shared)
+        try await mac.engine.tick()
+        #expect(await server.putCount == puts + 1)
+        mac.engine.noteLocalChange()
+        try await mac.engine.tick()
+        #expect(await server.putCount == puts + 1)
+    }
+
+    /// The guard: whatever lets an accepted, unchanged item through again, it isn't sent, and its
+    /// record is repaired so the next pass skips it without the guard.
+    @Test func anAcceptedUnchangedItemIsNeverSentAgain() async throws {
+        let server = FakeSyncServer()
+        let user = try await FakeUser.make("alice", on: server)
+        let mac = try FakeDevice(user)
+        let item = mac.store.ingest(.text("note"))
+        let snippet = mac.snippets.create(name: "Sig", keyword: ";sig", body: "Best")
+        try await mac.engine.tick()
+        let puts = await server.putCount
+        #expect(puts == 2)
+
+        // Records that no longer say what was sent (as if the write landed on another record).
+        for id in [item.id, snippet.id].map({ $0.uuidString.lowercased() }) {
+            let meta = try #require(mac.engine.meta(for: id))
+            meta.fingerprint = "lost"
+            meta.localStamp = "lost"
+        }
+        mac.engine.noteLocalChange()
+        try await mac.engine.tick()
+        #expect(await server.putCount == puts)
+        let meta = try #require(mac.engine.meta(for: item.id.uuidString.lowercased()))
+        #expect(meta.localStamp == SyncEngine.stamp(item))
+
+        // Real changes still go out, also back to an earlier version.
+        mac.store.setLabel("Work", for: item)
+        try await mac.engine.tick()
+        mac.store.setLabel(nil, for: item)
+        try await mac.engine.tick()
+        #expect(await server.putCount == puts + 2)
+    }
+
+    /// Another device changed the item and this Mac then changed it back: that's a change, sent.
+    @Test func aVersionAcceptedEarlierGoesOutAgainAfterSomeoneElseChangedIt() async throws {
+        let server = FakeSyncServer()
+        let user = try await FakeUser.make("alice", on: server)
+        let mac1 = try FakeDevice(user), mac2 = try FakeDevice(user)
+        let item = mac1.store.ingest(.text("note"))
+        try await mac1.engine.tick()
+        try await mac2.engine.tick()
+        let there = try #require(mac2.store.item(withID: item.id))
+        mac2.store.setLabel("Theirs", for: there)
+        try await mac2.engine.tick()
+        try await mac1.engine.tick()
+        #expect(mac1.store.item(withID: item.id)?.label == "Theirs")
+
+        let puts = await server.putCount
+        mac1.store.setLabel(nil, for: item)
+        try await mac1.engine.tick()
+        #expect(await server.putCount == puts + 1)
+        try await mac2.engine.tick()
+        #expect(mac2.store.item(withID: item.id)?.label == nil)
+    }
+}
