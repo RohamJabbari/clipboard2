@@ -32,13 +32,3 @@ struct SaveSignInCodeIntent: AppIntent {
         return .result(value: code.code)
     }
 }
-
-struct Clipboard2Shortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: SaveSignInCodeIntent(),
-                    phrases: ["Save sign-in code in \(.applicationName)",
-                              "Save a code with \(.applicationName)"],
-                    shortTitle: "Save Sign-in Code",
-                    systemImageName: "key.viewfinder")
-    }
-}

@@ -27,6 +27,28 @@ nonisolated enum IncomingContentLoader {
         return nil
     }
 
+    /// Content handed over as data with a type (a Shortcuts input): plain text and links as text,
+    /// images as images, anything else as a file under `name`.
+    static func load(data: Data, type: UTType?, name: String) -> IncomingContent? {
+        guard !data.isEmpty else { return nil }
+        let type = type ?? UTType(filenameExtension: (name as NSString).pathExtension)
+        if let type, type.conforms(to: .image) { return .image(data) }
+        if let type, type.conforms(to: .url) || type.conforms(to: .plainText),
+           let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            if type.conforms(to: .url), let url = URL(string: text), url.scheme != "file" { return .url(url) }
+            return .text(text)
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let file = folder.appending(path: name.isEmpty ? "File" : name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: file)
+            return .files([file])
+        } catch {
+            return nil
+        }
+    }
+
     /// Several providers: images and texts one clip each, all files together in one file clip.
     static func loadAll(_ providers: [NSItemProvider]) async -> [IncomingContent] {
         var contents: [IncomingContent] = []

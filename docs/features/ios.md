@@ -36,6 +36,8 @@ iOS/App/                  "Clipboard2 iOS" target: SwiftUI app, AppModel, App In
 iOS/Shared/               App + extensions: store, session, sync client, importers
 iOS/Design/               App + share extension: the design system (below) and the Save/Send pickers
 iOS/ShareExtension/       "Clipboard2 Share" target
+iOS/Intents/              App + controls extension: the Save Clipboard intent
+iOS/Controls/             "Clipboard2 Controls" target (iOS 18+): the Save clipboard control
 iOS/Tests/                "Clipboard2 iOS Tests" (Swift Testing, Simulator)
 ```
 
@@ -237,6 +239,33 @@ Folders (directories) aren't supported yet.
 
 The app offers the same picker as **Send To…** in a clip's context menu.
 
+### Saving without opening the app
+iOS doesn't let an app watch the clipboard or run in the background, so a copy made on the iPhone
+can't reach the Macs on its own. The closest iOS allows is one tap or gesture after copying, which
+saves the clipboard and uploads it without opening the app:
+
+- **App Intent "Save Clipboard to Clipboard2"** (`iOS/Intents/SaveClipboardIntent.swift`,
+  `openAppWhenRun` false). Input: the clipboard as files (Shortcuts' **Get Clipboard** connects to it
+  on its own); text and links become text clips, images image clips, anything else a file clip.
+  With no input it reads `UIPasteboard` itself, which may show iOS's **Allow Paste** prompt
+  (Settings → Apps → Clipboard2 → Paste from Other Apps → Allow stops it). Errors: the clipboard is
+  empty, or pasting wasn't allowed.
+- **Save and upload** (`QuickSave`, shared with the share extension): stored in the shared store as a
+  copy from this iPhone (merged into the same content if it's there), then `pushPending(within:)`
+  on the push lane for up to 20 s, inside App Intents' background time. The push is cancelled at
+  the limit (cancelling now reaches the request; before, the limit didn't stop it); what isn't up
+  stays `needsPush`, shows as waiting to upload, and the app sends it when it next opens or a push
+  wakes it. The intent answers with where the copy is: saved and synced, waiting, kept on this
+  iPhone (signed out), or waiting for sign-in again (session ended).
+- **App Shortcut** (`Clipboard2Shortcuts`): in Shortcuts, Spotlight and Siri from install,
+  "Save clipboard to Clipboard2" and three other phrases.
+- **Control** (`Clipboard2 Controls`, iOS 18+, `SaveClipboardControl`): **Save clipboard** for
+  Control Center, the Lock Screen and the Action Button; runs the intent with no input.
+- **Settings → Save copies without opening the app** (`QuickSaveSetupView`, the step pager
+  `SetupPager` shared with SMS setup): Control Center, Lock Screen, Action Button, Back Tap (a
+  shortcut with Get Clipboard then Save Clipboard to Clipboard2, picked under Settings →
+  Accessibility → Touch → Back Tap → Double Tap), allowing paste, and where saves go.
+
 ### SMS codes
 iOS apps can't read text messages. Instead:
 
@@ -282,8 +311,9 @@ and isn't needed because the action ships with the app. So:
   (`make ios-build`, `make ios-test`). The Mac targets and `make build` / `make release` are unchanged:
   they only build the `Clipboard2` scheme, which doesn't include the iOS targets.
 - Bundle ids: app `at.softmaze.Clippy.ios`, share extension `at.softmaze.Clippy.ios.share`,
-  notification service extension `at.softmaze.Clippy.ios.notify`.
-- Capabilities (all three ids): **App Groups** `group.at.softmaze.Clippy.ios`, **Keychain Sharing**
+  notification service extension `at.softmaze.Clippy.ios.notify`, controls extension
+  `at.softmaze.Clippy.ios.controls`.
+- Capabilities (all four ids): **App Groups** `group.at.softmaze.Clippy.ios`, **Keychain Sharing**
   `at.softmaze.Clippy.ios.shared`; the app also **Push Notifications** (`aps-environment`:
   development in Debug, production in Release) and the **remote-notification** background mode.
   The entitlements files are generated from project.yml.
@@ -292,8 +322,8 @@ and isn't needed because the action ships with the app. So:
 
 ### Owner steps before a device build or TestFlight
 1. developer.apple.com → Identifiers: create the App Group `group.at.softmaze.Clippy.ios`.
-2. Register App IDs `at.softmaze.Clippy.ios` and `at.softmaze.Clippy.ios.share`, both with
-   **App Groups** (that group) and **Keychain Sharing**. (Xcode's automatic signing can do steps 1–2
+2. Register App IDs `at.softmaze.Clippy.ios`, `.ios.share`, `.ios.notify` and `.ios.controls`, each
+   with **App Groups** (that group) and **Keychain Sharing**. (Xcode's automatic signing can do steps 1–2
    when you build to a device while signed in to the team, but creating them explicitly avoids surprises.)
 3. App Store Connect → New App: platform iOS, bundle id `at.softmaze.Clippy.ios`, name "Clipboard2"
    (or the store name you want), SKU of your choice.
@@ -334,9 +364,13 @@ and isn't needed because the action ships with the app. So:
   without a pull, a sync pushing before it pulls, a push not waiting for a long pull or a re-read,
   two pushes at once sending an item once, what counts as waiting. Also `UploadStateTests` and
   `SelectionTests`.
+- `QuickSaveTests` (same server): Save Clipboard stores a copy from this iPhone and uploads it with
+  no pull; an upload that doesn't finish in time is cancelled and stays waiting, then the next push
+  sends it; signed out it stays local; an ended session keeps it; the same copy twice is one item;
+  Shortcuts input as text, link, image and file; empty input; what each outcome says.
 
 Not covered by automated tests: the network round trip against a real server, the share extension
-UI and the Shortcuts automation itself (manual, below).
+UI, the Shortcuts automation, the control and the paste prompt (manual, below).
 
 ## Next
 
@@ -365,3 +399,10 @@ UI and the Shortcuts automation itself (manual, below).
    Auth → asked again.
 6. Settings → Set up SMS codes → follow the steps; send yourself "G-123456 is your Google
    verification code" → Auth shows it under google.com for 10 minutes.
+7. Saving without opening the app (with the Mac open): copy a text, then say "Save clipboard to
+   Clipboard2" → "Saved to Clipboard2.", on the Mac within seconds. Add the **Save clipboard**
+   control to Control Center, copy a link and an image, tap it → both on the Mac; the first time iOS
+   asks to Allow Paste. Settings → Apps → Clipboard2 → Paste from Other Apps → Allow → no prompt.
+   Make the Back Tap shortcut (Get Clipboard → Save Clipboard to Clipboard2), double-tap → no
+   prompt. In Airplane Mode → "Saved. It finishes uploading…", the item shows waiting to upload in
+   Copies, and goes up when the app opens online.
