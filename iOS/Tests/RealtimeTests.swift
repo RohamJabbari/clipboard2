@@ -164,7 +164,7 @@ struct CopyPushTests {
     @Test func neverShowsWhatLooksLikeAPassword() throws {
         let push = try #require(CopyPush(userInfo: try userInfo(text: "hT7#kq9!Lm2$xZ", id: SyncCrypto.newID(), at: 1_000)))
         let clip = try #require(try sync.open(push, in: space(key: key)))
-        #expect(CopyAlert.body(for: clip, push: push, me: session.uid, space: nil).body == "Some text copied on Roham's Mac")
+        #expect(CopyAlert.body(for: clip, push: push, me: session.uid, space: nil).body == "Sensitive text copied on Roham's Mac")
     }
 
     @Test func refusesAKeyThatDoesNotMatchItsPin() throws {

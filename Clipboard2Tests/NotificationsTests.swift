@@ -43,7 +43,7 @@ struct NotificationDiffTests {
         let mixed = NotificationDiff.events(from: base, to: base, arrivals: [copy("a", from: "iPhone"), copy("b", from: nil)], me: me)
         #expect(mixed.map(\.body) == ["2 copies from another device"])
         let secret = NotificationDiff.events(from: base, to: base, arrivals: [copy("hT7#kq9!Lm2$xZ", from: "iPhone")], me: me)
-        #expect(secret.map(\.body) == ["Some text copied on iPhone"])
+        #expect(secret.map(\.body) == ["Sensitive text copied on iPhone"])
         // Switched off, or the panel shows Copies already: nothing.
         let settings = NotificationSettings(kinds: Set(NotificationKind.allCases).subtracting([.otherDevices]))
         #expect(NotificationRules.delivery(of: one[0], settings: settings, allowed: true, showing: nil) == .drop)
@@ -60,7 +60,8 @@ struct NotificationDiffTests {
         #expect(NotificationDiff.phrase(.text("A rather long first line that keeps going and going")) == "“A rather long first line that keeps goi…”")
         #expect(NotificationDiff.phrase(.text("   ")) == "some text")
         // Something that looks like a key or password isn't shown either.
-        #expect(NotificationDiff.phrase(.text("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")) == "some text")
+        #expect(NotificationDiff.phrase(.text("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")) == "sensitive text")
+        #expect(CopyPreview.copiedOn(CopyPreview.text("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"), device: "Roham's iPhone") == "Sensitive text copied on Roham's iPhone")
         let secret = NotificationArrival(entryID: "k-1", spaceId: "g1", authorUid: "sam", what: .secret)
         let events = NotificationDiff.events(from: base, to: base, arrivals: [secret], me: me)
         #expect(events.first?.body == "sam shared a secret")

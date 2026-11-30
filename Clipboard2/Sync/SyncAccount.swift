@@ -1939,9 +1939,8 @@ final class SyncAccount {
             let files = item.fileURLs
             return files.count == 1 ? "\(sender) sent you “\(files[0].lastPathComponent)”" : "\(sender) sent you \(files.count) files"
         case .text, .richText:
-            let line = item.preview.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-            let short = line.count > 40 ? line.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : line
-            return short.isEmpty ? "\(sender) sent you some text" : "\(sender) sent you “\(short)”"
+            // Never the text of a password, key or code: "sent you sensitive text".
+            return "\(sender) sent you \(CopyPreview.text(item.preview))"
         }
     }
 
