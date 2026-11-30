@@ -42,6 +42,8 @@ final class AppEnvironment {
     let notifications: NotificationHub
     /// Codes from email accounts (docs/features/auth-autofill.md, phase 4). Never synced.
     let emailCodes: EmailCodeCenter
+    /// Codes from the texts this Mac receives; they join the email codes.
+    let messagesCodes: MessagesCodeReader
     let claudeAccount = SubscriptionAccount(cli: .claude)
     let chatGPTAccount = SubscriptionAccount(cli: .codex)
     let updates = UpdateController()
@@ -104,6 +106,7 @@ final class AppEnvironment {
         sync.notifications = notifications
         // Tests never touch the Keychain or any mail account.
         emailCodes = EmailCodeCenter(vault: Self.isRunningTests ? MemoryEmailVault() : KeychainEmailVault())
+        messagesCodes = MessagesCodeReader(center: emailCodes)
     }
 
     /// Every persisted model (the newest store version); tests build in-memory containers from it.
@@ -186,7 +189,8 @@ final class AppEnvironment {
         sync.onItemSentHere = { device in HUD.show("Sent from \(device)", symbol: "arrow.down.circle.fill") }
         sync.onSecurityAlert = { [weak self] text in self?.notifications.postSecurityAlert(text) }
         // System notifications; the HUD bubbles for contacts only when they're off or not allowed.
-        notifications.poster = SystemNotifier { [weak self] target in self?.open(target) }
+        notifications.poster = SystemNotifier(onOpen: { [weak self] target in self?.open(target) },
+                                              onCopy: { [weak self] target in self?.copy(target) })
         notifications.showing = { [weak self] in
             guard let self, self.panel.isVisible else { return nil }
             return self.panel.model.arrivalPlaceShown
@@ -194,10 +198,12 @@ final class AppEnvironment {
         Task { await notifications.refreshPermission() }
         emailCodes.onNewCode = { [weak self] code in
             guard let self else { return }
-            self.notifications.postEmailCode(code, showingCode: self.emailCodes.showsCodeInNotification)
+            self.notifications.deliver([NotificationDiff.codeEvent(code, detail: self.emailCodes.detail(of: code),
+                                                                   showingCode: self.emailCodes.showsCodeInNotification)])
         }
         emailCodes.onAccountsChanged = { [weak self] in self?.updateTextFieldIcons() }
         emailCodes.start()
+        if !Self.isRunningTests { messagesCodes.start() }
         applyAppearance()
         if let storeOpenError {
             // On the stand-in store: no capture, no sync, no sweeps (they'd delete every file).
@@ -751,6 +757,21 @@ final class AppEnvironment {
     /// A notification was clicked: the panel, at what it was about.
     func open(_ target: NotificationTarget) {
         panel.show { [weak self] in self?.panel.model.reveal(target) }
+    }
+
+    /// A notification's Copy: a code as a code (cleared after a while, never in history), a clip as
+    /// the panel copies it. Anything else, or a clip that's gone, opens instead.
+    func copy(_ target: NotificationTarget) {
+        if case .emailCode(let id) = target, let code = emailCodes.code(id: id) {
+            AuthSourceUsage.shared.record(code.authSource)
+            copyCode(code.code)
+            HUD.show("Code copied", symbol: "doc.on.doc.fill")
+            return
+        }
+        guard let entryID = target.entryID, entryID.hasPrefix("c-"), let id = UUID(uuidString: String(entryID.dropFirst(2))),
+              let item = store.item(withID: id) else { return open(target) }
+        paste.copy(item)
+        HUD.show("Copied", symbol: "doc.on.doc.fill")
     }
 
     func handle(url: URL) {

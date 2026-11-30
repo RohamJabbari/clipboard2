@@ -83,19 +83,3 @@ struct EmailCodePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
-
-extension NotificationHub {
-    /// "Code from google.com": the code itself only when Settings says so. Asks for permission
-    /// the first time, like every other notification.
-    func postEmailCode(_ code: EmailCode, showingCode: Bool) {
-        let notification = AppNotification(kind: .authenticators, title: "Code from \(code.source)",
-                                           body: showingCode ? code.code : "Open Auth to paste it",
-                                           target: .emailCode(id: code.id), groupId: "emailCodes")
-        let poster = self.poster
-        Task {
-            var permission = await poster.permission()
-            if permission == .notDetermined { permission = await poster.requestPermission() ? .allowed : .denied }
-            if permission == .allowed { poster.post(notification) }
-        }
-    }
-}

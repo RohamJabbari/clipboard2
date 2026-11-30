@@ -31,7 +31,6 @@ struct SyncSettingsView: View {
             case .signedIn(let email):
                 SecurityAlertsSection(sync: sync)
                 SyncStatusSection(sync: sync, email: email)
-                NotificationsSection()
                 SyncGroupsSection(sync: sync)
                 GroupSafetySection()
                 SyncContactsSection(sync: sync)

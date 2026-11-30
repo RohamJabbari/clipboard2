@@ -26,14 +26,22 @@ nonisolated enum EmailCredential: Codable, Equatable, Sendable {
     case password(String)
 }
 
-/// A code found in a mail. Only these four things are kept: never the subject, body or sender.
+/// A code found in a mail, or in a text message on this Mac. Only these things are kept: never
+/// the subject or the message, and a mail's sender only as its site.
 nonisolated struct EmailCode: Codable, Identifiable, Equatable, Hashable, Sendable {
     var id: String = UUID().uuidString
     var code: String
-    /// The sender's registrable domain ("google.com").
+    /// The sender's registrable domain ("google.com"); for a text with no site, its sender.
     var source: String
     var accountID: String
     var receivedAt: Date
+    /// Where it was found; nil (codes from before Messages) reads as email.
+    var channel: CodeChannel? = nil
+    /// A text's sender (phone number, short code or iMessage address), for the notification.
+    var sender: String? = nil
+
+    /// The account id of codes from Messages.
+    static let messagesAccount = "messages"
 
     /// Codes are shown, kept and offered for 10 minutes.
     static let lifetime: TimeInterval = 10 * 60
