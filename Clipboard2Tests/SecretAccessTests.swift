@@ -85,6 +85,17 @@ struct SecretStoreAccessTests {
         #expect(prompt.count == 1)
     }
 
+    @Test func insideAuthShowingSharingAndEditingAskNothingMore() async {
+        #expect(await secrets.openAuth())
+        // Show Secret / QR on an authenticator, Share Link, Edit: all inside the open Auth.
+        #expect(await secrets.authenticate(reason: "show the secret"))
+        #expect(await secrets.authenticate(reason: "share"))
+        #expect(prompt.count == 1)
+        secrets.leaveAuth()
+        #expect(await secrets.authenticate(reason: "share"))
+        #expect(prompt.count == 2)
+    }
+
     @Test func leavingAuthAsksAgainOnTheWayBack() async {
         #expect(await secrets.openAuth())
         secrets.leaveAuth()

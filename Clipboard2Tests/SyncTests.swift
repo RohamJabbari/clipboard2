@@ -1367,11 +1367,11 @@ final class FakeSecrets: SyncSecretSource {
     func syncValue(id: String) -> String? { values[id] }
     func syncNotes(id: String) -> String? { notes[id] }
     func syncUpsert(id: String, name: String, value: String, spaceID: String?, folderID: UUID?,
-                    username: String?, urls: [String], notes: String?, origin: String?) {
+                    username: String?, urls: [String], notes: String?, origin: String?, wifi: WiFiInfo?) {
         let created = refs[id]?.createdAt ?? Date(timeIntervalSince1970: 1_000)
         refs[id] = SecretRef(id: id, name: name, createdAt: created, spaceID: refs[id]?.spaceID ?? spaceID, updatedAt: .now,
                              folderID: folderID, username: username, urls: urls, notesStamp: SecretExtras.notesStamp(notes),
-                             originID: origin)
+                             originID: origin, wifi: wifi)
         values[id] = value
         self.notes[id] = notes
     }

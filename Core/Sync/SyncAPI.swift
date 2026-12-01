@@ -512,9 +512,23 @@ nonisolated protocol SyncService: PasswordlessService {
     func uploadBlob(_ ticket: BlobUploadTicket, data: Data) async throws
     func downloadBlob(spaceId: String, blobId: String) async throws -> Data
     func downloadBlob(spaceId: String, blobId: String, progress: @escaping DownloadProgress) async throws -> Data
+
+    /// Uploads a sealed share (docs/features/sharing.md → API); the key never goes with it.
+    func createShare(kind: ShareKind, sealed: Data, expiresIn: Int64, oneTime: Bool) async throws -> CreatedShare
+}
+
+/// `POST /v1/shares`: the new share's id and when it stops working.
+nonisolated struct CreatedShare: Codable, Sendable, Equatable {
+    var id: String
+    var expiresAt: Int64
 }
 
 extension SyncService {
+    /// Services without share links (older servers answer the same).
+    func createShare(kind: ShareKind, sealed: Data, expiresIn: Int64, oneTime: Bool) async throws -> CreatedShare {
+        throw SyncAPIError.server(status: 404, code: "not_found", message: "", retryAfter: nil)
+    }
+
     /// Services that don't know heads behave like an older server.
     func heads() async throws -> RemoteHeads {
         throw SyncAPIError.server(status: 404, code: "not_found", message: "", retryAfter: nil)
@@ -574,6 +588,7 @@ nonisolated struct SyncAPI: SyncService {
     nonisolated private struct ShareBody: Codable { var codesUntil: Int64; var sealedCodes: Data }
     nonisolated private struct SharedCodesBody: Codable { var shared: [SharedCodesEntry] }
     nonisolated private struct TransferBody: Codable { var uid: String; var wrappedKey: Data }
+    nonisolated private struct ShareTextBody: Codable { var kind = "text"; var ciphertext: Data; var expiresIn: Int64; var oneTime: Bool }
 
     // MARK: Auth and account
 
@@ -867,6 +882,24 @@ nonisolated struct SyncAPI: SyncService {
         return data
     }
 
+    // MARK: Share links
+
+    func createShare(kind: ShareKind, sealed: Data, expiresIn: Int64, oneTime: Bool) async throws -> CreatedShare {
+        switch kind {
+        case .text:
+            return try await send("POST", "v1/shares", body: ShareTextBody(ciphertext: sealed, expiresIn: expiresIn, oneTime: oneTime),
+                                  as: CreatedShare.self)
+        case .file:
+            // The bytes as they are: base64 in JSON would add a third to an upload of up to 10 MB.
+            var request = makeRequest("POST", "v1/shares/file", query: ["expiresIn": String(expiresIn), "oneTime": oneTime ? "1" : "0"],
+                                      token: try await token())
+            request.httpBody = sealed
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.timeoutInterval = 120
+            return try await decoded(CreatedShare.self, from: try await perform(request))
+        }
+    }
+
     // MARK: Plumbing
 
     nonisolated private enum ConflictError: Error {
@@ -908,7 +941,12 @@ nonisolated struct SyncAPI: SyncService {
                                     bodyData: Data?, as type: T.Type, authenticated: Bool) async throws -> T {
         let request = makeRequest(method, path, query: query, body: bodyData,
                                   token: authenticated ? try await token() : nil)
-        let (data, response) = try await perform(request)
+        return try decoded(type, from: try await perform(request))
+    }
+
+    /// The body of a response as `T`, or the server's error.
+    private func decoded<T: Decodable>(_ type: T.Type, from result: (Data, HTTPURLResponse)) throws -> T {
+        let (data, response) = result
         let status = response.statusCode
         if status == 409, let conflict = try? Self.decoder.decode(ConflictBody.self, from: data) {
             throw ConflictError.current(conflict.current)

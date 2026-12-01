@@ -166,27 +166,35 @@ struct SaveSecretView: View {
     }
 }
 
-/// New Password…, New Secret… and Edit, in the right pane (an existing value shows only after Touch ID).
+/// New Password…, New Secret…, New Wi-Fi Network… and Edit, in the right pane (an existing value
+/// shows only after Touch ID).
 struct EditSecretView: View {
     @Bindable var form: EditSecretState
     let onSubmit: () -> Void
     @FocusState private var focus: Field?
 
-    private enum Field: Hashable { case name, site(Int), username, value }
+    private enum Field: Hashable { case name, site(Int), username, value, ssid }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(form.title, systemImage: form.kind == .password ? "person.badge.key.fill" : "key.fill")
+            Label(form.title, systemImage: symbol)
                 .font(.headline)
             Form {
+                if form.kind == .wifi {
+                    TextField("Network name", text: $form.ssid, prompt: Text("SSID, exactly as the router shows it"))
+                        .focused($focus, equals: .ssid)
+                    Picker("Security", selection: $form.security) {
+                        ForEach(WiFiSecurity.allCases) { Text($0.title).tag($0) }
+                    }
+                    Toggle("Hidden network", isOn: $form.hidden)
+                }
                 if form.showsPasswordFields {
                     sites
                     TextField("Username", text: $form.username, prompt: Text("Optional"))
                         .focused($focus, equals: .username)
                 }
-                passwordField
-                TextField("Name", text: $form.name,
-                          prompt: Text(form.showsPasswordFields ? "Optional, e.g. Work account" : "e.g. Prod DB password"))
+                if form.kind != .wifi || form.security.needsPassword { passwordField }
+                TextField("Name", text: $form.name, prompt: Text(namePrompt))
                     .focused($focus, equals: .name)
                 if form.showsPasswordFields || !form.notes.isEmpty {
                     TextField("Notes", text: $form.notes, prompt: Text("Optional"), axis: .vertical)
@@ -212,7 +220,23 @@ struct EditSecretView: View {
         }
         .padding(16)
         .onAppear {
-            focus = form.isNew ? (form.showsPasswordFields ? .site(0) : .name) : .value
+            focus = form.kind == .wifi ? .ssid : form.isNew ? (form.showsPasswordFields ? .site(0) : .name) : .value
+        }
+    }
+
+    private var symbol: String {
+        switch form.kind {
+        case .password: "person.badge.key.fill"
+        case .secret: "key.fill"
+        case .wifi: "wifi"
+        }
+    }
+
+    private var namePrompt: String {
+        switch form.kind {
+        case .wifi: "Optional, e.g. Home"
+        case _ where form.showsPasswordFields: "Optional, e.g. Work account"
+        default: "e.g. Prod DB password"
         }
     }
 
@@ -253,7 +277,7 @@ struct EditSecretView: View {
     @ViewBuilder
     private var passwordField: some View {
         HStack(spacing: 6) {
-            TextField(form.kind == .password ? "Password" : "Value", text: $form.value)
+            TextField(form.kind == .secret ? "Value" : "Password", text: $form.value)
                 .font(.body.monospaced())
                 .focused($focus, equals: .value)
             if form.showsPasswordFields {

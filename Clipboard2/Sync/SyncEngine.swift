@@ -12,9 +12,9 @@ protocol SyncSecretSource: AnyObject {
     /// A password's notes (nil when it has none).
     func syncNotes(id: String) -> String?
     /// Creates the secret with this id, or replaces its name, value, Saved folder, username, sites,
-    /// notes and origin.
+    /// notes, origin and Wi-Fi network.
     func syncUpsert(id: String, name: String, value: String, spaceID: String?, folderID: UUID?,
-                    username: String?, urls: [String], notes: String?, origin: String?)
+                    username: String?, urls: [String], notes: String?, origin: String?, wifi: WiFiInfo?)
     func syncDelete(id: String)
     /// Called once after a batch of upserts and deletes.
     func syncDidChange()
@@ -1225,7 +1225,7 @@ final class SyncEngine {
             secrets.syncUpsert(id: existing?.id ?? remote.id, name: received.name, value: received.value,
                                spaceID: localSpaceID(spaceId), folderID: received.folder.flatMap(UUID.init(uuidString:)),
                                username: received.username, urls: received.urls ?? [], notes: received.notes,
-                               origin: received.origin)
+                               origin: received.origin, wifi: received.wifi)
         }
         secretsChanged = true
         let ref = secret(withID: remote.id)
@@ -1903,6 +1903,8 @@ final class SyncEngine {
         }
         // Its origin likewise.
         if let origin = ref.originID { fields.append("origin:" + origin) }
+        // And a Wi-Fi network's details.
+        if let wifi = ref.wifi { fields.append("wifi:\(wifi.ssid)\u{1E}\(wifi.security.rawValue)\u{1E}\(wifi.isHidden)") }
         return SyncCrypto.sha256Hex(Data(fields.joined(separator: "\u{1F}").utf8))
     }
 

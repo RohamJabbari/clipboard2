@@ -84,7 +84,9 @@ struct PreviewPane: View {
         case .snippet(let snippet):
             TextPreviewView(text: snippet.body, placeholders: true)
         case .secret(let ref):
-            if ref.isPassword {
+            if let network = ref.wifi {
+                WiFiPreview(ref: ref, network: network, onEdit: onEditSecret.map { edit in { edit(ref) } }, model: model)
+            } else if ref.isPassword {
                 PasswordPreview(ref: ref, onEdit: onEditSecret.map { edit in { edit(ref) } },
                                 onUse: { model?.noteAuthUse(entry) },
                                 onFill: model.map { model in { remember in model.fill(ref, remember: remember) } },

@@ -22,6 +22,8 @@ nonisolated struct SecretRef: Identifiable, Hashable, Sendable {
     var notesStamp: String? = nil
     /// The origin (Auth's site edited by hand) it's filed under; nil: grouped by its sites.
     var originID: String? = nil
+    /// A Wi-Fi network's name and security; nil for passwords and plain secrets.
+    var wifi: WiFiInfo? = nil
 
     /// A secret with a site or a username is a password.
     var isPassword: Bool { username?.isEmpty == false || !urls.isEmpty }
@@ -63,7 +65,8 @@ nonisolated enum SecretVault {
                 username: extras.username,
                 urls: extras.urls ?? [],
                 notesStamp: extras.notes,
-                originID: extras.origin
+                originID: extras.origin,
+                wifi: extras.wifi
             )
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -73,8 +76,8 @@ nonisolated enum SecretVault {
     @discardableResult
     static func add(name: String, value: String, id: String = UUID().uuidString, spaceID: String? = nil,
                     folderID: UUID? = nil, username: String? = nil, urls: [String] = [], notes: String? = nil,
-                    origin: String? = nil) -> SecretRef? {
-        let extras = SecretExtras(username: username, urls: urls, notes: SecretExtras.notesStamp(notes), origin: origin)
+                    origin: String? = nil, wifi: WiFiInfo? = nil) -> SecretRef? {
+        let extras = SecretExtras(username: username, urls: urls, notes: SecretExtras.notesStamp(notes), origin: origin, wifi: wifi)
         var attributes: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -88,24 +91,25 @@ nonisolated enum SecretVault {
         guard keychain.add(attributes) == errSecSuccess else { return nil }
         writeNotes(notes, id: id)
         return SecretRef(id: id, name: name, createdAt: .now, spaceID: spaceID, updatedAt: .now, folderID: folderID,
-                         username: extras.username, urls: extras.urls ?? [], notesStamp: extras.notes, originID: extras.origin)
+                         username: extras.username, urls: extras.urls ?? [], notesStamp: extras.notes, originID: extras.origin,
+                         wifi: extras.wifi)
     }
 
     /// `folder` sets the Saved folder: `.some(nil)` takes the secret out of its folder. `username`,
-    /// `urls`, `notes` and `origin` replace what's there when given (`.some(nil)` and `[]` clear them).
+    /// `urls`, `notes`, `origin` and `wifi` replace what's there when given (`.some(nil)` and `[]` clear them).
     @discardableResult
     static func update(id: String, name: String? = nil, value: String? = nil, folder: UUID?? = nil,
                        username: String?? = nil, urls: [String]? = nil, notes: String?? = nil,
-                       origin: String?? = nil) -> Bool {
+                       origin: String?? = nil, wifi: WiFiInfo?? = nil) -> Bool {
         var changes: [CFString: Any] = [:]
         if let name { changes[kSecAttrLabel] = name }
         if let value { changes[kSecValueData] = Data(value.utf8) }
         if let folder { changes[kSecAttrComment] = folder?.uuidString.lowercased() ?? "" }
-        if username != nil || urls != nil || notes != nil || origin != nil {
+        if username != nil || urls != nil || notes != nil || origin != nil || wifi != nil {
             let current = extras(id: id)
             let extras = SecretExtras(username: username ?? current.username, urls: urls ?? current.urls,
                                       notes: notes.map(SecretExtras.notesStamp) ?? current.notes, created: current.created,
-                                      origin: origin ?? current.origin)
+                                      origin: origin ?? current.origin, wifi: wifi ?? current.wifi)
             if extras != current { changes[kSecAttrDescription] = extras.descriptionValue }
             if let notes, SecretExtras.notesStamp(notes) != current.notes { writeNotes(notes, id: id) }
         }
@@ -247,9 +251,10 @@ final class SecretStore {
 
     @discardableResult
     func add(name: String, value: String, spaceID: String? = nil, folderID: UUID? = nil,
-             username: String? = nil, urls: [String] = [], notes: String? = nil, origin: String? = nil) -> SecretRef? {
+             username: String? = nil, urls: [String] = [], notes: String? = nil, origin: String? = nil,
+             wifi: WiFiInfo? = nil) -> SecretRef? {
         let ref = SecretVault.add(name: name, value: value, spaceID: spaceID, folderID: folderID,
-                                  username: username, urls: urls, notes: notes, origin: origin)
+                                  username: username, urls: urls, notes: notes, origin: origin, wifi: wifi)
         reload()
         return ref
     }
@@ -265,8 +270,8 @@ final class SecretStore {
     /// Edit on a password or secret: everything given replaces what's there.
     @discardableResult
     func update(_ ref: SecretRef, name: String? = nil, value: String? = nil, username: String?? = nil,
-                urls: [String]? = nil, notes: String?? = nil) -> Bool {
-        let ok = SecretVault.update(id: ref.id, name: name, value: value, username: username, urls: urls, notes: notes)
+                urls: [String]? = nil, notes: String?? = nil, wifi: WiFiInfo?? = nil) -> Bool {
+        let ok = SecretVault.update(id: ref.id, name: name, value: value, username: username, urls: urls, notes: notes, wifi: wifi)
         reload()
         return ok
     }
@@ -378,9 +383,10 @@ final class SecretStore {
         await evaluate(reason: reason)
     }
 
-    /// Touch ID (or the login password) unless still inside the unlock window.
+    /// Touch ID (or the login password) unless still inside the unlock window, or Auth is open (it
+    /// asked on the way in).
     func authenticate(reason: String) async -> Bool {
-        if isUnlocked { return true }
+        if isUnlocked || access.authOpen { return true }
         return await evaluate(reason: reason)
     }
 

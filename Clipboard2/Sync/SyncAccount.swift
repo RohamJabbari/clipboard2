@@ -887,6 +887,13 @@ final class SyncAccount {
         return false
     }
 
+    /// A share link for one item (docs/features/sharing.md): sealed on this Mac, only the
+    /// ciphertext goes to the server.
+    func makeShareLink(_ item: ShareItem, expiry: ShareExpiry, oneTime: Bool) async throws -> MadeShare {
+        guard let api = engine?.api else { throw SyncAccountError.notSignedIn }
+        return try await ShareLinkMaker(api: api).make(item, expiry: expiry, oneTime: oneTime)
+    }
+
     /// The username as the server has it (another device may have changed it).
     private func refreshAccount() async {
         guard let api = engine?.api, let account = try? await api.account() else { return }
@@ -2516,14 +2523,15 @@ extension SecretStore: SyncSecretSource {
     func syncNotes(id: String) -> String? { SecretVault.notes(id: id) }
 
     func syncUpsert(id: String, name: String, value: String, spaceID: String?, folderID: UUID?,
-                    username: String?, urls: [String], notes: String?, origin: String?) {
+                    username: String?, urls: [String], notes: String?, origin: String?, wifi: WiFiInfo?) {
         if let existing = SecretVault.list().first(where: { $0.id.lowercased() == id.lowercased() }) {
             SecretVault.update(id: existing.id, name: name, value: value,
                                folder: existing.folderID == folderID ? nil : .some(folderID),
-                               username: .some(username), urls: urls, notes: .some(notes), origin: .some(origin))
+                               username: .some(username), urls: urls, notes: .some(notes), origin: .some(origin),
+                               wifi: .some(wifi))
         } else {
             SecretVault.add(name: name, value: value, id: id, spaceID: spaceID, folderID: folderID,
-                            username: username, urls: urls, notes: notes, origin: origin)
+                            username: username, urls: urls, notes: notes, origin: origin, wifi: wifi)
         }
     }
 

@@ -140,6 +140,6 @@ extension SecretPayload {
     init(ref: SecretRef, value: String, notes: String? = nil, now: Date = .now) {
         self.init(name: ref.name, value: value, createdAt: (ref.createdAt ?? now).syncMillis,
                   folder: ref.folderID?.uuidString.lowercased(), username: ref.username, urls: ref.urls, notes: notes,
-                  origin: ref.originID)
+                  origin: ref.originID, wifi: ref.wifi)
     }
 }

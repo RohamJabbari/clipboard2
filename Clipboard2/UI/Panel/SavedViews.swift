@@ -41,7 +41,8 @@ struct SavedHeader: View {
     }
 }
 
-/// Above the Auth list: what it holds, and + → New Password… / New Secret… / New Authenticator….
+/// Above the Auth list: what it holds, and + → New Password… / New Secret… / New Wi-Fi Network… /
+/// New Authenticator….
 struct AuthHeader: View {
     let model: PanelViewModel
 
@@ -55,6 +56,7 @@ struct AuthHeader: View {
             Menu {
                 Button("New Password…") { model.beginNewPassword() }
                 Button("New Secret…") { model.beginNewSecret() }
+                Button("New Wi-Fi Network…") { model.beginNewWiFi() }
                 Button("New Authenticator…") { model.beginAddAuthenticator() }
                 Button("New Site…") { model.beginNewOrigin() }
                 Divider()
