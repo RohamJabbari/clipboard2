@@ -230,6 +230,43 @@ const passwordless = {
   },
 };
 
+// Share links (docs/features/sharing.md): a fresh key per share, the key only in the link's fragment.
+const base64url = (b: Buffer) => b.toString("base64url");
+const shareKey = fixed("share-key");
+const linkNonce = fixed("share-link-nonce", 12);
+const shareItem = (kind: "text" | "file", header: object, file?: Buffer) => {
+  const json = Buffer.from(JSON.stringify(header), "utf8");
+  const plaintext = file ? Buffer.concat([json, Buffer.from([0]), file]) : json;
+  const shareAad = `c2/share/v1/${kind}`;
+  return { kind, header: json.toString("utf8"), ...(file ? { file: b64(file) } : {}), aad: shareAad, plaintext: b64(plaintext), sealed: b64(aeadSeal(shareKey, plaintext, shareAad, linkNonce)) };
+};
+/** The Wi-Fi join string (docs/features/sharing.md → Join QR code), written independently of the apps. */
+const wifiString = (ssid: string, password: string, security: string, hidden: boolean) => {
+  const escape = (s: string) => s.replace(/[\\;,:"]/g, (c) => "\\" + c);
+  const type = security === "none" ? "nopass" : security === "WEP" ? "WEP" : "WPA";
+  return `WIFI:T:${type};S:${escape(ssid)};${type === "nopass" ? "" : `P:${escape(password)};`}${hidden ? "H:true;" : ""};`;
+};
+const share = {
+  key: b64(shareKey),
+  keyBase64url: base64url(shareKey),
+  nonce: b64(linkNonce),
+  link: { base: "https://origin.tail9bf9d6.ts.net/clipboard2", id: "AAECAwQFBgcICQoLDA0ODw", oneTime: true,
+    url: `https://origin.tail9bf9d6.ts.net/clipboard2/s/AAECAwQFBgcICQoLDA0ODw#k=${base64url(shareKey)}&o=1` },
+  items: [
+    shareItem("text", { v: 1, type: "text", text: "Meeting at 3 — Zimmer 4 ✓" }),
+    shareItem("text", { v: 1, type: "password", name: "GitHub", username: "me@example.com", password: "correct-horse", urls: ["github.com"] }),
+    shareItem("text", { v: 1, type: "wifi", name: "Home", ssid: "Home;Net", password: "p@ss:word", security: "WPA2", hidden: true, qr: "iVBORw0KGgo=" }),
+    shareItem("file", { v: 1, type: "image", name: "dot.png", mime: "image/png", size: 4 }, Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+  ],
+  wifi: [
+    { ssid: "Home", password: "secret123", security: "WPA2", hidden: false },
+    { ssid: "My;Net,\\Work", password: 'a:b"c', security: "WPA3", hidden: true },
+    { ssid: "Café Gäste", password: "", security: "none", hidden: false },
+    { ssid: "Old", password: "12345", security: "WEP", hidden: false },
+  ].map((v) => ({ ...v, qr: wifiString(v.ssid, v.password, v.security, v.hidden) })),
+};
+for (const v of share.items) aeadOpen(shareKey, Buffer.from(v.sealed, "base64"), v.aad);
+
 // Self-check every sealed value opens again.
 for (const v of aeadVectors) aeadOpen(Buffer.from(v.key, "base64"), Buffer.from(v.sealed, "base64"), v.aad);
 
@@ -248,6 +285,7 @@ const out = {
   groupName,
   invite,
   passwordless,
+  share,
 };
 
 const target = fileURLToPath(new URL("../../docs/sync/test-vectors.json", import.meta.url));
