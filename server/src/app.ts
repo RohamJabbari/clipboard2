@@ -14,6 +14,7 @@ import { RateLimiter, Semaphore } from "./rateLimit.js";
 import { localChanges, type ChangeFeed } from "./changes.js";
 import type { PushSender } from "./apns.js";
 import { PUSH_SOURCES, pushNotifier } from "./push.js";
+import { isPublicShareOpen, registerShares } from "./shares.js";
 import {
   burnScrypt,
   FAKE_KDF_ITERATIONS,
@@ -432,7 +433,10 @@ export function buildApp(deps: Deps): FastifyInstance {
   // Every successful write wakes the heads requests waiting for one (GET /v1/heads, `wait`).
   // The response is only sent once its transaction committed, so a woken request sees the write.
   app.addHook("onResponse", async (request, reply) => {
-    if (request.method !== "GET" && request.method !== "HEAD" && reply.statusCode < 400 && request.url.startsWith("/v1/")) changes.publish();
+    if (request.method === "GET" || request.method === "HEAD" || reply.statusCode >= 400 || !request.url.startsWith("/v1/")) return;
+    // Share links live outside the spaces: creating one changes nothing a device syncs.
+    if (/^\/v1\/shares(?:[/?]|$)/.test(request.url)) return;
+    changes.publish();
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -459,7 +463,8 @@ export function buildApp(deps: Deps): FastifyInstance {
   const isPublic = (path: string) => PUBLIC_ROUTES.has(path) || PUBLIC_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));
 
   app.addHook("onRequest", async (request) => {
-    if (!request.url.startsWith("/v1/") || isPublic(request.url.split("?")[0]!)) return;
+    const path = request.url.split("?")[0]!;
+    if (!request.url.startsWith("/v1/") || isPublic(path) || isPublicShareOpen(request.method, path)) return;
     const header = request.headers.authorization ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token) throw new ApiError(401, "unauthenticated", "Sign in first");
@@ -813,7 +818,7 @@ export function buildApp(deps: Deps): FastifyInstance {
         [uid],
       );
       paths.push(...unused.map((r) => blobPath(r.space_id, r.id)));
-      // Cascades to sessions, owned spaces (items, blobs, members, invites; authenticators included), their sign-up codes and memberships elsewhere.
+      // Cascades to sessions, owned spaces (items, blobs, members, invites; authenticators included), their sign-up codes, share links and memberships elsewhere.
       await db.query("DELETE FROM users WHERE uid = $1", [uid]);
       return paths;
     });
@@ -1908,6 +1913,8 @@ export function buildApp(deps: Deps): FastifyInstance {
     checkPassword: async (uid, key) => (await checkAuthKey(pool, { uid }, key)) !== null,
     schemas: { uuid, email, username, sealed, publicKey, authKey, inviteId },
   });
+
+  registerShares(app, { pool, limits, error: (status, code, message, extra) => new ApiError(status, code, message, extra), b64 });
 
   return app;
 }

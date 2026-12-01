@@ -1,0 +1,347 @@
+/* Clipboard2's look (iOS/Design/Theme.swift): grouped canvas, a card on it, system accent and
+   tints, radii 10 / 14 / 22, quiet motion. Phone first. */
+
+:root {
+  --canvas: #f2f2f7;
+  --card: #ffffff;
+  --field: rgba(0, 0, 0, 0.04);
+  --hairline: rgba(0, 0, 0, 0.08);
+  --text: #000000;
+  --muted: rgba(60, 60, 67, 0.6);
+  --accent: #007aff;
+  --on-accent: #ffffff;
+  --warning: #ff9500;
+  --danger: #ff3b30;
+  --radius-row: 10px;
+  --radius-card: 14px;
+  --radius-panel: 22px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #000000;
+    --card: #1c1c1e;
+    --field: rgba(255, 255, 255, 0.06);
+    --hairline: rgba(255, 255, 255, 0.1);
+    --text: #ffffff;
+    --muted: rgba(235, 235, 245, 0.6);
+    --accent: #0a84ff;
+    --warning: #ff9f0a;
+    --danger: #ff453a;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  background: var(--canvas);
+  color: var(--text);
+  font: 17px/1.45 -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.card {
+  width: 100%;
+  max-width: 480px;
+  padding: 24px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.06);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  /* The app icon's sky-to-indigo blue (Theme.brandGradient). */
+  background: linear-gradient(135deg, #6ec7fa, #2e7af5 55%, #3b54d9);
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 700;
+}
+
+h2 {
+  margin: 0 0 16px;
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* States and the item ease in; nothing moves with Reduce Motion. */
+.state,
+.item {
+  animation: appear 200ms ease-out;
+}
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 16px 0 8px;
+}
+
+.state .button {
+  margin-top: 16px;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--hairline);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--on-accent);
+  background: var(--muted);
+}
+
+.icon.warning {
+  background: var(--warning);
+}
+
+.icon.danger {
+  background: var(--danger);
+}
+
+.icon.neutral {
+  background: var(--accent);
+}
+
+/* MARK: Item */
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kind {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  background: var(--field);
+  border-radius: var(--radius-row);
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.value {
+  font-size: 19px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.value.secret {
+  font-family: var(--mono);
+  font-size: 18px;
+  word-break: break-all;
+}
+
+.text {
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+  background: var(--field);
+  border-radius: var(--radius-row);
+  font-size: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sites {
+  margin: 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.field .actions {
+  margin-top: 8px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  min-width: 96px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--radius-card);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  color: var(--accent);
+  background: var(--field);
+  transition:
+    filter 150ms ease-out,
+    transform 150ms ease-out;
+}
+
+.button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.actions .button {
+  flex: 1 1 0;
+}
+
+.button:hover {
+  filter: brightness(0.95);
+}
+
+.button:active {
+  transform: scale(0.98);
+}
+
+.button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.button.done {
+  color: var(--on-accent);
+  background: #34c759;
+}
+
+.preview {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin: 0 auto;
+  border-radius: var(--radius-card);
+}
+
+.qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.qr img {
+  width: 220px;
+  height: 220px;
+  padding: 12px;
+  background: #ffffff;
+  border-radius: var(--radius-card);
+  image-rendering: pixelated;
+}
+
+.footer {
+  max-width: 480px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state,
+  .item {
+    animation: none;
+  }
+
+  .spinner {
+    animation-duration: 2s;
+  }
+
+  .button {
+    transition: none;
+  }
+}

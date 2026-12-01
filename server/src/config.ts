@@ -55,6 +55,14 @@ export interface Limits {
   recoveryPickupDays: number;
   emailCodeMinutes: number;
   emailCodesPerHour: number;
+  /** Share links (docs/features/sharing.md): plaintext caps; the sealed bytes may add the AEAD overhead. */
+  shareTextBytes: number;
+  shareFileBytes: number;
+  /** Live (unexpired, unopened) shares per user, and their ciphertext in bytes. */
+  shareLinksPerUser: number;
+  shareBytesPerUser: number;
+  /** GET /v1/shares/:id needs no session, so it is limited per IP. */
+  shareOpensPerMinute: number;
 }
 
 export const limits = (): Limits => ({
@@ -98,6 +106,11 @@ export const limits = (): Limits => ({
   recoveryPickupDays: int("RECOVERY_PICKUP_DAYS", 7),
   emailCodeMinutes: int("EMAIL_CODE_MINUTES", 15),
   emailCodesPerHour: int("RATE_EMAIL_CODES_PER_HOUR", 5),
+  shareTextBytes: int("LIMIT_SHARE_TEXT_BYTES", 64 * 1024),
+  shareFileBytes: int("LIMIT_SHARE_FILE_BYTES", 10 * 1024 * 1024),
+  shareLinksPerUser: int("LIMIT_SHARE_LINKS_PER_USER", 100),
+  shareBytesPerUser: int("LIMIT_SHARE_BYTES_PER_USER", 50 * 1000 * 1000),
+  shareOpensPerMinute: int("RATE_SHARE_OPENS_PER_MINUTE", 30),
 });
 
 /** The Mac app's Google OAuth client ("Clipboard2 Mac", Desktop app): the `aud` of its ID tokens. */
