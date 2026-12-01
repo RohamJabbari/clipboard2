@@ -101,20 +101,23 @@ page's decryption and both apps' encryption are tested against it).
 
 | Request | Response |
 |---|---|
-| `POST /v1/shares` `{kind: "text", ciphertext, expiresIn?, oneTime?}` | `201 {id, expiresAt}`. `ciphertext` (base64) at most 64 KiB. |
+| `POST /v1/shares` `{kind: "text", ciphertext, expiresIn?, oneTime?}` | `201 {id, expiresAt}`. `ciphertext` (base64) of at most 64 KiB of plaintext (plus the 29 bytes AEAD adds). |
 | `POST /v1/shares/file?expiresIn=<ms>&oneTime=1` body: the sealed bytes, `Content-Type: application/octet-stream` | `201 {id, expiresAt}`. At most 10 MiB plus the AEAD overhead. |
 | `GET /v1/shares/:id` | **No session.** `200`, body: the sealed bytes (`application/octet-stream`), headers `X-Share-Kind: text\|file`, `X-Share-One-Time: 1\|0`, `X-Share-Expires-At: <ms>`. A one-time share's ciphertext is deleted in the same transaction. `410 {error: "opened"}` for a one-time share opened before, `410 {error: "expired"}` past its expiry, `404 not_found` for unknown or purged ids, `429 rate_limited`. |
 | `GET /s/:id` | The share page (HTML). `GET /s/share.css`, `/s/share.js`, `/s/share-crypto.js`: its assets. |
 
 - `expiresIn`: milliseconds, default 24 hours, at least 1 minute, at most 7 days (`400 invalid` outside).
 - `oneTime`: default `true`.
-- **Limits:** 100 live shares and 50 MB of live share ciphertext per user (`403 quota_exceeded`),
+- **Limits:** 100 live shares and 50 000 000 bytes of live share ciphertext per user (`403 quota_exceeded`),
   64 KiB text and 10 MiB files (`413 too_large`); opening: 30 per minute per IP (`429`); creating
   counts against the usual per-device request limit.
 - **Lifetime:** a share's ciphertext is dropped when it expires or (one-time) when opened; the row
   (id, owner, times) stays until 7 days after its expiry so the page can say "expired" or "already
   opened", then is purged. The server sweeps opportunistically, at most every 10 minutes per
   instance. Deleting an account deletes its shares.
+- **Storage:** the ciphertext is kept in Postgres (`shares`, migration 012), files included, so
+  share links need neither Cloud Storage nor the self-hosted disk storage, and the page only ever
+  talks to its own origin. `HEAD` is not answered, so nothing but a `GET` can use up a one-time link.
 - **What the server sees:** the owner, kind (`text` or `file`, not what the item is), size, times
   and whether it was opened. Never the key or the content.
 
