@@ -7,9 +7,6 @@ import Observation
 // The public suffix list, `AuthSource` and `IssuerDomains` are in Core/Auth/AuthSourcesCore.swift.
 
 nonisolated extension AuthSource {
-    /// The group Wi-Fi networks are listed under.
-    static let wifiGroup = "Wi-Fi"
-
     /// A password's or secret's source: its first site's domain. Nil: "No website".
     static func of(_ ref: SecretRef, list: PublicSuffixList = .shared) -> AuthSource? {
         // Wi-Fi networks have no site: they're listed together.

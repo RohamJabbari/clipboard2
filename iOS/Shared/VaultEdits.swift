@@ -128,8 +128,8 @@ nonisolated extension VaultState {
 
 // MARK: - Drafts
 
-/// The login or secret editor's fields (the Mac's secret editor): a login has a username, both
-/// may have sites and notes.
+/// The login, secret or Wi-Fi editor's fields (the Mac's secret editor): a login has a username,
+/// both may have sites and notes; a Wi-Fi network has its name, security and hidden flag.
 nonisolated struct SecretDraft: Equatable, Sendable {
     var name = ""
     var username = ""
@@ -138,11 +138,22 @@ nonisolated struct SecretDraft: Equatable, Sendable {
     var sites = ""
     var notes = ""
     var isLogin = true
+    /// A Wi-Fi network (docs/features/sharing.md): `value` is its password.
+    var isWiFi = false
+    var ssid = ""
+    var security = WiFiSecurity.wpa2
+    var hidden = false
 
     init(isLogin: Bool = true, site: String? = nil) {
         self.isLogin = isLogin
         sites = site ?? ""
         name = site ?? ""
+    }
+
+    static func newWiFi() -> SecretDraft {
+        var draft = SecretDraft(isLogin: false)
+        draft.isWiFi = true
+        return draft
     }
 
     init(_ secret: SecretPayload) {
@@ -152,6 +163,12 @@ nonisolated struct SecretDraft: Equatable, Sendable {
         sites = (secret.urls ?? []).joined(separator: ", ")
         notes = secret.notes ?? ""
         isLogin = secret.username != nil
+        if let wifi = secret.wifi {
+            isWiFi = true
+            ssid = wifi.ssid
+            security = wifi.security
+            hidden = wifi.isHidden
+        }
     }
 
     var siteList: [String] {
@@ -161,6 +178,10 @@ nonisolated struct SecretDraft: Equatable, Sendable {
 
     /// Why it can't be saved yet; nil when it can.
     var problem: String? {
+        if isWiFi {
+            if ssid.isEmpty { return "Enter the network name." }
+            return security.needsPassword && value.isEmpty ? "Enter the password." : nil
+        }
         if value.isEmpty { return isLogin ? "Enter the password." : "Enter the secret." }
         if isLogin && username.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the username." }
         if !isLogin && name.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter a name." }
@@ -170,6 +191,12 @@ nonisolated struct SecretDraft: Equatable, Sendable {
     /// The payload to store: what the fields say, on top of what the item had (its folder,
     /// origin and creation time stay).
     func payload(updating existing: SecretPayload?, now: Date = .now) -> SecretPayload {
+        if isWiFi {
+            let title = name.trimmingCharacters(in: .whitespaces)
+            return SecretPayload(name: title.isEmpty ? ssid : title, value: security.needsPassword ? value : "",
+                                 createdAt: existing?.createdAt ?? now.syncMillis, folder: existing?.folder, notes: notes,
+                                 origin: existing?.origin, wifi: WiFiInfo(ssid: ssid, security: security, hidden: hidden))
+        }
         let user = isLogin ? username : ""
         let fallbackName = AuthSource.domains(ofSites: siteList).first ?? user
         let title = name.trimmingCharacters(in: .whitespaces)

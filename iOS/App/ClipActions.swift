@@ -6,7 +6,7 @@ import SwiftUI
 
 /// One thing to do with clips.
 enum ClipCommand: Hashable, Identifiable {
-    case copy, share, send, save, unsave, delete, select, retry
+    case copy, share, shareLink, send, save, unsave, delete, select, retry
 
     var id: Self { self }
 
@@ -14,6 +14,7 @@ enum ClipCommand: Hashable, Identifiable {
         switch self {
         case .copy: "Copy"
         case .share: "Share…"
+        case .shareLink: "Share as QR…"
         case .send: "Send to…"
         case .save: "Save to…"
         case .unsave: "Remove from Saved"
@@ -27,6 +28,7 @@ enum ClipCommand: Hashable, Identifiable {
     var shortTitle: String {
         switch self {
         case .share: "Share"
+        case .shareLink: "QR"
         case .send: "Send"
         case .save: "Save"
         case .unsave: "Unsave"
@@ -39,6 +41,7 @@ enum ClipCommand: Hashable, Identifiable {
         switch self {
         case .copy: "doc.on.doc"
         case .share: "square.and.arrow.up"
+        case .shareLink: "qrcode"
         case .send: "paperplane"
         case .save: "bookmark"
         case .unsave: "bookmark.slash"
@@ -51,7 +54,7 @@ enum ClipCommand: Hashable, Identifiable {
     var tint: Color {
         switch self {
         case .copy, .select, .retry: Theme.accent
-        case .share: Theme.Tint.link
+        case .share, .shareLink: Theme.Tint.link
         case .send: Theme.Tint.group
         case .save: Theme.Tint.saved
         case .unsave: Theme.Tint.warning
@@ -59,11 +62,13 @@ enum ClipCommand: Hashable, Identifiable {
         }
     }
 
-    /// The commands for a clip's menu, in order. Sending needs a live session.
+    /// The commands for a clip's menu, in order. Sending and share links (text and images) need a
+    /// live session.
     static func all(for clip: MobileClip, canSend: Bool, canSelect: Bool, failed: Bool) -> [ClipCommand] {
         var commands: [ClipCommand] = []
         if failed { commands.append(.retry) }
         commands += [.copy, .share]
+        if canSend && clip.kind != .file { commands.append(.shareLink) }
         if canSend { commands.append(.send) }
         commands.append(.save)
         if clip.isSaved { commands.append(.unsave) }
@@ -199,10 +204,11 @@ private struct ClipCommandsModifier: ViewModifier {
     @State private var confirmingDelete = false
 
     private enum Sheet: Identifiable {
-        case share([Any]), send, save
+        case share([Any]), shareLink(ShareLinkDraft), send, save
         var id: String {
             switch self {
             case .share: "share"
+            case .shareLink: "shareLink"
             case .send: "send"
             case .save: "save"
             }
@@ -219,6 +225,7 @@ private struct ClipCommandsModifier: ViewModifier {
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .share(let items): ShareSheet(items: items).presentationDetents([.medium, .large]).ignoresSafeArea()
+                case .shareLink(let draft): ShareLinkSheet(draft: draft)
                 case .send:
                     SendSheet(title: ClipSummary.title(clips), badge: ClipSummary.badge(clips), targets: model.sendTargets) {
                         await model.send(clips, to: $0)
@@ -248,6 +255,8 @@ private struct ClipCommandsModifier: ViewModifier {
                     model.warn("Couldn't share: \(error.localizedDescription)")
                 }
             }
+        case .shareLink:
+            Task { if let first = clips.first, let draft = await model.shareDraft(for: first) { sheet = .shareLink(draft) } }
         case .send: sheet = .send
         case .save: sheet = .save
         case .unsave: clips.forEach(model.unsave)

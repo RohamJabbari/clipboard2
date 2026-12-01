@@ -104,6 +104,9 @@ nonisolated enum AuthSource: Hashable, Sendable, Comparable {
         return nil
     }
 
+    /// The group Wi-Fi networks are listed under: they have no site.
+    static let wifiGroup = "Wi-Fi"
+
     static func < (lhs: AuthSource, rhs: AuthSource) -> Bool {
         lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }

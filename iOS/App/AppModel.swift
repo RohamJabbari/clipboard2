@@ -955,6 +955,52 @@ final class AppModel {
         changed()
     }
 
+    // MARK: Share links (docs/features/sharing.md)
+
+    /// Sealed on this phone; only the ciphertext goes to the server, the key stays in the link.
+    func makeShareLink(_ item: ShareItem, expiry: ShareExpiry, oneTime: Bool) async throws -> MadeShare {
+        guard let sync, session?.expired == false else { throw SyncAPIError.server(status: 401, code: "unauthenticated", message: "", retryAfter: nil) }
+        return try await ShareLinkMaker(api: sync.api).make(item, expiry: expiry, oneTime: oneTime)
+    }
+
+    /// Share as QR on a copy: its text, or its image (downloaded if needed, at most 10 MB).
+    func shareDraft(for clip: MobileClip) async -> ShareLinkDraft? {
+        let title = clip.payload.label ?? (clip.kind == .image ? "Image" : "Text")
+        switch clip.kind {
+        case .text, .richText:
+            return ShareLinkDraft(item: .text(clip.payload.text ?? ""), title: title)
+        case .image:
+            do {
+                let url = try await imageFile(of: clip)
+                let data = try Data(contentsOf: url)
+                guard data.count <= ShareCrypto.maxFileBytes - 4096 else {
+                    warn("Images up to 10 MB can be shared")
+                    return nil
+                }
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/png"
+                return ShareLinkDraft(item: .image(name: url.lastPathComponent, mime: mime, data: data), title: title)
+            } catch {
+                warn("Couldn't load the image")
+                return nil
+            }
+        case .file:
+            return nil
+        }
+    }
+
+    /// Share link on a login, secret or Wi-Fi network (Auth is unlocked: nothing more is asked).
+    func shareDraft(for secret: MobileSecret) -> ShareLinkDraft {
+        let p = secret.payload
+        let item: ShareItem = if let wifi = p.wifi {
+            .wifi(name: p.name, network: wifi, password: p.value)
+        } else if p.username != nil || !(p.urls ?? []).isEmpty {
+            .password(name: p.name, username: p.username, password: p.value, urls: p.urls ?? [], notes: p.notes)
+        } else {
+            .secret(name: p.name, value: p.value)
+        }
+        return ShareLinkDraft(item: item, title: p.name)
+    }
+
     /// The image, thumbnail or files a copy of the clip needs, downloaded if they aren't here.
     private func sources(of clip: MobileClip) async throws -> ClipSources {
         switch clip.kind {

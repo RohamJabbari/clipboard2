@@ -261,5 +261,8 @@ struct SelectionTests {
         let commands = ClipCommand.all(for: clip, canSend: true, canSelect: true, failed: true)
         #expect(commands.first == .retry && commands.contains(.select) && commands.last == .delete)
         #expect(!ClipCommand.all(for: clip, canSend: false, canSelect: false, failed: false).contains(.select))
+        // Share as QR: text and images, with a session.
+        #expect(commands.contains(.shareLink))
+        #expect(!ClipCommand.all(for: clip, canSend: false, canSelect: false, failed: false).contains(.shareLink))
     }
 }

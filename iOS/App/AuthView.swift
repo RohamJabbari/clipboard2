@@ -51,6 +51,7 @@ enum AuthEntry: Identifiable {
         switch self {
         case .secret(let s):
             if let origin = s.payload.origin.flatMap({ origins[$0] }) { return Self.source(of: origin) }
+            if s.payload.wifi != nil { return .issuer(AuthSource.wifiGroup) }
             return AuthSource.domains(ofSites: s.payload.urls ?? []).first.map(AuthSource.domain)
         case .otp(let o):
             if let origin = o.payload.origin.flatMap({ origins[$0] }) { return Self.source(of: origin) }
@@ -85,7 +86,7 @@ enum AuthEntry: Identifiable {
     func matches(_ query: String, source: AuthSource?) -> Bool {
         guard !query.isEmpty else { return true }
         let fields: [String?] = switch self {
-        case .secret(let s): [s.payload.name, s.payload.username] + (s.payload.urls ?? []).map(Optional.some)
+        case .secret(let s): [s.payload.name, s.payload.username, s.payload.wifi?.ssid] + (s.payload.urls ?? []).map(Optional.some)
         case .otp(let o): [o.payload.issuer, o.payload.account]
         case .shared(let s): [s.batch.issuer, s.batch.account, s.ownerName]
         case .code(let c): [c.sender, c.domain]
@@ -306,6 +307,9 @@ private struct AddMenu: View {
             Menu {
                 Button("New login", systemImage: "person.badge.key") { editor = .newLogin(site: source?.domain, spaceId: spaceId) }
                 Button("New secret", systemImage: "key") { editor = .newSecret(site: source?.domain, spaceId: spaceId) }
+                if source == nil || source?.name == AuthSource.wifiGroup {
+                    Button("New Wi-Fi network", systemImage: "wifi") { editor = .newWiFi(spaceId: spaceId) }
+                }
                 if isMine {
                     Button("New authenticator", systemImage: "lock.shield") { editor = .newAuthenticator(site: source?.domain) }
                     if let source {
@@ -385,10 +389,13 @@ struct AuthRow: View {
     @State private var assignSite = ""
     @State private var confirmingDelete = false
     @State private var sending = false
+    @State private var sharing: ShareLinkDraft?
+    @State private var showingNetwork = false
 
     var body: some View {
         switch entry {
-        case .secret(let secret): secretRow(secret)
+        case .secret(let secret):
+            if let network = secret.payload.wifi { wifiRow(secret, network: network) } else { secretRow(secret) }
         case .otp(let otp): otpRow(otp)
         case .shared(let shared): sharedRow(shared)
         case .code(let code): codeRow(code)
@@ -487,26 +494,64 @@ struct AuthRow: View {
                 if let site = p.urls?.first, let url = URL(string: site.contains("://") ? site : "https://" + site) {
                     Link(destination: url) { Label("Open \(source?.name ?? site)", systemImage: "safari") }
                 }
-                if !model.secretTargets.isEmpty {
-                    Button("Send to group…", systemImage: "paperplane") { sending = true }
-                }
-                if editable {
-                    Button("Edit…", systemImage: "pencil") { edit(secret) }
-                    Divider()
-                    Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-                }
+                sharedMenuItems(secret, editable: editable)
             }
         }
-        .sheet(isPresented: $sending) {
-            SendSheet(title: p.username ?? p.name, badge: .secret, targets: model.secretTargets) { model.send([secret], to: $0) }
+        .secretSheets(model, secret: secret, title: p.username ?? p.name, kind: secret.isLogin ? "login" : "secret",
+                      sending: $sending, sharing: $sharing, deleting: $confirmingDelete)
+    }
+
+    /// Share link, Send to group, Edit and Delete: the same on every kind of secret.
+    @ViewBuilder private func sharedMenuItems(_ secret: MobileSecret, editable: Bool) -> some View {
+        if model.isSignedIn {
+            Button("Share link…", systemImage: "link") { sharing = model.shareDraft(for: secret) }
         }
-        .confirmDelete($confirmingDelete, title: "Delete this \(secret.isLogin ? "login" : "secret")?",
-                       message: secret.spaceId == model.personalSpaceId
-                           ? "It's deleted on your other devices too."
-                           : "It's deleted from the group for everyone in it.") {
-            model.deleteSecret(secret)
+        if !model.secretTargets.isEmpty {
+            Button("Send to group…", systemImage: "paperplane") { sending = true }
+        }
+        if editable {
+            Button("Edit…", systemImage: "pencil") { edit(secret) }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
         }
     }
+
+    // MARK: Wi-Fi networks
+
+    /// A tap shows the join QR code; the password copies from the menu.
+    private func wifiRow(_ secret: MobileSecret, network: WiFiInfo) -> some View {
+        let editable = model.canEdit(spaceId: secret.spaceId, author: secret.record.authorUid)
+        return row(badge: .symbol("wifi", Theme.Tint.link), title: secret.payload.name,
+                   accessibility: "Wi-Fi network \(network.ssid)", hint: "Shows its QR code",
+                   action: { showingNetwork = true }) {
+            if secret.payload.name != network.ssid { Text(network.ssid); Text("·") }
+            Text(network.security.title)
+        } trailing: {
+            Image(systemName: "qrcode")
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
+        }
+        .editSwipes(editable: editable && !selecting, edit: { edit(secret) }, delete: { confirmingDelete = true })
+        .contextMenu {
+            menuItems {
+                Button("Show QR code", systemImage: "qrcode") { showingNetwork = true }
+                if network.security.needsPassword {
+                    Button("Copy password", systemImage: "key") {
+                        model.copySensitive(secret.payload.value, label: "Password copied")
+                    }
+                }
+                Button("Copy network name", systemImage: "wifi") {
+                    UIPasteboard.general.string = network.ssid
+                    model.show("Copied")
+                }
+                sharedMenuItems(secret, editable: editable)
+            }
+        }
+        .sheet(isPresented: $showingNetwork) { WiFiSheet(secret: secret, network: network) }
+        .secretSheets(model, secret: secret, title: secret.payload.name, kind: "Wi-Fi network",
+                      sending: $sending, sharing: $sharing, deleting: $confirmingDelete)
+    }
+
 
     private func edit(_ secret: MobileSecret) {
         editor = .secret(secret, spaceId: secret.spaceId, draft: SecretDraft(secret.payload))
@@ -652,6 +697,21 @@ struct AuthRow: View {
 }
 
 private extension View {
+    /// The sheets every secret row has: Send to group, Share link, and the delete confirmation.
+    func secretSheets(_ model: AppModel, secret: MobileSecret, title: String, kind: String, sending: Binding<Bool>,
+                      sharing: Binding<ShareLinkDraft?>, deleting: Binding<Bool>) -> some View {
+        sheet(isPresented: sending) {
+            SendSheet(title: title, badge: .secret, targets: model.secretTargets) { model.send([secret], to: $0) }
+        }
+        .sheet(item: sharing) { ShareLinkSheet(draft: $0) }
+        .confirmDelete(deleting, title: "Delete this \(kind)?",
+                       message: secret.spaceId == model.personalSpaceId
+                           ? "It's deleted on your other devices too."
+                           : "It's deleted from the group for everyone in it.") {
+            model.deleteSecret(secret)
+        }
+    }
+
     /// Swipe right to edit, left to delete (asked first): for what this account may change.
     @ViewBuilder func editSwipes(editable: Bool, edit: @escaping () -> Void, delete: @escaping () -> Void) -> some View {
         if editable {
