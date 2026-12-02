@@ -183,7 +183,7 @@ public sealed partial class SettingsWindow
             Row("What sync stores, where, and your rights", Action("Privacy Notice", () => LegalWindow.Open(this, "Privacy Notice", Legal.PrivacyNotice)))));
     }
 
-    /// <summary>Shown above "Create Account".</summary>
+    /// <summary>Shown on the signed-out Sync page.</summary>
     private UIElement PrivacyNoticeLink()
     {
         var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };

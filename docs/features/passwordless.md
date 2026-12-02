@@ -1,7 +1,10 @@
 # Passwordless accounts (1.13)
 
-Server, Mac and iOS (docs/features/ios.md → Passwordless; recovery setup is Mac only). Windows keeps using password accounts unchanged; nothing here breaks it (see
-[Existing password accounts](#existing-password-accounts)). Wire details live in
+Server, Mac and iOS (docs/features/ios.md → Passwordless; recovery setup is Mac only). Since Sign in
+with Origin ([`origin-identity.md`](origin-identity.md)) every account is passwordless: **Origin says
+who someone is**, and this design decides how a device gets the account key. Where this file says
+"email or username", Origin's sign-in now names the account. Windows can't sign in yet (see
+`origin-identity.md` → Windows). Wire details live in
 [`docs/sync/PROTOCOL.md`](../sync/PROTOCOL.md) → *Passwordless*; this file is the design and the
 reasoning behind it.
 
@@ -25,7 +28,7 @@ reasoning behind it.
 |---|---|
 | Sign up | Email + username, invite-only as today. The first device generates `AK`, `idPriv`, the personal space, and a **device key**; its session is trusted indefinitely. |
 | Email verification | **Continue with Google** (ID token checked server-side: RS256 signature against Google's JWKS, `iss`, `aud` = the Mac OAuth client id, `exp`, `iat` ≤ 10 min old, `email_verified`, single use). Emailed codes are built but behind `FEATURE_EMAIL_CODES` (off: no mail sending yet). |
-| Unverified vs verified | An unverified address can be claimed later by a verified one; the verified claim wins and the unverified account is told to change its email. Password login still finds it by its old address (so Windows users are never locked out by someone else's claim). |
+| Unverified vs verified | An unverified address can be claimed later by a verified one; the verified claim wins and the unverified account is told to change its email. Emails don't sign anyone in (Origin does). |
 | Email storage | `email_index = HMAC-SHA256(indexKey, email)` (unique, lookups) and `email_enc = AES-256-GCM(encKey, email)` (for sending mail later). Both keys are HKDF'd from `SERVER_SECRET` (Secret Manager → env). Existing rows are migrated at startup. |
 | Gmail | The same Google consent optionally asks for `gmail.readonly` (incremental auth, `include_granted_scopes=true`; Google shows a checkbox per scope). Granted → the Gmail account is added to email codes. Declined → nothing else happens. |
 | New device | Identifier (email or username) → new device makes a P-256 key pair and a request → all signed-in devices of the account see it on their next heads poll → the approver picks the matching number out of 3 (button disabled for 3 s) → the approver wraps `AK` to the new device's public key. |
@@ -37,7 +40,7 @@ reasoning behind it.
 | Changing a window | Any device can shorten any device's window. Only the device itself can lengthen its own (indefinitely again needs the phrase). |
 | Recovery | Optional, chosen in onboarding or Settings: **1 contact** (`AK = s₁ ⊕ s_server`), **2 contacts** (`AK = s₁ ⊕ s₂ ⊕ s_server`), or **recovery code by email** (behind the same off flag). Waiting period **72 h** from the start of a recovery, during which every device of the account sees it and can cancel. |
 | No recovery, one device | Settings shows a persistent inline warning. |
-| Password accounts | Keep working. A Mac signed in with a password can **Switch to passwordless**: the session becomes a device session (indefinite). The password is kept as a fallback by default (Windows needs it); it is retired only when the user confirms *and* no other password session is signed in. |
+| Password accounts | Gone with Sign in with Origin. A device still signed in with a password moves with **Continue with Origin**, without the password; the password is retired (see `origin-identity.md`). |
 | UI | Inline only: no sheets, alerts or confirmation dialogs in any new flow. |
 
 ## Cryptography
@@ -85,24 +88,26 @@ contact shares stop combining to `AK`.
 ## Flows
 
 ### Sign up (passwordless)
-1. Invite code (as today), email **or** Continue with Google, username (required).
+1. Sign in with Origin finds no account; then invite code (as today) and username (required; Origin's
+   is suggested). The email is Origin's verified one.
 2. The Mac generates `uid`, `AK`, `idPriv`, personal space key, and the device key. `wrappedPrivateKey`
    and the personal space key are wrapped as today; **no `wrappedAccountKey` and no KDF**.
-3. `POST /v1/auth/passwordless/signup`. The session is a device session with window indefinitely.
+3. `POST /v1/auth/passwordless/signup` with the Origin access token. The session is a device session
+   with window indefinitely.
 4. Onboarding continues with the Recovery section shown inline.
 
 ### Continue with Google
-`OAuthSignIn` runs the existing PKCE loopback flow with `openid email` plus, optionally,
-`gmail.readonly`, `include_granted_scopes=true`, `access_type=offline`, `prompt=consent`. The token
-response's `scope` says what was granted. The `id_token` goes to the server (signup, or
-`PUT /v1/account/email` to verify an existing account). If Gmail was granted, the access/refresh
+Verifies a changed email (no longer a way to sign up). `OAuthSignIn` runs the existing PKCE loopback
+flow with `openid email` plus, optionally, `gmail.readonly`, `include_granted_scopes=true`,
+`access_type=offline`, `prompt=consent`. The token response's `scope` says what was granted. The
+`id_token` goes to `PUT /v1/account/email`. If Gmail was granted, the access/refresh
 tokens become an email-codes account exactly as if added in Settings → Email Codes.
 
 ### Sign in on a new device
-1. Enter email or username, choose the session window (Indefinitely shows the risk text inline and
-   the phrase field).
-2. `POST /v1/auth/device-requests` → `{requestId, secret, expiresAt}`. Unknown identifiers get an
-   identical answer whose request never gets approved, so this can't find accounts.
+1. Choose the session window (Indefinitely shows the risk text inline and the phrase field), then
+   Sign in with Origin.
+2. `POST /v1/auth/origin` with the Origin access token → `{status: "pending", requestId, secret,
+   expiresAt}` for the Origin account's Clipboard2 account.
 3. The new device shows its number big, the window, and a countdown; it polls
    `POST /v1/auth/device-requests/:id/poll` every 2 s.
 4. Signed-in devices see `security` move in `GET /v1/heads`, fetch `GET /v1/device-requests`, and
@@ -149,17 +154,11 @@ the waiting period, and that we will never ask for that code. Off until mail sen
 **Warning:** with no active recovery and exactly one device, Settings shows a persistent inline
 warning ("If you lose this Mac, your synced data is gone.").
 
-### Existing password accounts
-- Login, prelogin, password change and Windows are untouched. Mac password logins now also send
-  `platform: "macos"`.
-- **Switch to passwordless** (Mac, signed in with a password): `POST /v1/account/passwordless
-  {authKey, devicePublicKey, retirePassword}`. The current session becomes a device session,
-  indefinitely. `retirePassword: true` deletes the password verifier, KDF and `wrappedAccountKey`, and
-  is refused (`409 password_devices`) while another password session is signed in. Decision: keep the
-  password as a fallback by default until Windows supports device approval; the toggle says Windows
-  needs it.
-- Accounts whose password was retired can't log in with a password (`invalid_credentials` after the
-  same scrypt work, like an unknown email).
+### Accounts from before Origin
+Password login, prelogin, password change and `POST /v1/account/passwordless` answer
+`410 origin_required`. A device still signed in with a password moves with Continue with Origin
+(`POST /v1/account/origin` with its new device key, no password), which retires the password.
+Details: `origin-identity.md` → Moving accounts from before Origin.
 
 ### Deleting a passwordless account
 `DELETE /v1/account {"confirm": "<username>"}` from a device session. Settings asks for the username
@@ -184,35 +183,20 @@ controls this Gmail address".
 | Rogue recovery contact(s) | A contact's share alone is useless; with 2 contacts both are needed; the server share is released only after 72 h during which every device is told and can cancel. | A user who lost every device *and* ignores everything for 72 h. |
 | Lost or stolen device | Session windows; revoke from any other device (`401` → the device wipes itself); indefinitely needs the typed acknowledgement. | Data already decrypted on a stolen unlocked device can't be recalled; an indefinite session keeps working until revoked; anyone at the unlocked Mac can approve new devices or delete the account. |
 | Stale device after expiry | Hard server expiry plus client-side wipe at the same instant. | A device offline at expiry wipes when it next runs or polls; until then its local copy stays (as with any offline device). |
-| Account enumeration | Device requests, recovery starts and prelogin answer the same for unknown identifiers. | Timing differences of a few ms. Signup still reveals a taken username (as before). |
+| Account enumeration | Requests and recoveries start only from an Origin sign-in, for that person's own account. | Signup still reveals a taken username (as before). |
 | Google ID token replay | `aud` must be our client id, `iat` ≤ 10 min, each token accepted once. | A token stolen within its first 10 minutes can verify that address once. |
 | Unverified email squatting | A verified claim takes the address over; the squatter is told to change it. Password login still works for the squatter by its old address. | None of note: emails are not used to unlock anything. |
 | Spoofed location headers | Only trusted when `GEO_HEADERS=1` (set only behind a load balancer that overwrites them). | Location is approximate and only advisory. |
 
-## Testing against a server
+## Testing
 
-The flows have fake-server tests on the Mac, and live tests on both platforms that run against a
-real server with throwaway accounts (`zz-` usernames). They're off unless `C2_LIVE_CONFIG` names a
-JSON file (`{"base", "codes": [sign-up codes], "accounts": {"a"|"b"|"c": {email, username, password}}}`),
-passed to xcodebuild as `TEST_RUNNER_C2_LIVE_CONFIG`. Phases run one at a time with
-`-only-testing:Clipboard2Tests/LiveServerTests/<phase>()` and `-only-testing:"Clipboard2 iOS Tests/LiveServerTests/<phase>()"`:
-
-| Phase | Mac | iPhone |
-|---|---|---|
-| 0 | create a, b, c; c and b become contacts; c makes b its recovery contact | b accepts the invitation (`phase2VouchingAccepted`) |
-| 1 | Mac approves Mac (wrong number closes the request, right one signs in with the same key, data syncs) | |
-| 2 | | iPhone approves iPhone (the same checks, a one-hour device session) |
-| 3 (together) | approves the iPhone's request, waits for its own second Mac | approves the Mac's request, waits for its own new iPhone |
-| 4 (together) | c's Mac sees the recovery, once vouched for, and cancels it | a new iPhone starts c's recovery, b's iPhone vouches, c's iPhone is told, the cancel arrives |
-| 5a/5b (together, `RECOVERY_WAIT_HOURS=0`) | b vouches / c recovers on a new Mac | c recovers on a new iPhone / b vouches |
-| 9 | deletes a, b and c | |
-
-Phase 5 needs a server without the 72-hour wait, so it runs against a local one. Mind the limits:
-5 device requests per account per 10 minutes, and a cancelled recovery pauses new ones for 24 h.
+The flows have fake-server tests on the Mac (the fake's Origin tokens are `origin:<email>`) and on
+the iPhone. The live-server tests went with password accounts: against a real server they would need
+Origin test accounts and their tokens; they're to be rebuilt on those.
 
 ## Out of scope (now)
-- Windows support for device approval, passwordless sign-up and recovery.
-- Setting up recovery contacts and passwordless sign-up on iOS (the iPhone signs in, approves, vouches and recovers).
+- Windows (`origin-identity.md` → Windows).
+- Setting up recovery contacts on iOS (the iPhone signs in, signs up, approves, vouches and recovers).
 - Mail sending (codes and the email recovery method stay behind `FEATURE_EMAIL_CODES`).
 - Push notifications; approvals arrive with the heads poll (2–10 s).
 - Rotating `AK` after recovery or after revoking a device (revocation is enforced by the server, as for

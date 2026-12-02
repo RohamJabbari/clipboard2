@@ -825,20 +825,10 @@ public sealed partial class SettingsWindow : Window
 
     // MARK: Sync
 
-    // Form state survives page rebuilds (the page rebuilds on every account change).
-    private string _syncEmail = "";
-    private string _syncUsername = "";
-    private string _syncPassword = "";
-    private string _syncConfirm = "";
-    private string _syncInvite = "";
-    private bool _syncCreating;
-    private bool _syncUnderstood;
-
     private UIElement BuildSync()
     {
         var page = Page();
         var sync = _services.Sync;
-        if (sync.Email is { Length: > 0 } known && _syncEmail.Length == 0) _syncEmail = known;
         page.Children.Add(Header("Sync"));
 
         if (sync.Status is { } status) page.Children.Add(Card(Fluent.Label(status, 13, sync.IsBusy ? Fluent.Secondary : Fluent.Accent, wrap: true)));
@@ -847,8 +837,8 @@ public sealed partial class SettingsWindow : Window
 
         switch (sync.Phase)
         {
-            case SyncPhase.SignedOut: BuildSyncSignedOut(page, sync); break;
-            case SyncPhase.NeedsSignIn: BuildSyncSignIn(page, sync, again: true); break;
+            case SyncPhase.SignedOut: BuildSyncSignedOut(page); break;
+            case SyncPhase.NeedsSignIn: BuildSyncSessionEnded(page); break;
             default: BuildSyncSignedIn(page, sync); break;
         }
 
@@ -867,107 +857,37 @@ public sealed partial class SettingsWindow : Window
 
     private const string WhatSyncs =
         "End-to-end encrypted: your history (newest 200 items), images, pinned items, snippets and secrets are encrypted on this PC before upload. " +
-        "Your password never leaves this PC. The server only sees your email, sizes and timestamps — never your content, snippet names, secret values or group names.";
+        "The server only sees your account, sizes and timestamps — never your content, snippet names, secret values or group names.";
 
-    private void SyncCredentialFields(List<UIElement> rows, bool emailEditable = true, bool withUsername = false)
-    {
-        var email = new TextBox { Text = _syncEmail, MinWidth = 280, IsReadOnly = !emailEditable };
-        email.TextChanged += (_, _) => _syncEmail = email.Text;
-        var password = new PasswordBox { MinWidth = 280, Password = _syncPassword };
-        password.PasswordChanged += (_, _) => _syncPassword = password.Password;
-        rows.Add(Row("Email", email));
-        if (withUsername)
-        {
-            var username = new TextBox { Text = _syncUsername, MinWidth = 280, MaxLength = 64 };
-            username.TextChanged += (_, _) => _syncUsername = username.Text;
-            rows.Add(Row("Username", username));
-        }
-        rows.Add(Row("Password", password));
-    }
+    /// <summary>
+    /// Clipboard2 signs in only with Origin now (docs/features/origin-identity.md). This Windows version
+    /// can't yet: it has no device key or approval. Password sign-in is gone (the server refuses it).
+    /// </summary>
+    private const string OriginOnly =
+        "Clipboard2 now signs in with Origin, and your devices hand each other the keys to your data. " +
+        "This version of Clipboard2 for Windows can't sign in that way yet; an update will. Until then, use Sync on a Mac or iPhone.";
 
-    private void ClearSyncPasswords()
-    {
-        _syncPassword = "";
-        _syncConfirm = "";
-        _syncUnderstood = false;
-    }
-
-    private void BuildSyncSignedOut(StackPanel page, SyncAccount sync)
+    private void BuildSyncSignedOut(StackPanel page)
     {
         page.Children.Add(Card(Fluent.Label(WhatSyncs, 13, null, wrap: true)));
-        var modes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var (title, creating) in new[] { ("Sign in", false), ("Create account", true) })
-        {
-            var radio = new RadioButton { Content = title, IsChecked = _syncCreating == creating, GroupName = "syncmode", Margin = new Thickness(0, 0, 18, 0) };
-            radio.Checked += (_, _) => { _syncCreating = creating; RefreshTab("Sync"); };
-            modes.Children.Add(radio);
-        }
-        page.Children.Add(modes);
-        if (_syncCreating) BuildSyncCreate(page, sync); else BuildSyncSignIn(page, sync, again: false);
+        page.Children.Add(Card(Fluent.Label(OriginOnly, 13, Fluent.Accent, wrap: true)));
+        page.Children.Add(PrivacyNoticeLink());
     }
 
-    private void BuildSyncCreate(StackPanel page, SyncAccount sync)
+    /// <summary>A password session from before Origin ended. This PC keeps its local items; it can't sign in again yet.</summary>
+    private void BuildSyncSessionEnded(StackPanel page)
     {
-        var rows = new List<UIElement>();
-        var invite = new TextBox { Text = _syncInvite, MinWidth = 280, MaxLength = 64, FontFamily = new FontFamily("Cascadia Mono, Consolas") };
-        invite.TextChanged += (_, _) => _syncInvite = invite.Text;
-        rows.Add(Row("Invite code", invite));
-        SyncCredentialFields(rows, withUsername: true);
-        var confirm = new PasswordBox { MinWidth = 280, Password = _syncConfirm };
-        confirm.PasswordChanged += (_, _) => _syncConfirm = confirm.Password;
-        rows.Add(Row("Confirm password", confirm));
-        var warning = Fluent.Label("There is no password recovery. Your password is the only key to your synced data, and it never leaves your devices — " +
-            "nobody, including Clipboard2, can reset it. If you forget it, your synced data is lost for good. Write it down or keep it in a password manager.",
-            13, Brushes.OrangeRed, wrap: true);
-        warning.FontWeight = FontWeights.SemiBold;
-        rows.Add(warning);
-        var understood = new CheckBox { Content = "I understand: a forgotten password means my synced data is lost", IsChecked = _syncUnderstood };
-        understood.Checked += (_, _) => _syncUnderstood = true;
-        understood.Unchecked += (_, _) => _syncUnderstood = false;
-        rows.Add(understood);
-        rows.Add(PrivacyNoticeLink());
-        var create = Action("Create Account", async () =>
+        var rows = new List<UIElement>
         {
-            if (!_syncUnderstood) { MessageBox.Show(this, "Please confirm that you understand there's no password recovery.", "Create Account"); return; }
-            if (SyncAccount.UsernameProblem(SyncAccount.NormalizeUsername(_syncUsername)) is { } problem) { MessageBox.Show(this, problem, "Create Account"); return; }
-            if (await _services.Sync.CreateAccountAsync(_syncEmail, _syncUsername, _syncPassword, _syncConfirm, _syncInvite))
-            {
-                ClearSyncPasswords();
-                _syncInvite = "";
-            }
-        }, accent: true);
-        create.IsEnabled = !sync.IsBusy;
-        rows.Add(Row("", create));
-        page.Children.Add(Card([.. rows]));
-        page.Children.Add(Hint("Sync is invite-only. Enter the code someone gave you: an invite to Clipboard2, or to their group (you join it right away). " +
-            $"Use at least {SyncAccount.MinPasswordLength} characters — a passphrase of a few words is best. Your email is only your sign-in name; it isn't verified and gets no mail. " +
-            $"Your username is shown to people in your groups on the items you share. {SyncAccount.UsernameRule}"));
-    }
-
-    private void BuildSyncSignIn(StackPanel page, SyncAccount sync, bool again)
-    {
-        var rows = new List<UIElement>();
-        if (again)
-            rows.Add(Fluent.Label("Your session ended — it expired, or the password was changed on another device. Enter your password to keep syncing. " +
-                "Everything on this PC stays as it is.", 13, null, wrap: true));
-        SyncCredentialFields(rows, emailEditable: !again);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        if (again)
-            buttons.Children.Add(Action("Sign Out…", async () =>
+            Fluent.Label("Your sync session ended. Everything on this PC stays as it is. " + OriginOnly, 13, null, wrap: true),
+            Row("", Action("Sign Out…", async () =>
             {
                 if (MessageBox.Show(this, "Sign out of sync on this PC? Group items are removed from this PC; your personal history stays.",
                         "Sign Out", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
                     await _services.Sync.SignOutAsync();
-            }));
-        var signIn = Action(again ? "Continue" : "Sign In", async () =>
-        {
-            if (await _services.Sync.SignInAsync(_syncEmail, _syncPassword)) ClearSyncPasswords();
-        }, accent: true);
-        signIn.IsEnabled = !sync.IsBusy;
-        buttons.Children.Add(signIn);
-        rows.Add(Row("", buttons));
+            })),
+        };
         page.Children.Add(Card([.. rows]));
-        if (!again) page.Children.Add(Hint("Forgot your password? It can't be reset — that's what keeps your data private. You can delete the account from a device that's still signed in and start a new one."));
     }
 
     private static StackPanel Buttons(params Button[] buttons)
@@ -1100,27 +1020,15 @@ public sealed partial class SettingsWindow : Window
         // Account
         page.Children.Add(Header("Account"));
         page.Children.Add(Card(Row("", Buttons(
-            Action("Change Password…", async () =>
-            {
-                if (InputDialog.Ask("Change Password", "Current password:", secret: true) is not { Length: > 0 } current) return;
-                if (InputDialog.Ask("Change Password", $"New password (at least {SyncAccount.MinPasswordLength} characters). There's no recovery — don't lose it:", secret: true) is not { Length: > 0 } next) return;
-                if (InputDialog.Ask("Change Password", "New password again:", secret: true) is not { } confirm) return;
-                if (!await sync.ChangePasswordAsync(current, next, confirm) && sync.Error is { } e) MessageBox.Show(this, e, "Change Password");
-            }),
             Action("Sign Out…", async () =>
             {
-                if (MessageBox.Show(this, "Sign out of sync on this PC? Group items are removed from this PC; your personal history stays.",
+                if (MessageBox.Show(this, "Sign out of sync on this PC? Group items are removed from this PC; your personal history stays. " +
+                        "This version can't sign in again: Clipboard2 now signs in with Origin.",
                         "Sign Out", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
                     await sync.SignOutAsync();
-            }),
-            Action("Delete Account…", async () =>
-            {
-                if (MessageBox.Show(this, "Delete your sync account? Everything synced — your personal space and the groups you own — is deleted from the server for good. " +
-                        "Items on this PC stay.", "Delete Account", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
-                if (InputDialog.Ask("Delete Account", "Enter your password to confirm:", secret: true, okTitle: "Delete") is not { Length: > 0 } password) return;
-                if (!await sync.DeleteAccountAsync(password) && sync.Error is { } e) MessageBox.Show(this, e, "Delete Account");
             })))));
-        page.Children.Add(Hint("Changing your password keeps your synced data; other devices ask for the new one. Your keys are stored in Windows Credential Manager."));
+        page.Children.Add(Hint("Your keys are stored in Windows Credential Manager. Clipboard2 now signs in with Origin: move your account on a Mac or iPhone " +
+            "(Continue with Origin); this PC keeps syncing until its session ends. Delete the account from a Mac or iPhone."));
     }
 
     /// <summary>The username with a Change button, or a prominent "Set a username" for accounts made before usernames.</summary>
