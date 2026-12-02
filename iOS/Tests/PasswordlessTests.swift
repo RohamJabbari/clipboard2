@@ -11,7 +11,7 @@ struct PasswordlessIOSTests {
     let identity = SyncCrypto.newPrivateKey()
 
     func account() throws -> RemoteAccount {
-        RemoteAccount(uid: uid, email: "zz@example.com", kdf: nil, wrappedAccountKey: nil,
+        RemoteAccount(uid: uid, email: "zz@example.com", wrappedAccountKey: nil,
                       publicKey: try SyncCrypto.publicKey(of: identity),
                       wrappedPrivateKey: try SyncCrypto.seal(identity, key: accountKey, aad: SyncCrypto.AAD.privateKey(uid: uid)),
                       personalSpaceId: SyncCrypto.newID(), username: "zz")
@@ -160,14 +160,29 @@ struct PasswordlessIOSTests {
         #expect(throws: (any Error).self) { try MobileSession.make(remote, accountKey: SyncCrypto.randomBytes(32)) }
     }
 
-    @Test func identifiers() {
-        #expect(PasswordlessText.identifier("  Me@Example.COM ") == "me@example.com")
-        #expect(PasswordlessText.identifier(" Roham ") == "Roham")
+    @Test func platforms() {
         #expect(PasswordlessText.platform("ios") == "iPhone or iPad")
     }
 
-    @Test func passwordlessAccountsCantUseAPassword() throws {
-        let remote = RemoteSession(token: "t", expiresAt: nil, account: try account())
-        #expect(throws: SignInError.passwordless) { try PasswordSignIn.unlock(remote, wrapKey: SyncCrypto.randomBytes(32)) }
+    /// Sign in with Origin on an iPhone that kept its keys: the session token comes sealed to the
+    /// account's identity key, which only a device holding the account key can open.
+    @Test func aKeptSessionOpensTheSealedToken() throws {
+        let remoteAccount = try account()
+        let priv = identity
+        let sessionId = SyncCrypto.newID()
+        let sealed = try PasswordlessCrypto.wrap(Data("the-token".utf8), to: remoteAccount.publicKey,
+                                                 info: PasswordlessCrypto.originSessionInfo(sessionId: sessionId),
+                                                 aad: PasswordlessCrypto.originSessionAAD(uid: remoteAccount.uid, sessionId: sessionId))
+        let reply = OriginSignInReply(status: "signed_in", sessionId: sessionId, sealedToken: sealed, account: remoteAccount)
+        guard case .signedIn(let remote) = try OriginSignInOutcome.from(reply, identityPrivateKey: priv) else {
+            Issue.record("not signed in")
+            return
+        }
+        #expect(remote.token == "the-token")
+        // Another key (a device key alone) can't open it; and pending/no_account need no key.
+        #expect(throws: (any Error).self) { try OriginSignInOutcome.from(reply, identityPrivateKey: SyncCrypto.newPrivateKey()) }
+        #expect(throws: (any Error).self) { try OriginSignInOutcome.from(reply, identityPrivateKey: nil) }
+        let none = OriginSignInReply(status: "no_account", username: "roham")
+        #expect(try OriginSignInOutcome.from(none, identityPrivateKey: nil) == .noAccount(username: "roham"))
     }
 }

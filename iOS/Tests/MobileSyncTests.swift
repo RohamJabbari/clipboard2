@@ -108,24 +108,6 @@ struct MobileSyncTests {
         #expect(store.state.clips.isEmpty)
     }
 
-    @Test func passwordSignInUnlocksTheKeys() throws {
-        let wrapKey = SyncCrypto.randomBytes(32)
-        let ak = SyncCrypto.randomBytes(32)
-        let priv = SyncCrypto.newPrivateKey()
-        let uid = SyncCrypto.newID()
-        let account = RemoteAccount(uid: uid, email: "me@example.com", kdf: KDFParams(salt: SyncCrypto.randomBytes(16), iterations: 600_000),
-                                    wrappedAccountKey: try SyncCrypto.seal(ak, key: wrapKey, aad: SyncCrypto.AAD.accountKey(uid: uid)),
-                                    publicKey: try SyncCrypto.publicKey(of: priv),
-                                    wrappedPrivateKey: try SyncCrypto.seal(priv, key: ak, aad: SyncCrypto.AAD.privateKey(uid: uid)),
-                                    personalSpaceId: SyncCrypto.newID())
-        let unlocked = try PasswordSignIn.unlock(RemoteSession(token: "tok", expiresAt: nil, account: account), wrapKey: wrapKey)
-        #expect(unlocked.accountKey == ak)
-        #expect(unlocked.privateKey == priv)
-        #expect(throws: (any Error).self) {
-            try PasswordSignIn.unlock(RemoteSession(token: "tok", expiresAt: nil, account: account), wrapKey: SyncCrypto.randomBytes(32))
-        }
-    }
-
     @Test func spaceKeysArePinned() throws {
         let pub = try SyncCrypto.publicKey(of: session.privateKey)
         func space(_ key: Data) throws -> RemoteSpace {

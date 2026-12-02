@@ -114,7 +114,7 @@ struct RootView: View {
                 return
             }
             #endif
-            if !model.isSignedIn || model.needsPassword { showSignIn = true }
+            if !model.isSignedIn || model.needsSignIn { showSignIn = true }
         }
     }
 

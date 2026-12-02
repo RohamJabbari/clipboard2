@@ -110,12 +110,6 @@ nonisolated enum PasswordlessText {
         case nil: "Unknown device"
         }
     }
-
-    /// Email addresses are matched in lowercase; usernames as typed (trimmed).
-    static func identifier(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.contains("@") ? trimmed.lowercased() : trimmed
-    }
 }
 
 nonisolated extension PasswordlessCrypto {
