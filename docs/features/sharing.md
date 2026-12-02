@@ -17,8 +17,9 @@ the browser.
   the sharing picker on the Mac).
   - Auth items are **one-time** by default; copies aren't. A toggle changes it before the link is made.
   - Links expire after **24 hours** (1 hour, 24 hours or 7 days to choose).
-- **Auth lock:** opening Auth asks for Face ID / Touch ID / the device password once; showing,
-  copying and sharing inside it ask nothing more. Leaving the tab (another chip on the Mac, another
+- **Auth lock:** opening Auth asks for Face ID / Touch ID / the device password once; showing
+  and copying inside it ask nothing more. Making a share link of a password, secret or Wi-Fi network
+  always asks again, even inside Auth: the link hands the value to someone else. Leaving the tab (another chip on the Mac, another
   tab on iOS), closing the panel (unless "Leave Unlocked For…" is running) or sending the app to the
   background locks it again.
 - **iOS Join:** not offered. `NEHotspotConfiguration` needs the Hotspot Configuration entitlement
