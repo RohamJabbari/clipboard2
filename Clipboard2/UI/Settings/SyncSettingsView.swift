@@ -16,6 +16,8 @@ struct SyncSettingsView: View {
                     DeviceLoginWaitingSection(sync: sync, progress: progress)
                 } else if let progress = sync.recovery {
                     RecoveryWaitingSection(sync: sync, progress: progress)
+                } else if let signup = sync.originSignup {
+                    OriginCreateAccountSection(sync: sync, signup: signup)
                 } else {
                     SyncSignInSection(sync: sync)
                 }
@@ -26,9 +28,12 @@ struct SyncSettingsView: View {
                         Text(text).foregroundStyle(.secondary)
                     }
                 }
-            case .needsPassword(let email):
-                NeedsPasswordSection(sync: sync, email: email)
+            case .needsSignIn(let email):
+                ContinueWithOriginSection(sync: sync, email: email)
             case .signedIn(let email):
+                if sync.originLinked != true || !sync.isPasswordlessDevice {
+                    MoveToOriginSection(sync: sync)
+                }
                 SecurityAlertsSection(sync: sync)
                 SyncStatusSection(sync: sync, email: email)
                 SyncGroupsSection(sync: sync)
@@ -65,140 +70,35 @@ private struct SyncMessages: View {
     }
 }
 
-/// Shown before an account exists and whenever the user picks a password.
-private struct LostPasswordWarning: View {
-    var body: some View {
-        Label {
-            Text("Your password is the key to your synced data, which is encrypted on this Mac. **There's no password recovery: if you forget it, your synced data is lost.** Keep it in a password manager.")
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: "exclamationmark.lock.fill").foregroundStyle(.orange)
-        }
-        .font(.callout)
-    }
-}
-
 // MARK: - Signed out
 
+/// Sign in with Origin, or recover with contacts when no signed-in device is left.
 private struct SyncSignInSection: View {
     let sync: SyncAccount
-    private enum Mode: Hashable { case create, signIn, recover }
-    @State private var mode: Mode = .create
-    /// Password accounts are still there for Windows; passwordless is the default on the Mac.
-    @State private var usePassword = false
-    @State private var creating = true
-    @State private var email = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var confirm = ""
-    @State private var understood = false
-    @State private var inviteCode = ""
-
-    private static let minimumPasswordLength = 8
-
-    private var problem: String? {
-        let address = email.trimmingCharacters(in: .whitespaces)
-        if address.isEmpty || !address.contains("@") { return "Enter your email address." }
-        if password.isEmpty { return "Enter a password." }
-        guard creating else { return nil }
-        if inviteCode.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter your invite code." }
-        if let problem = SyncAccount.usernameProblem(username) { return problem }
-        if password.count < Self.minimumPasswordLength { return "Use at least \(Self.minimumPasswordLength) characters." }
-        if confirm != password { return "The passwords don't match." }
-        if !understood { return "Confirm that you understand there's no recovery." }
-        return nil
-    }
+    @State private var recovering = false
 
     var body: some View {
         Section {
-            Picker("Account", selection: Binding(get: { mode }, set: {
-                mode = $0
-                creating = $0 == .create
-            })) {
-                Text("Create Account").tag(Mode.create)
-                Text("Sign In").tag(Mode.signIn)
-                Text("Recover").tag(Mode.recover)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if mode != .recover {
-                Toggle(mode == .create ? "Use a password instead (needed for Windows)" : "Sign in with my password", isOn: $usePassword)
-            }
-            if mode == .recover {
-                DeviceSignInForm(sync: sync, recovering: true)
-            } else if !usePassword {
-                if mode == .create {
-                    PasswordlessCreateForm(sync: sync)
-                } else {
-                    DeviceSignInForm(sync: sync)
-                }
+            if recovering {
+                OriginRecoveryRows(sync: sync)
             } else {
-                passwordFields
+                OriginSignInRows(sync: sync)
             }
+            Toggle("I have no signed-in device left (recover with contacts)", isOn: $recovering)
         } header: {
             Text("Sync")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Keeps recent history (newest 200 items), saved items, snippets and secrets in step across your Macs and PCs, and shares items with groups. Everything is encrypted on this Mac before upload — the server can't read it. New accounts need an invite code: a sign-up code, or a group's invite code (you join that group right away).")
+                Text("Keeps recent history (newest 200 items), saved items, snippets and secrets in step across your Macs, iPhones and PCs, and shares items with groups. Everything is encrypted on your devices before upload: neither the server nor Origin can read it. New accounts need an invite code: a sign-up code, or a group's invite code (you join that group right away).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if creating {
-                    PrivacyNoticeLink()
-                }
+                PrivacyNoticeLink()
             }
         }
-        .onChange(of: mode) { sync.clearMessages() }
-    }
-
-    @ViewBuilder
-    private var passwordFields: some View {
-            if creating {
-                TextField("Invite code", text: $inviteCode, prompt: Text("From someone who uses Sync"))
-                    .font(.body.monospaced())
-            }
-            TextField("Email", text: $email, prompt: Text("you@example.com"))
-                .textContentType(.username)
-            if creating {
-                TextField("Username", text: $username, prompt: Text("Shown to your groups"))
-                    .textContentType(.nickname)
-            }
-            SecureField("Password", text: $password)
-                .textContentType(creating ? .newPassword : .password)
-            if creating {
-                SecureField("Confirm password", text: $confirm)
-                    .textContentType(.newPassword)
-                LostPasswordWarning()
-                Toggle("I understand that a forgotten password can't be recovered", isOn: $understood)
-            }
-            HStack {
-                Spacer()
-                if let problem, !(email.isEmpty && password.isEmpty) {
-                    Text(problem).font(.caption).foregroundStyle(.secondary)
-                }
-                Button(creating ? "Create Account" : "Sign In") { submit() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(problem != nil)
-            }
-    }
-
-    private func submit() {
-        guard problem == nil else { return }
-        let (email, password, username, inviteCode) = (email, password, username, inviteCode)
-        self.password = ""
-        confirm = ""
-        understood = false
-        Task {
-            if creating {
-                await sync.signUp(email: email, password: password, username: username, inviteCode: inviteCode)
-            } else {
-                await sync.signIn(email: email, password: password)
-            }
-        }
+        .onChange(of: recovering) { sync.clearMessages() }
     }
 }
 
-/// Shows the username and edits it in place. Accounts from before usernames get a prompt to pick one.
 private struct UsernameRow: View {
     let sync: SyncAccount
     @State private var editing = false
@@ -253,35 +153,26 @@ private struct UsernameRow: View {
 
 // MARK: - Session ended
 
-private struct NeedsPasswordSection: View {
+/// A password session from before Origin ended. This Mac still holds the keys, so Continue with
+/// Origin signs it back in without another device.
+private struct ContinueWithOriginSection: View {
     let sync: SyncAccount
     let email: String
-    @State private var password = ""
 
     var body: some View {
         Section {
-            Text("Enter your password to resume syncing as **\(email)**.")
-            SecureField("Password", text: $password)
-                .textContentType(.password)
+            Text("Your sync session for **\(email)** ended. Clipboard2 now signs in with Origin; this Mac still has your keys, so no other device is needed.")
+                .fixedSize(horizontal: false, vertical: true)
+            OriginSignInRows(sync: sync)
             HStack {
                 Spacer()
                 Button("Sign Out") { sync.signOut() }
-                Button("Sign In") {
-                    let entered = password
-                    password = ""
-                    Task { await sync.unlock(password: entered) }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(password.isEmpty)
             }
         } header: {
             Text("Sync Paused")
         }
     }
 }
-
-// MARK: - Signed in
 
 private struct SyncStatusSection: View {
     let sync: SyncAccount
@@ -1078,25 +969,19 @@ private struct InviteSomeoneSection: View {
 
 private struct SyncAccountSection: View {
     let sync: SyncAccount
-    @State private var changingPassword = false
-    @State private var deleting = false
     @State private var confirmSignOut = false
 
     var body: some View {
         Section {
             PasswordlessAccountRows(sync: sync)
             HStack {
-                if sync.accountHasPassword != false {
-                    Button("Change Password…") { changingPassword = true }
-                }
                 Spacer()
                 Button("Sign Out…") { confirmSignOut = true }
-                if sync.accountHasPassword != false { Button("Delete Account…", role: .destructive) { deleting = true } }
             }
         } header: {
             Text("Account")
         } footer: {
-            Text("Signing out removes group and contact items from this Mac; your own history stays. Changing the password signs out your other devices.")
+            Text("Signing out removes group and contact items from this Mac; your own history stays.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1105,98 +990,6 @@ private struct SyncAccountSection: View {
         } message: {
             Text("Group items are removed from this Mac. Your synced data stays on the server; sign in again to get it back.")
         }
-        .sheet(isPresented: $changingPassword) { ChangePasswordSheet(sync: sync) }
-        .sheet(isPresented: $deleting) { DeleteAccountSheet(sync: sync) }
     }
 }
 
-private struct ChangePasswordSheet: View {
-    let sync: SyncAccount
-    @Environment(\.dismiss) private var dismiss
-    @State private var current = ""
-    @State private var new = ""
-    @State private var confirm = ""
-    @State private var busy = false
-    @State private var error: String?
-
-    private var valid: Bool { !current.isEmpty && new.count >= 8 && new == confirm }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Change Password").font(.headline)
-            Form {
-                SecureField("Current password", text: $current).textContentType(.password)
-                SecureField("New password", text: $new).textContentType(.newPassword)
-                SecureField("Confirm new password", text: $confirm).textContentType(.newPassword)
-            }
-            .formStyle(.grouped)
-            LostPasswordWarning()
-            if let error {
-                Text(error).font(.callout).foregroundStyle(.orange)
-            } else if !new.isEmpty && new.count < 8 {
-                Text("Use at least 8 characters.").font(.caption).foregroundStyle(.secondary)
-            } else if !confirm.isEmpty && new != confirm {
-                Text("The passwords don't match.").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Change Password") {
-                    busy = true
-                    Task {
-                        if await sync.changePassword(current: current, new: new) {
-                            dismiss()
-                        } else {
-                            error = sync.errorMessage
-                        }
-                        busy = false
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!valid || busy)
-            }
-        }
-        .padding(20)
-        .frame(width: 440)
-    }
-}
-
-private struct DeleteAccountSheet: View {
-    let sync: SyncAccount
-    @Environment(\.dismiss) private var dismiss
-    @State private var password = ""
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Delete Sync Account").font(.headline)
-            Text("Permanently deletes your account, your synced history, saved items, snippets and secrets, the groups you own (for all their members) and everything you and your contacts sent each other. Items on this Mac stay. This can't be undone.")
-                .fixedSize(horizontal: false, vertical: true)
-            SecureField("Password", text: $password).textContentType(.password)
-            if let error {
-                Text(error).font(.callout).foregroundStyle(.orange)
-            }
-            HStack {
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Delete Account", role: .destructive) {
-                    busy = true
-                    Task {
-                        if await sync.deleteAccount(password: password) {
-                            dismiss()
-                        } else {
-                            error = sync.errorMessage
-                        }
-                        busy = false
-                    }
-                }
-                .disabled(password.isEmpty || busy)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-    }
-}

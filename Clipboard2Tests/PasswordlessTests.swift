@@ -224,13 +224,13 @@ struct SessionWindowTests {
 
     @Test func requestsSendNullForIndefinitelyWithTheAcknowledgement() throws {
         let device = DeviceInfo(publicKey: Data([4]), name: "Mac", platform: "macos")
-        let forever = WindowedRequest(identifier: "alice", method: nil, device: device, window: .indefinitely,
+        let forever = WindowedRequest(originAccessToken: "origin-token", method: nil, device: device, window: .indefinitely,
                                       acknowledgement: SessionWindow.acknowledgement)
         let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(forever)) as? [String: Any])
         #expect(json.keys.contains("windowMs"))
         #expect(json["windowMs"] is NSNull)
         #expect(json["acknowledgement"] as? String == SessionWindow.acknowledgement)
-        let hour = WindowedRequest(identifier: "alice", method: "contacts", device: device, window: .hour, acknowledgement: "x")
+        let hour = WindowedRequest(originAccessToken: "origin-token", method: "contacts", device: device, window: .hour, acknowledgement: "x")
         let hourJSON = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(hour)) as? [String: Any])
         #expect(hourJSON["windowMs"] as? Int == 3_600_000)
         #expect(hourJSON["acknowledgement"] == nil)
@@ -259,7 +259,7 @@ struct PasswordlessAccountTests {
     @Test func signsUpWithoutAPasswordAndTrustsThisMacIndefinitely() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
-        await mac.account.signUpPasswordless(email: "Alice@Example.com", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac.account.signUp(email: "Alice@Example.com", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
         #expect(mac.account.isSignedIn)
         let stored = try #require(mac.credentials.saved)
         #expect(stored.isDeviceSession == true)
@@ -267,18 +267,19 @@ struct PasswordlessAccountTests {
         #expect(stored.devicePrivateKey?.count == 32)
         #expect(stored.accountKey.count == 32)
         #expect(await server.accounts["alice@example.com"]?.passwordless == true)
+        #expect(await server.accounts["alice@example.com"]?.originSub == "alice@example.com")
         #expect(mac.account.isPasswordlessDevice)
     }
 
     @Test func aNewMacGetsInOnlyWithTheRightNumber() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUpPasswordless(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac1.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
         mac1.store.ingest(.text("from the first Mac"))
         await mac1.settle()
 
         // Wrong number: refused, and the new Mac is told.
-        await mac2.account.startDeviceLogin(identifier: "alice", window: .hour)
+        await mac2.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .hour, end: {})
         let first = try #require(mac2.account.deviceLogin)
         await mac1.account.refreshSecurity()
         let request = try #require(mac1.account.deviceRequests.first)
@@ -290,7 +291,7 @@ struct PasswordlessAccountTests {
         mac2.account.dismissDeviceLogin()
 
         // Right number: in, with the same account key and a one-hour window.
-        await mac2.account.startDeviceLogin(identifier: "a@b.at", window: .hour)
+        await mac2.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .hour, end: {})
         let second = try #require(mac2.account.deviceLogin)
         await mac1.account.refreshSecurity()
         let next = try #require(mac1.account.deviceRequests.first)
@@ -308,11 +309,13 @@ struct PasswordlessAccountTests {
 
     @Test func indefinitelyIsRefusedWithoutTheSentence() async throws {
         let server = FakeSyncServer()
-        let mac = try AccountHarness(server)
-        await mac.account.startDeviceLogin(identifier: "alice", window: .indefinitely, acknowledgement: "yes")
+        let first = try AccountHarness(server), mac = try AccountHarness(server)
+        await first.account.signUp(email: "a@b.at", username: "alice")
+        await mac.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .indefinitely, acknowledgement: "yes", end: {})
         #expect(mac.account.deviceLogin == nil)
         #expect(mac.account.errorMessage == SyncAccountError.acknowledgementNeeded.errorDescription)
-        await mac.account.startDeviceLogin(identifier: "alice", window: .indefinitely, acknowledgement: SessionWindow.acknowledgement)
+        await mac.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .indefinitely,
+                                           acknowledgement: SessionWindow.acknowledgement, end: {})
         #expect(mac.account.deviceLogin != nil)
         mac.account.cancelDeviceLogin()
     }
@@ -320,10 +323,10 @@ struct PasswordlessAccountTests {
     @Test func theWindowEndingWipesKeysAndSyncedData() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUpPasswordless(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac1.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
         mac1.store.ingest(.text("secret plans"))
         await mac1.settle()
-        await mac2.account.startDeviceLogin(identifier: "alice", window: .hour)
+        await mac2.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .hour, end: {})
         let progress = try #require(mac2.account.deviceLogin)
         await mac1.account.refreshSecurity()
         try await mac1.account.approve(try #require(mac1.account.deviceRequests.first), picked: progress.number)
@@ -347,7 +350,7 @@ struct PasswordlessAccountTests {
     @Test func anExpiredSessionIsWipedAtLaunch() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
-        await mac.account.signUpPasswordless(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
         var stored = try #require(mac.credentials.saved)
         stored.expiresAt = Date.now.addingTimeInterval(-60)
         mac.credentials.saved = stored

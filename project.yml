@@ -38,6 +38,9 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.9.0"
+  # Sign in with Origin (docs/features/origin-identity.md), vendored from the origin repository.
+  OriginIdentity:
+    path: Vendor/OriginIdentity
 
 targets:
   Clipboard2:
@@ -121,6 +124,7 @@ targets:
     dependencies:
       - package: KeyboardShortcuts
       - package: Sparkle
+      - package: OriginIdentity
       # Always built (it signs without a profile when CLIPBOARD2_AUTOFILL is 0), embedded only with 1.
       - target: Clipboard2 AutoFill
         embed: false
@@ -204,6 +208,9 @@ targets:
       - path: Core
       - path: Clipboard2/Resources/PublicSuffixList.dat
         buildPhase: resources
+      # Sign in with Origin's web part, shared with the Mac app (needs the OriginIdentity package,
+      # so not in Core, which the extensions compile too).
+      - path: Clipboard2/Sync/OriginWebSignIn.swift
     info:
       path: iOS/App/Info.plist
       properties:
@@ -249,6 +256,7 @@ targets:
         Release:
           APS_ENVIRONMENT: production
     dependencies:
+      - package: OriginIdentity
       - target: Clipboard2 Share
       - target: Clipboard2 Notifications
       - target: Clipboard2 Controls

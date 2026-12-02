@@ -109,125 +109,6 @@ final class GoogleSignInRunner {
     }
 }
 
-// MARK: - Signed out: passwordless forms
-
-/// Create a passwordless account: invite, email or Google, username.
-struct PasswordlessCreateForm: View {
-    let sync: SyncAccount
-    @Environment(AppEnvironment.self) private var env
-    @State private var inviteCode = ""
-    @State private var email = ""
-    @State private var username = ""
-    @State private var offerGmail = true
-    @State private var runner = GoogleSignInRunner()
-    @State private var googleBusy = false
-    @State private var googleError: String?
-
-    private var hasGoogle: Bool { !env.emailCodes.clients.googleClientID.isEmpty }
-
-    private var problem: String? {
-        if inviteCode.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter your invite code." }
-        if let problem = SyncAccount.usernameProblem(username) { return problem }
-        return nil
-    }
-
-    var body: some View {
-        TextField("Invite code", text: $inviteCode, prompt: Text("From someone who uses Sync"))
-            .font(.body.monospaced())
-        TextField("Username", text: $username, prompt: Text("Shown to your groups and contacts"))
-            .textContentType(.nickname)
-        TextField("Email", text: $email, prompt: Text("you@example.com"))
-            .textContentType(.username)
-        Text("No password: this Mac holds your key. To use Sync on another device, you approve it here. Set up recovery right after, in case you lose this Mac.")
-            .font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        HStack {
-            if hasGoogle {
-                Button {
-                    google()
-                } label: {
-                    Label("Continue with Google", systemImage: "g.circle")
-                }
-                .disabled(problem != nil || googleBusy)
-                Toggle("Also read Gmail for sign-in codes", isOn: $offerGmail)
-                    .toggleStyle(.checkbox)
-                    .help("Google asks for each permission separately; you can untick Gmail there and still sign in.")
-            }
-            Spacer()
-            if let problem, !(inviteCode.isEmpty && username.isEmpty) {
-                Text(problem).font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Create Account") {
-                let (email, username, code) = (email, username, inviteCode)
-                Task { await sync.signUpPasswordless(email: email, username: username, inviteCode: code) }
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(problem != nil || !email.contains("@"))
-        }
-        if let googleError {
-            Text(googleError).font(.caption).foregroundStyle(.orange)
-        }
-        Text(hasGoogle ? "Continue with Google verifies your email. Without it, your email stays unverified, and a verified account can take the address over later."
-                       : "Your email stays unverified for now.")
-            .font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func google() {
-        googleError = nil
-        googleBusy = true
-        let (username, code, offer) = (username, inviteCode, offerGmail)
-        Task {
-            defer { googleBusy = false }
-            do {
-                let outcome = try await runner.run(clients: env.emailCodes.clients, offerGmail: offer)
-                await sync.signUpPasswordless(email: nil, googleIdToken: outcome.idToken, username: username, inviteCode: code)
-                if sync.isSignedIn, let gmail = outcome.gmail { GoogleSignInRunner.addGmail(gmail, to: env.emailCodes) }
-            } catch OAuthError.cancelled {
-            } catch {
-                googleError = error.localizedDescription
-            }
-        }
-    }
-}
-
-/// Sign in on this Mac by asking an existing device, or start a recovery.
-struct DeviceSignInForm: View {
-    let sync: SyncAccount
-    var recovering = false
-    @State private var identifier = ""
-    @State private var window: SessionWindow = .day
-    @State private var acknowledgement = ""
-
-    var body: some View {
-        TextField("Email or username", text: $identifier, prompt: Text("you@example.com or your username"))
-            .textContentType(.username)
-        SessionWindowPicker(window: $window, acknowledgement: $acknowledgement)
-        if recovering {
-            Text("Use this only if you no longer have any signed-in device. Your recovery contacts approve it, then there's a **72-hour wait** during which all your devices are told and can stop it.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        HStack {
-            Spacer()
-            Button(recovering ? "Start Recovery" : "Ask My Other Device") {
-                let (identifier, window, ack) = (identifier, window, acknowledgement)
-                Task {
-                    if recovering {
-                        await sync.startRecovery(identifier: identifier, window: window, acknowledgement: ack)
-                    } else {
-                        await sync.startDeviceLogin(identifier: identifier, window: window, acknowledgement: ack)
-                    }
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(identifier.trimmingCharacters(in: .whitespaces).isEmpty || !window.canStart(acknowledgement: acknowledgement))
-        }
-    }
-}
-
 /// The new device's side: the number to find on the other device, and a countdown.
 struct DeviceLoginWaitingSection: View {
     let sync: SyncAccount
@@ -605,13 +486,10 @@ struct RecoverySection: View {
 
 // MARK: - Signed in: account
 
-/// Switch to passwordless, verify the email, delete a passwordless account.
+/// Verify the email, delete the account.
 struct PasswordlessAccountRows: View {
     let sync: SyncAccount
     @Environment(AppEnvironment.self) private var env
-    @State private var switching = false
-    @State private var password = ""
-    @State private var retire = false
     @State private var deleting = false
     @State private var confirmName = ""
     @State private var runner = GoogleSignInRunner()
@@ -623,32 +501,6 @@ struct PasswordlessAccountRows: View {
                 HStack {
                     Text(sync.emailReleased ? "Taken by a verified account" : "Not verified").foregroundStyle(.secondary)
                     Button("Verify with Google…") { verify() }
-                }
-            }
-        }
-        if !sync.isPasswordlessDevice {
-            if switching {
-                Text("This Mac becomes a trusted device: new devices sign in when you approve them here. Keep the password if you use Sync on Windows, which still needs it.")
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                SecureField("Current password", text: $password)
-                Toggle("Also remove the password (only when no other device signs in with it)", isOn: $retire)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { switching = false }
-                    Button("Switch") {
-                        let (pw, retire) = (password, retire)
-                        password = ""
-                        Task { if await sync.switchToPasswordless(password: pw, retirePassword: retire) { switching = false } }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(password.isEmpty)
-                }
-            } else {
-                HStack {
-                    Text("Sign in without a password on new devices.").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Switch to Passwordless…") { switching = true }
                 }
             }
         }

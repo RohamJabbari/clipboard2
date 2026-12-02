@@ -62,18 +62,11 @@ nonisolated struct URLSessionTransport: HTTPTransport {
 
 // MARK: - Wire types (docs/sync/PROTOCOL.md → API). Bytes are base64, times Unix milliseconds.
 
-nonisolated struct KDFParams: Codable, Sendable, Equatable {
-    var alg: String? = "pbkdf2-sha256"
-    var salt: Data
-    var iterations: Int
-}
-
 nonisolated struct RemoteAccount: Codable, Sendable, Equatable {
     var uid: String
     var email: String
-    /// nil for passwordless accounts (PROTOCOL.md → Passwordless).
-    var kdf: KDFParams?
-    /// nil for passwordless accounts: devices get the account key from another device instead.
+    /// Set only on accounts that still have a password from before Origin (it's retired when the
+    /// account moves); devices get the account key from another device, never from this.
     var wrappedAccountKey: Data?
     var publicKey: Data
     var wrappedPrivateKey: Data
@@ -85,27 +78,14 @@ nonisolated struct RemoteAccount: Codable, Sendable, Equatable {
     /// A verified account took this (unverified) address: the user should change it.
     var emailReleased: Bool? = nil
     var hasPassword: Bool? = nil
+    /// Signed in with Origin, or linked to it; nil from servers before Origin.
+    var originLinked: Bool? = nil
 }
 
-/// `POST /v1/auth/signup`: the verifier plus everything the account's keys need, all wrapped.
-nonisolated struct SignupRequest: Codable, Sendable {
-    nonisolated struct PersonalSpace: Codable, Sendable {
-        var id: String
-        var wrappedKey: Data
-    }
-    var email: String
-    var authKey: Data
-    var kdf: KDFParams
-    var uid: String
-    var wrappedAccountKey: Data
-    var publicKey: Data
-    var wrappedPrivateKey: Data
-    var personalSpace: PersonalSpace
-    var deviceName: String?
-    var username: String?
-    /// Sign-up is invite-only: a sign-up code, or the `inviteId` of an open group invite.
-    var signupCode: String?
-    var groupInviteId: String?
+/// The personal space a new account makes, its key wrapped to the account's identity key.
+nonisolated struct SignupPersonalSpace: Codable, Sendable {
+    var id: String
+    var wrappedKey: Data
 }
 
 /// `POST /v1/signup-codes`: a fresh code, shown once.
@@ -138,14 +118,6 @@ nonisolated struct RemoteDevice: Codable, Sendable, Equatable, Identifiable {
     var expiresAt: Int64? = nil
     var country: String? = nil
     var city: String? = nil
-}
-
-/// `PUT /v1/account/password`.
-nonisolated struct PasswordChange: Codable, Sendable {
-    var authKey: Data
-    var newAuthKey: Data
-    var kdf: KDFParams
-    var wrappedAccountKey: Data
 }
 
 nonisolated struct RemoteSession: Codable, Sendable, Equatable {
@@ -427,17 +399,12 @@ nonisolated enum SyncAPIError: LocalizedError, Equatable {
 // MARK: - Service
 
 /// Every server call sync makes. `SyncAPI` talks HTTP; tests use an in-memory server.
-nonisolated protocol SyncService: PasswordlessService {
-    // Auth (prelogin, signup and login need no session)
-    func prelogin(email: String) async throws -> KDFParams
-    func signup(_ body: SignupRequest) async throws -> RemoteSession
-    func login(email: String, authKey: Data, deviceName: String?) async throws -> RemoteSession
+nonisolated protocol SyncService: PasswordlessService, OriginService {
+    // Auth: signing in and up goes through Origin (OriginService, PasswordlessService)
     func logout() async throws
-    func changePassword(_ body: PasswordChange) async throws
     /// Returns the username as stored. `username_taken` (409) when someone has it.
     func setUsername(_ username: String) async throws -> String
     func account() async throws -> RemoteAccount
-    func deleteAccount(authKey: Data) async throws
 
     // Sign-up codes and devices
     func createSignupCode() async throws -> SignupCode
@@ -568,10 +535,6 @@ nonisolated struct SyncAPI: SyncService {
     nonisolated private struct ErrorBody: Codable { var error: String?; var message: String?; var scope: String?; var retryAfter: Int? }
     nonisolated private struct GroupBody: Codable { var id: String; var encryptedName: Data; var wrappedKey: Data }
     nonisolated private struct RenameBody: Codable { var encryptedName: Data }
-    nonisolated private struct EmailBody: Codable { var email: String }
-    nonisolated private struct PreloginBody: Codable { var kdf: KDFParams }
-    nonisolated private struct LoginBody: Codable { var email: String; var authKey: Data; var deviceName: String?; var platform: String? = SyncConfig.platform }
-    nonisolated private struct AuthKeyBody: Codable { var authKey: Data }
     nonisolated private struct InviteBody: Codable { var inviteId: String; var sealedKey: Data }
     nonisolated private struct InvitesBody: Codable { var invites: [PendingInvite] }
     nonisolated private struct AcceptBody: Codable { var wrappedKey: Data }
@@ -592,19 +555,6 @@ nonisolated struct SyncAPI: SyncService {
 
     // MARK: Auth and account
 
-    func prelogin(email: String) async throws -> KDFParams {
-        try await send("POST", "v1/auth/prelogin", body: EmailBody(email: email), as: PreloginBody.self, authenticated: false).kdf
-    }
-
-    func signup(_ body: SignupRequest) async throws -> RemoteSession {
-        try await send("POST", "v1/auth/signup", body: body, as: RemoteSession.self, authenticated: false)
-    }
-
-    func login(email: String, authKey: Data, deviceName: String?) async throws -> RemoteSession {
-        try await send("POST", "v1/auth/login", body: LoginBody(email: email, authKey: authKey, deviceName: deviceName),
-                       as: RemoteSession.self, authenticated: false)
-    }
-
     func logout() async throws {
         _ = try await send("POST", "v1/auth/logout", as: Empty.self)
     }
@@ -620,10 +570,6 @@ nonisolated struct SyncAPI: SyncService {
         _ = try await send("DELETE", "v1/push-token", as: Empty.self)
     }
 
-    func changePassword(_ body: PasswordChange) async throws {
-        _ = try await send("PUT", "v1/account/password", body: body, as: Empty.self)
-    }
-
     func setUsername(_ username: String) async throws -> String {
         struct Body: Codable { var username: String }
         return try await send("PUT", "v1/account/username", body: Body(username: username), as: Body.self).username
@@ -631,10 +577,6 @@ nonisolated struct SyncAPI: SyncService {
 
     func account() async throws -> RemoteAccount {
         try await send("GET", "v1/account", as: RemoteAccount.self)
-    }
-
-    func deleteAccount(authKey: Data) async throws {
-        _ = try await send("DELETE", "v1/account", body: AuthKeyBody(authKey: authKey), as: Empty.self)
     }
 
     // MARK: Sign-up codes and devices

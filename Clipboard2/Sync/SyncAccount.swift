@@ -3,12 +3,13 @@ import Security
 import SwiftData
 import Observation
 
-/// What stays on this Mac between launches: the session token and the unwrapped keys, so the
-/// password is asked for only when the session ends. Kept in the Keychain, never in settings files.
+/// What stays on this Mac between launches: the session token and the unwrapped keys. Kept in the
+/// Keychain, never in settings files.
 nonisolated struct StoredSyncSession: Codable, Sendable, Equatable {
     var uid: String
     var email: String
-    /// nil once the server has ended the session; the keys stay so sync resumes after the password.
+    /// nil once the server has ended a password session (from before Origin); the keys stay so sync
+    /// resumes after Continue with Origin, without another device.
     var token: String?
     var accountKey: Data
     var privateKey: Data
@@ -30,9 +31,6 @@ protocol SyncSessionStore: AnyObject {
     func load() -> StoredSyncSession?
     func save(_ session: StoredSyncSession)
     func clear()
-    /// The PBKDF2 iterations last used successfully, by email digest. Survives sign-out.
-    func kdfFloors() -> [String: Int]
-    func saveKDFFloors(_ floors: [String: Int])
     /// A recovery waiting on this Mac (nil clears it).
     func pendingRecovery() -> PendingRecovery?
     func savePendingRecovery(_ recovery: PendingRecovery?)
@@ -43,11 +41,10 @@ extension SyncSessionStore {
     func savePendingRecovery(_ recovery: PendingRecovery?) {}
 }
 
-/// Generic-password items (service `<bundle id>.sync`), readable only on this device: the session,
-/// and the remembered KDF parameters.
+/// Generic-password items (service `<bundle id>.sync`), readable only on this device: the session and
+/// a recovery in progress.
 final class KeychainSyncSessionStore: SyncSessionStore {
     private let sessionAccount = "session"
-    private let kdfAccount = "kdf"
 
     private func query(_ account: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: SyncConfig.keychainService, kSecAttrAccount: account]
@@ -83,15 +80,6 @@ final class KeychainSyncSessionStore: SyncSessionStore {
 
     func clear() {
         SecItemDelete(query(sessionAccount) as CFDictionary)
-    }
-
-    func kdfFloors() -> [String: Int] {
-        read(kdfAccount).flatMap { try? JSONDecoder().decode([String: Int].self, from: $0) } ?? [:]
-    }
-
-    func saveKDFFloors(_ floors: [String: Int]) {
-        guard let data = try? JSONEncoder().encode(floors) else { return }
-        write(data, account: kdfAccount)
     }
 
     private let recoveryAccount = "recovery"
@@ -193,11 +181,8 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
     case invalidInviteCode
     case inviteNotFound
     case alreadyMember(String)
-    case emailTaken
     case usernameTaken
     case inviteRequired
-    case unsafePasswordSettings
-    case weakerPasswordSettings
     case cantSendToThisDevice
     case notSaved
     case unknownUsername(String)
@@ -206,8 +191,6 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
     case ownContactCode
     /// Over a contact limit; the server's words.
     case contactLimit(String)
-    /// A passwordless account has no password to sign in with.
-    case noPassword
     case acknowledgementNeeded
     case invalidWindow
 
@@ -218,13 +201,8 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
         case .invalidInviteCode: "That isn't a valid invite code. Check it and try again."
         case .inviteNotFound: "This invite code is unknown, already used or expired. Ask for a new one."
         case .alreadyMember(let name): "You're already in “\(name)”."
-        case .emailTaken: "An account with this email already exists. Sign in instead."
         case .usernameTaken: "That username is taken. Try another one."
         case .inviteRequired: "Enter the invite code you were sent. Sign-up is by invitation only."
-        case .unsafePasswordSettings:
-            "The sync service asked for password settings outside the safe range, so your password wasn't used. Try again later."
-        case .weakerPasswordSettings:
-            "The sync service asked for weaker password protection than this Mac used before, so your password wasn't used."
         case .cantSendToThisDevice: "That's this Mac. Pick another device."
         case .notSaved: "Only items in your history can be sent."
         case .unknownUsername(let name): "Nobody has the username “\(name)”. Check the spelling."
@@ -233,7 +211,6 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
         case .ownContactCode: "That's your own contact code. Send it to the person you want to add."
         case .contactLimit(let message):
             message.isEmpty ? "You've reached the limit for contacts." : message.hasSuffix(".") ? message : message + "."
-        case .noPassword: "This account signs in without a password. Use “Sign in with another device”."
         case .acknowledgementNeeded: "To stay signed in indefinitely, type the sentence exactly as shown."
         case .invalidWindow: "Pick a window between 15 minutes and 365 days."
         }
@@ -248,8 +225,9 @@ final class SyncAccount {
         case signedOut
         /// Talking to the server; the text says what for.
         case working(String)
-        /// The session ended; the password signs in again (the keys are still on this Mac).
-        case needsPassword(email: String)
+        /// A password session from before Origin ended; the keys are still on this Mac, so Continue
+        /// with Origin signs it in again without another device.
+        case needsSignIn(email: String)
         case signedIn(email: String)
     }
 
@@ -309,6 +287,10 @@ final class SyncAccount {
     private(set) var accountRecoveries: [AccountRecovery] = []
     /// The account still has a password (nil until known).
     private(set) var accountHasPassword: Bool?
+    /// The account signs in with Origin (nil until known, or from a server without Origin).
+    private(set) var originLinked: Bool?
+    /// An Origin sign-in found no account yet: the person creates one (docs/features/origin-identity.md).
+    private(set) var originSignup: OriginSignup?
     private(set) var emailVerified: Bool?
     private(set) var emailReleased = false
     @ObservationIgnored private var lastSecurityRevision: String?
@@ -425,7 +407,7 @@ final class SyncAccount {
         switch state {
         case .signedOut: return .signedOut
         case .working: return .syncing
-        case .needsPassword: return .error("Enter your password to keep syncing.")
+        case .needsSignIn: return .error("Continue with Origin to keep syncing.")
         case .signedIn:
             if isSyncing { return .syncing }
             if isOffline { return .offline }
@@ -625,7 +607,7 @@ final class SyncAccount {
             return
         }
         if saved.token == nil {
-            state = .needsPassword(email: saved.email)
+            state = .needsSignIn(email: saved.email)
             onSessionChange?(true)
         } else if let identity = identity(from: saved) {
             activate(identity)
@@ -636,7 +618,7 @@ final class SyncAccount {
                 await refreshSecurity()
             }
         } else {
-            state = .needsPassword(email: saved.email)
+            state = .needsSignIn(email: saved.email)
         }
     }
 
@@ -695,141 +677,10 @@ final class SyncAccount {
         credentials.save(current)
     }
 
-    // MARK: KDF parameters
+    // MARK: Signing in
 
-    nonisolated static func kdfKey(email: String) -> String { SyncCrypto.sha256Hex(Data(email.utf8)) }
-
-    /// Refuses KDF parameters outside the safe range, or weaker than the ones this Mac last used
-    /// for the account, before the password is put through them.
-    private func checkedKDF(_ kdf: KDFParams, email: String) throws -> KDFParams {
-        guard kdf.alg == nil || kdf.alg == "pbkdf2-sha256",
-              SyncConfig.kdfIterationRange.contains(kdf.iterations),
-              kdf.salt.count >= 16
-        else { throw SyncAccountError.unsafePasswordSettings }
-        if let last = credentials.kdfFloors()[Self.kdfKey(email: email)], kdf.iterations < last {
-            throw SyncAccountError.weakerPasswordSettings
-        }
-        return kdf
-    }
-
-    /// The parameters that just worked (the account key opened with them, or we chose them).
-    private func rememberKDF(iterations: Int, email: String) {
-        var floors = credentials.kdfFloors()
-        guard floors[Self.kdfKey(email: email)] != iterations else { return }
-        floors[Self.kdfKey(email: email)] = iterations
-        credentials.saveKDFFloors(floors)
-    }
-
-    // MARK: Sign up / sign in
-
-    /// Creates the account: every key is made and wrapped here; the server gets only `authKey`.
-    /// `inviteCode` is a sign-up code or a group invite code (then the new account joins that
-    /// group right away). nil sends none, for servers from before invite-only sign-up.
-    func signUp(email rawEmail: String, password: String, username rawUsername: String, inviteCode: String? = nil) async {
-        clearMessages()
-        let email = Self.normalize(email: rawEmail)
-        let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = Self.usernameProblem(username) {
-            errorMessage = problem
-            return
-        }
-        var signupCode: String?
-        var groupCode: Data?
-        if let typed = inviteCode {
-            if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                errorMessage = SyncAccountError.inviteRequired.errorDescription
-                return
-            } else if let code = SyncCrypto.Invite.parse(typed) {
-                groupCode = code
-            } else if let code = SyncCrypto.Invite.normalizeSignupCode(typed) {
-                signupCode = code
-            } else {
-                errorMessage = SyncAccountError.invalidInviteCode.errorDescription
-                return
-            }
-        }
-        state = .working("Creating your account…")
-        do {
-            let salt = SyncCrypto.randomBytes(16)
-            let keys = try await SyncCrypto.derivePasswordKeys(password: password, salt: salt, iterations: SyncConfig.kdfIterations)
-            let uid = SyncCrypto.newID()
-            let ak = SyncCrypto.randomBytes(32)
-            let priv = SyncCrypto.newPrivateKey()
-            let pub = try SyncCrypto.publicKey(of: priv)
-            let personalId = SyncCrypto.newID()
-            let spaceKey = SyncCrypto.randomBytes(32)
-            let body = SignupRequest(
-                email: email,
-                authKey: keys.authKey,
-                kdf: KDFParams(salt: salt, iterations: SyncConfig.kdfIterations),
-                uid: uid,
-                wrappedAccountKey: try SyncCrypto.seal(ak, key: keys.wrapKey, aad: SyncCrypto.AAD.accountKey(uid: uid)),
-                publicKey: pub,
-                wrappedPrivateKey: try SyncCrypto.seal(priv, key: ak, aad: SyncCrypto.AAD.privateKey(uid: uid)),
-                personalSpace: .init(id: personalId, wrappedKey: try SyncCrypto.wrapSpaceKey(
-                    spaceKey, spaceId: personalId, memberUid: uid, memberPublicKey: pub)),
-                deviceName: deviceName,
-                username: username,
-                signupCode: signupCode,
-                groupInviteId: groupCode.map(SyncCrypto.Invite.id)
-            )
-            let remote: RemoteSession
-            do {
-                remote = try await makeAPI().signup(body)
-            } catch let error as SyncAPIError where error.code == "username_taken" {
-                throw SyncAccountError.usernameTaken
-            } catch let error as SyncAPIError where error.code == "conflict" {
-                throw SyncAccountError.emailTaken
-            }
-            try adopt(remote, wrapKey: keys.wrapKey, adopting: [remote.account.personalSpaceId: spaceKey])
-            rememberKDF(iterations: SyncConfig.kdfIterations, email: email)
-        } catch {
-            fail(error)
-            return
-        }
-        if let groupCode {
-            do {
-                let preview = try await previewInvite(code: SyncCrypto.Invite.format(groupCode))
-                try await join(preview)
-                notice = "You joined “\(preview.name)”."
-            } catch {
-                errorMessage = "Your account is ready, but joining the group didn't work: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    func signIn(email rawEmail: String, password: String) async {
-        clearMessages()
-        let email = Self.normalize(email: rawEmail)
-        state = .working("Signing in…")
-        do {
-            let api = makeAPI()
-            let kdf = try checkedKDF(try await api.prelogin(email: email), email: email)
-            let keys = try await SyncCrypto.derivePasswordKeys(password: password, salt: kdf.salt, iterations: kdf.iterations)
-            let remote = try await api.login(email: email, authKey: keys.authKey, deviceName: deviceName)
-            try adopt(remote, wrapKey: keys.wrapKey)
-            rememberKDF(iterations: kdf.iterations, email: email)
-        } catch {
-            fail(error)
-        }
-    }
-
-    /// After the session ended: sign in again as the stored email.
-    func unlock(password: String) async {
-        guard let email = session?.email else { return }
-        await signIn(email: email, password: password)
-    }
-
-    /// Opens the account key from a fresh `Account`, stores the session and starts syncing.
-    private func adopt(_ remote: RemoteSession, wrapKey: Data, adopting keys: [String: Data] = [:]) throws {
-        let account = remote.account
-        guard let wrapped = account.wrappedAccountKey else { throw SyncAccountError.noPassword }
-        let ak = try SyncCrypto.open(wrapped, key: wrapKey, aad: SyncCrypto.AAD.accountKey(uid: account.uid))
-        try adopt(remote, accountKey: ak, adopting: keys)
-    }
-
-    /// Stores a session whose account key this Mac already has (opened with the password, or
-    /// wrapped to this device). `device` makes it a passwordless device session.
+    /// Stores a session whose account key this Mac has (made here, wrapped to this device, or kept
+    /// from before). `device` is this Mac's device key: every session is a device session now.
     private func adopt(_ remote: RemoteSession, accountKey ak: Data, device: Data? = nil, adopting keys: [String: Data] = [:]) throws {
         let account = remote.account
         // The account key is right only if it opens the private key (GCM authenticates).
@@ -903,6 +754,7 @@ final class SyncAccount {
 
     private func rememberAccount(_ account: RemoteAccount) {
         accountHasPassword = account.hasPassword ?? (account.wrappedAccountKey != nil)
+        originLinked = account.originLinked
         emailVerified = account.emailVerified
         emailReleased = account.emailReleased ?? false
     }
@@ -913,59 +765,6 @@ final class SyncAccount {
         current.username = name
         session = current
         credentials.save(current)
-    }
-
-    func changePassword(current: String, new: String) async -> Bool {
-        clearMessages()
-        guard let session, let api = engine?.api else { return false }
-        do {
-            let kdf = try checkedKDF(try await api.prelogin(email: session.email), email: session.email)
-            let currentKeys = try await SyncCrypto.derivePasswordKeys(password: current, salt: kdf.salt, iterations: kdf.iterations)
-            let salt = SyncCrypto.randomBytes(16)
-            let newKeys = try await SyncCrypto.derivePasswordKeys(password: new, salt: salt, iterations: SyncConfig.kdfIterations)
-            let change = PasswordChange(
-                authKey: currentKeys.authKey,
-                newAuthKey: newKeys.authKey,
-                kdf: KDFParams(salt: salt, iterations: SyncConfig.kdfIterations),
-                wrappedAccountKey: try SyncCrypto.seal(session.accountKey, key: newKeys.wrapKey,
-                                                       aad: SyncCrypto.AAD.accountKey(uid: session.uid))
-            )
-            do {
-                try await api.changePassword(change)
-            } catch let error as SyncAPIError where error.code == "invalid_credentials" {
-                errorMessage = "The current password is wrong."
-                return false
-            }
-            rememberKDF(iterations: SyncConfig.kdfIterations, email: session.email)
-            notice = "Password changed. Your other devices will ask for the new password."
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-    }
-
-    /// Deletes the account and everything synced on the server. Local personal history stays.
-    func deleteAccount(password: String) async -> Bool {
-        clearMessages()
-        guard let session else { return false }
-        do {
-            let api = makeAPI()
-            let kdf = try checkedKDF(try await api.prelogin(email: session.email), email: session.email)
-            let keys = try await SyncCrypto.derivePasswordKeys(password: password, salt: kdf.salt, iterations: kdf.iterations)
-            do {
-                try await api.deleteAccount(authKey: keys.authKey)
-            } catch let error as SyncAPIError where error.code == "invalid_credentials" {
-                errorMessage = "Wrong password."
-                return false
-            }
-            forgetLocally()
-            notice = "Your account and synced data were deleted."
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
     }
 
     /// Ends the session on the server (best effort) and removes group data, sync state and keys
@@ -996,6 +795,7 @@ final class SyncAccount {
         recoveryHelpRequests = []
         accountRecoveries = []
         accountHasPassword = nil
+        originLinked = nil
         emailVerified = nil
         emailReleased = false
         lastSecurityRevision = nil
@@ -1421,6 +1221,7 @@ final class SyncAccount {
                         ? nil : "This Mac was signed out of Sync from another device, and its synced data was removed.")
             return
         }
+        // A password session from before Origin: the keys stay, Continue with Origin brings it back.
         engine?.stop()
         engine = nil
         debounceTask?.cancel()
@@ -1430,8 +1231,8 @@ final class SyncAccount {
         session = current
         credentials.save(current)
         lastSyncError = nil
-        errorMessage = "Your sync session ended. Enter your password to continue."
-        state = .needsPassword(email: current.email)
+        errorMessage = "Your sync session ended. Continue with Origin to keep syncing."
+        state = .needsSignIn(email: current.email)
     }
 
     // MARK: Groups
@@ -1956,10 +1757,10 @@ final class SyncAccount {
     private func fail(_ error: any Error) {
         Log.sync.error("Account action failed: \(String(describing: error), privacy: .public)")
         errorMessage = (error as? SyncCryptoError) != nil
-            ? "This password can't unlock your synced data."
-            : error.localizedDescription
+            ? "The keys from the server didn't open on this Mac. Try again."
+            : OriginText.message(error)
         if let session {
-            state = engine != nil ? .signedIn(email: session.email) : .needsPassword(email: session.email)
+            state = engine != nil ? .signedIn(email: session.email) : .needsSignIn(email: session.email)
         } else {
             state = .signedOut
         }
@@ -1981,59 +1782,40 @@ extension SyncAccount {
 
     // MARK: Sign up
 
-    /// A passwordless account: this Mac makes every key, including its own device key, and is
-    /// trusted indefinitely. `googleIdToken` verifies the email (it replaces `email`).
-    func signUpPasswordless(email rawEmail: String?, googleIdToken: String? = nil, username rawUsername: String, inviteCode: String) async {
+    /// A new account for an Origin account: this Mac makes every key, including its own device key,
+    /// and is trusted indefinitely. False (with `errorMessage`) when the account wasn't made.
+    private func createAccount(originAccessToken: String, username rawUsername: String, inviteCode: String) async -> Bool {
         clearMessages()
         let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = Self.usernameProblem(username) {
             errorMessage = problem
-            return
+            return false
         }
-        var signupCode: String?
-        var groupCode: Data?
-        if let code = SyncCrypto.Invite.parse(inviteCode) {
-            groupCode = code
-        } else if let code = SyncCrypto.Invite.normalizeSignupCode(inviteCode) {
-            signupCode = code
-        } else {
+        guard let invite = NewPasswordlessAccount.invite(inviteCode) else {
             errorMessage = (inviteCode.trimmingCharacters(in: .whitespaces).isEmpty
                             ? SyncAccountError.inviteRequired : SyncAccountError.invalidInviteCode).errorDescription
-            return
+            return false
         }
+        let groupCode = invite.groupCode
+        let previousState = state
         state = .working("Creating your account…")
         do {
-            let uid = SyncCrypto.newID()
-            let ak = SyncCrypto.randomBytes(32)
-            let priv = SyncCrypto.newPrivateKey()
-            let pub = try SyncCrypto.publicKey(of: priv)
-            let devicePriv = SyncCrypto.newPrivateKey()
-            let personalId = SyncCrypto.newID()
-            let spaceKey = SyncCrypto.randomBytes(32)
-            let body = PasswordlessSignupRequest(
-                email: googleIdToken == nil ? rawEmail.map(Self.normalize(email:)) : nil,
-                googleIdToken: googleIdToken,
-                username: username,
-                signupCode: signupCode,
-                groupInviteId: groupCode.map(SyncCrypto.Invite.id),
-                uid: uid,
-                publicKey: pub,
-                wrappedPrivateKey: try SyncCrypto.seal(priv, key: ak, aad: SyncCrypto.AAD.privateKey(uid: uid)),
-                personalSpace: .init(id: personalId, wrappedKey: try SyncCrypto.wrapSpaceKey(
-                    spaceKey, spaceId: personalId, memberUid: uid, memberPublicKey: pub)),
-                device: DeviceInfo(publicKey: try SyncCrypto.publicKey(of: devicePriv), name: deviceName, platform: platformName))
+            let new = try NewPasswordlessAccount.make(
+                username: username, signupCode: invite.signupCode, groupCode: groupCode,
+                originAccessToken: originAccessToken, deviceName: deviceName, platform: platformName)
             let remote: RemoteSession
             do {
-                remote = try await makeAPI().passwordlessSignup(body)
+                remote = try await makeAPI().passwordlessSignup(new.request)
             } catch let error as SyncAPIError where error.code == "username_taken" {
                 throw SyncAccountError.usernameTaken
-            } catch let error as SyncAPIError where error.code == "conflict" {
-                throw SyncAccountError.emailTaken
             }
-            try adopt(remote, accountKey: ak, device: devicePriv, adopting: [remote.account.personalSpaceId: spaceKey])
+            try adopt(remote, accountKey: new.accountKey, device: new.devicePrivateKey,
+                      adopting: [remote.account.personalSpaceId: new.personalSpaceKey])
         } catch {
-            fail(error)
-            return
+            // Stay on the form to fix the username or invite code.
+            errorMessage = OriginText.message(error)
+            state = previousState
+            return false
         }
         if let groupCode {
             do {
@@ -2044,41 +1826,109 @@ extension SyncAccount {
                 errorMessage = "Your account is ready, but joining the group didn't work: \(error.localizedDescription)"
             }
         }
+        return true
     }
 
     // MARK: Signing in on a new device
 
-    /// Asks the account's signed-in devices to let this Mac in. Polls until one answers, the
-    /// request expires or it's cancelled.
-    func startDeviceLogin(identifier raw: String, window: SessionWindow, acknowledgement: String = "") async {
+    /// Shows the number for a request the server made and polls until a device answers.
+    private func waitForApproval(_ ticket: DeviceLoginTicket, identifier: String, devicePrivateKey: Data, window: SessionWindow,
+                                 api: any SyncService) {
+        let devicePub = (try? SyncCrypto.publicKey(of: devicePrivateKey)) ?? Data()
+        deviceLoginTicket = ticket
+        deviceLogin = DeviceLoginProgress(
+            requestId: ticket.requestId, identifier: identifier,
+            number: PasswordlessCrypto.matchNumber(requestId: ticket.requestId, devicePublicKey: devicePub),
+            expiresAt: Date(syncMillis: ticket.expiresAt), window: window)
+        deviceLoginTask = Task { [weak self] in
+            await self?.pollDeviceLogin(ticket: ticket, devicePrivateKey: devicePrivateKey, api: api)
+        }
+    }
+
+    // MARK: Sign in with Origin
+
+    /// Origin said who this is (`accessToken`); now the server says what that means for this Mac:
+    /// wait for another device's approval, or create the account (`originSignup`). A Mac that kept
+    /// the account key (its session from before Origin ended) signs straight back in. `end` signs
+    /// the Origin sign-in out once it isn't needed any more.
+    func signInWithOrigin(accessToken: String, window: SessionWindow, acknowledgement: String = "",
+                          end: @escaping @Sendable () async -> Void) async {
         clearMessages()
-        guard window.isValid else {
-            errorMessage = SyncAccountError.invalidWindow.errorDescription
+        guard window.isValid, window.canStart(acknowledgement: acknowledgement) else {
+            errorMessage = (window.isValid ? SyncAccountError.acknowledgementNeeded : SyncAccountError.invalidWindow).errorDescription
+            await end()
             return
         }
-        guard window.canStart(acknowledgement: acknowledgement) else {
-            errorMessage = SyncAccountError.acknowledgementNeeded.errorDescription
-            return
-        }
-        let identifier = raw.contains("@") ? Self.normalize(email: raw) : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         deviceLoginTask?.cancel()
+        let api = makeAPI()
+        let devicePriv = SyncCrypto.newPrivateKey()
+        let kept = session.flatMap { $0.token == nil ? $0 : nil }
         do {
-            let devicePriv = SyncCrypto.newPrivateKey()
-            let devicePub = try SyncCrypto.publicKey(of: devicePriv)
-            let api = makeAPI()
-            let ticket = try await api.requestDeviceLogin(WindowedRequest(
-                identifier: identifier, method: nil, device: DeviceInfo(publicKey: devicePub, name: deviceName, platform: platformName),
-                window: window, acknowledgement: SessionWindow.acknowledgement))
-            deviceLoginTicket = ticket
-            deviceLogin = DeviceLoginProgress(
-                requestId: ticket.requestId, identifier: identifier,
-                number: PasswordlessCrypto.matchNumber(requestId: ticket.requestId, devicePublicKey: devicePub),
-                expiresAt: Date(syncMillis: ticket.expiresAt), window: window)
-            deviceLoginTask = Task { [weak self] in
-                await self?.pollDeviceLogin(ticket: ticket, devicePrivateKey: devicePriv, api: api)
+            let device = DeviceInfo(publicKey: try SyncCrypto.publicKey(of: devicePriv), name: deviceName, platform: platformName)
+            let reply = try await api.originSignIn(OriginSignInRequest(accessToken: accessToken, device: device, window: window,
+                                                                       holdsAccountKey: kept != nil))
+            switch try OriginSignInOutcome.from(reply, identityPrivateKey: kept?.privateKey) {
+            case .pending(let ticket):
+                await end()
+                waitForApproval(ticket, identifier: "Origin", devicePrivateKey: devicePriv, window: window, api: api)
+            case .noAccount(let username):
+                originSignup = OriginSignup(accessToken: accessToken, username: username, end: end)
+            case .signedIn(let remote):
+                await end()
+                guard let kept, kept.uid == remote.account.uid else {
+                    errorMessage = "That Origin account belongs to another Clipboard2 account than this Mac's."
+                    return
+                }
+                try adopt(remote, accountKey: kept.accountKey, device: devicePriv)
+                notice = "This Mac signs in with Origin now."
             }
         } catch {
-            errorMessage = error.localizedDescription
+            await end()
+            errorMessage = OriginText.message(error)
+        }
+    }
+
+    /// Creates the account an Origin sign-in found missing: every key is made on this Mac.
+    func createOriginAccount(username: String, inviteCode: String) async {
+        guard let signup = originSignup else { return }
+        if await createAccount(originAccessToken: signup.accessToken, username: username, inviteCode: inviteCode) {
+            originSignup = nil
+            await signup.end()
+        }
+    }
+
+    func cancelOriginSignup() {
+        guard let signup = originSignup else { return }
+        originSignup = nil
+        Task { await signup.end() }
+    }
+
+    /// Moves this account to Origin. A Mac still signed in with a password (from before Origin)
+    /// holds the account key, so it needs no password: it makes its device key, the server turns its
+    /// session into a device session and retires the password. Other devices then sign in with Origin.
+    func linkOrigin(accessToken: String) async -> Bool {
+        clearMessages()
+        guard var stored = session, let api = engine?.api else { return false }
+        do {
+            let devicePriv = stored.devicePrivateKey ?? SyncCrypto.newPrivateKey()
+            let moving = stored.isDeviceSession != true
+            let link = try await api.linkOrigin(accessToken: accessToken,
+                                                devicePublicKey: moving ? try SyncCrypto.publicKey(of: devicePriv) : nil)
+            stored.devicePrivateKey = devicePriv
+            stored.isDeviceSession = true
+            stored.expiresAt = link.session.expiresAt.map(Date.init(syncMillis:))
+            session = stored
+            credentials.save(stored)
+            rememberAccount(link.account)
+            scheduleExpiry()
+            notice = moving
+                ? "This Mac signs in with Origin now, and your password was retired. Other devices sign in with Origin; this Mac approves them."
+                : "Linked to Origin. Sign in with Origin on your other devices; this Mac approves them."
+            await refreshDevices()
+            return true
+        } catch {
+            errorMessage = OriginText.message(error)
+            return false
         }
     }
 
@@ -2253,46 +2103,6 @@ extension SyncAccount {
         await refreshDevices()
     }
 
-    // MARK: Switching an existing account
-
-    /// Makes this Mac a passwordless device (signed in indefinitely). `retirePassword` removes the
-    /// password too; the server refuses while another device still signs in with it.
-    func switchToPasswordless(password: String, retirePassword: Bool) async -> Bool {
-        clearMessages()
-        guard var stored = session, let api = engine?.api else { return false }
-        do {
-            let kdf = try checkedKDF(try await api.prelogin(email: stored.email), email: stored.email)
-            let keys = try await SyncCrypto.derivePasswordKeys(password: password, salt: kdf.salt, iterations: kdf.iterations)
-            let devicePriv = stored.devicePrivateKey ?? SyncCrypto.newPrivateKey()
-            let result: PasswordlessSwitch
-            do {
-                result = try await api.switchToPasswordless(authKey: keys.authKey, devicePublicKey: try SyncCrypto.publicKey(of: devicePriv),
-                                                            retirePassword: retirePassword)
-            } catch let error as SyncAPIError where error.code == "invalid_credentials" {
-                errorMessage = "The password is wrong."
-                return false
-            } catch let error as SyncAPIError where error.code == "password_devices" {
-                errorMessage = "Other devices still sign in with your password (Windows needs it). Sign them out under Devices first, or keep the password."
-                return false
-            }
-            stored.devicePrivateKey = devicePriv
-            stored.isDeviceSession = true
-            stored.expiresAt = result.session.expiresAt.map(Date.init(syncMillis:))
-            session = stored
-            credentials.save(stored)
-            rememberAccount(result.account)
-            scheduleExpiry()
-            notice = retirePassword
-                ? "This Mac is now passwordless, and the password was removed. New devices sign in with your approval."
-                : "This Mac is now passwordless. Your password still works on other devices."
-            await refreshDevices()
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-    }
-
     /// Deletes a passwordless account; the username, typed, confirms it.
     func deletePasswordlessAccount(confirm: String) async -> Bool {
         clearMessages()
@@ -2389,8 +2199,9 @@ extension SyncAccount {
 
     // MARK: Recovering on a new device
 
-    /// Starts recovering with contacts. The wait (72 h) survives quitting the app.
-    func startRecovery(identifier raw: String, window: SessionWindow, acknowledgement: String = "") async {
+    /// Starts recovering with contacts, for the account Origin says is yours (`accessToken`, `username`
+    /// to show). The wait (72 h) survives quitting the app.
+    func startRecovery(accessToken: String, username: String, window: SessionWindow, acknowledgement: String = "") async {
         clearMessages()
         guard window.isValid else {
             errorMessage = SyncAccountError.invalidWindow.errorDescription
@@ -2400,16 +2211,15 @@ extension SyncAccount {
             errorMessage = SyncAccountError.acknowledgementNeeded.errorDescription
             return
         }
-        let identifier = raw.contains("@") ? Self.normalize(email: raw) : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let devicePriv = SyncCrypto.newPrivateKey()
             let devicePub = try SyncCrypto.publicKey(of: devicePriv)
             let ticket = try await makeAPI().startRecovery(WindowedRequest(
-                identifier: identifier, method: "contacts",
+                originAccessToken: accessToken, method: "contacts",
                 device: DeviceInfo(publicKey: devicePub, name: deviceName, platform: platformName),
                 window: window, acknowledgement: SessionWindow.acknowledgement))
             let pending = PendingRecovery(recoveryId: ticket.recoveryId, secret: ticket.secret, devicePrivateKey: devicePriv,
-                                          identifier: identifier, releaseAt: Date(syncMillis: ticket.releaseAt),
+                                          identifier: username, releaseAt: Date(syncMillis: ticket.releaseAt),
                                           expiresAt: Date(syncMillis: ticket.expiresAt), windowMs: window.milliseconds)
             credentials.savePendingRecovery(pending)
             resumeRecovery(pending)

@@ -324,17 +324,23 @@ struct SyncAPITests {
         }
     }
 
-    @Test func authRoutesSendNoTokenAndOnlyTheAuthKey() async throws {
-        let transport = StubTransport(body: #"{"kdf":{"alg":"pbkdf2-sha256","salt":"AAECAwQFBgcICQoLDA0ODw==","iterations":600000}}"#)
+    @Test func originSignInSendsNoTokenAndOnlyTheOriginAccessToken() async throws {
+        let transport = StubTransport(body: #"{"status":"no_account","username":"roham"}"#)
         let api = SyncAPI(base: URL(string: "https://api.example")!, transport: transport) {
-            Issue.record("auth routes must not ask for a token")
+            Issue.record("sign-in routes must not ask for a session token")
             return "T"
         }
-        let kdf = try await api.prelogin(email: "a@b.at")
-        #expect(kdf.iterations == 600_000 && kdf.salt.count == 16)
+        let device = DeviceInfo(publicKey: Data(repeating: 4, count: 65), name: "Mac")
+        let reply = try await api.originSignIn(OriginSignInRequest(accessToken: "origin-token", device: device, window: .hour))
+        #expect(reply.status == "no_account" && reply.username == "roham")
         let request = try #require(transport.requests.first)
-        #expect(request.url?.absoluteString == "https://api.example/v1/auth/prelogin")
+        #expect(request.url?.absoluteString == "https://api.example/v1/auth/origin")
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        let sent = try #require(request.httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        #expect(body["accessToken"] as? String == "origin-token")
+        #expect(body["windowMs"] as? Int == 3_600_000)
+        #expect(body["holdsAccountKey"] == nil)
     }
 
     @Test func unknownInviteIsNil() async throws {
@@ -365,20 +371,21 @@ actor FakeSyncServer {
     struct Account {
         var uid: String
         var email: String
-        var authKey: Data
-        var kdf: KDFParams
-        var wrappedAccountKey: Data
+        /// Set on accounts from before Origin until they move; never used to sign in.
+        var wrappedAccountKey: Data?
         var publicKey: Data
         var wrappedPrivateKey: Data
         var personalSpaceId: String
         var username: String?
-        /// Made without a password: no KDF or wrapped account key on the wire.
-        var passwordless = false
+        /// The Origin account (the fake's Origin accounts are emails); nil until linked.
+        var originSub: String?
+
+        var passwordless: Bool { wrappedAccountKey == nil }
 
         var remote: RemoteAccount {
-            RemoteAccount(uid: uid, email: email, kdf: passwordless ? nil : kdf, wrappedAccountKey: passwordless ? nil : wrappedAccountKey,
+            RemoteAccount(uid: uid, email: email, wrappedAccountKey: wrappedAccountKey,
                           publicKey: publicKey, wrappedPrivateKey: wrappedPrivateKey, personalSpaceId: personalSpaceId, username: username,
-                          hasPassword: !passwordless)
+                          hasPassword: !passwordless, originLinked: originSub != nil)
         }
 
         var displayName: String { username ?? String(email.prefix { $0 != "@" }) }
@@ -446,7 +453,6 @@ actor FakeSyncServer {
     /// The next `/changes` request gets `resetRequired` (if its `since` > 0) and the one after it this error.
     private var resetNext: Set<String> = []
     private var failChangesAfterReset: (space: String, error: SyncAPIError)?
-    private var kdfOverrides: [String: KDFParams] = [:]
     private(set) var putAttempts: [String: Int] = [:]
     private(set) var deleteRequests: [String] = []
     private(set) var registrations = 0
@@ -504,7 +510,6 @@ actor FakeSyncServer {
     func refuse(_ id: String, with error: SyncAPIError) { refusals[id] = error }
     func clearRefusal(_ id: String) { refusals[id] = nil }
     func setRateLimited(_ value: Bool) { rateLimited = value }
-    func setKDF(_ kdf: KDFParams, for email: String) { kdfOverrides[email] = kdf }
 
     /// Forgets an item entirely, as if its tombstone had passed the purge horizon.
     func purge(space: String, id: String) { items[space]?[id] = nil }
@@ -587,10 +592,6 @@ actor FakeSyncServer {
         return session.uid
     }
 
-    func prelogin(email: String) -> KDFParams {
-        kdfOverrides[email] ?? accounts[email]?.kdf ?? KDFParams(salt: Data(SHA256Fake.bytes(email).prefix(16)), iterations: 600_000)
-    }
-
     // MARK: Sign-up codes and sessions
 
     func createSignupCode(uid: String) -> SignupCode {
@@ -622,37 +623,45 @@ actor FakeSyncServer {
         tokens = tokens.filter { !($0.value.uid == uid && $0.value.id == id) }
     }
 
-    func signup(_ body: SignupRequest) throws -> RemoteSession {
-        if requireInvites {
-            if let code = body.signupCode {
-                guard let key = SyncCrypto.Invite.normalizeSignupCode(code), let record = signupCodes[key], !record.used else {
-                    throw SyncAPIError.server(status: 403, code: "invite_invalid", message: "", retryAfter: nil)
-                }
-                signupCodes[key]?.used = true
-            } else if let inviteId = body.groupInviteId {
-                guard let invite = invites[inviteId], !invite.used else {
-                    throw SyncAPIError.server(status: 403, code: "invite_invalid", message: "", retryAfter: nil)
-                }
-            } else {
-                throw SyncAPIError.server(status: 403, code: "invite_required", message: "", retryAfter: nil)
-            }
+    /// The fake's Origin: an access token is `origin:<email>`, and that email is the Origin account.
+    static func originToken(_ email: String) -> String { "origin:" + email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    private func originAccount(_ token: String) throws -> String {
+        guard token.hasPrefix("origin:"), token.count > 7 else {
+            throw SyncAPIError.server(status: 401, code: "invalid_token", message: "", retryAfter: nil)
         }
-        guard accounts[body.email] == nil else { throw SyncAPIError.server(status: 409, code: "conflict", message: "", retryAfter: nil) }
-        if let name = body.username, isTaken(name) { throw Self.usernameTaken() }
-        let account = Account(uid: body.uid, email: body.email, authKey: body.authKey, kdf: body.kdf,
-                              wrappedAccountKey: body.wrappedAccountKey, publicKey: body.publicKey,
-                              wrappedPrivateKey: body.wrappedPrivateKey, personalSpaceId: body.personalSpace.id,
-                              username: body.username)
-        accounts[body.email] = account
-        createSpace(id: body.personalSpace.id, kind: "personal", owner: body.uid, wrappedKey: body.personalSpace.wrappedKey)
-        return RemoteSession(token: issueToken(for: body.uid, deviceName: body.deviceName), expiresAt: nil, account: account.remote)
+        return String(token.dropFirst(7))
     }
 
-    func login(email: String, authKey: Data, deviceName: String? = nil) throws -> RemoteSession {
-        guard let account = accounts[email], account.authKey == authKey else {
-            throw SyncAPIError.server(status: 401, code: "invalid_credentials", message: "", retryAfter: nil)
+    private func checkInvite(signupCode: String?, groupInviteId: String?) throws {
+        guard requireInvites else { return }
+        if let code = signupCode {
+            guard let key = SyncCrypto.Invite.normalizeSignupCode(code), let record = signupCodes[key], !record.used else {
+                throw SyncAPIError.server(status: 403, code: "invite_invalid", message: "", retryAfter: nil)
+            }
+            signupCodes[key]?.used = true
+        } else if let inviteId = groupInviteId {
+            guard let invite = invites[inviteId], !invite.used else {
+                throw SyncAPIError.server(status: 403, code: "invite_invalid", message: "", retryAfter: nil)
+            }
+        } else {
+            throw SyncAPIError.server(status: 403, code: "invite_required", message: "", retryAfter: nil)
         }
-        return RemoteSession(token: issueToken(for: account.uid, deviceName: deviceName), expiresAt: nil, account: account.remote)
+    }
+
+    /// An account from before Origin, signed in with its password on one device (which holds AK).
+    func legacyAccount(email: String, username: String, accountKey: Data, privateKey priv: Data, linked: Bool = false,
+                       deviceName: String = "Old Mac") throws -> RemoteSession {
+        let uid = SyncCrypto.newID()
+        let pub = try SyncCrypto.publicKey(of: priv)
+        let personalId = SyncCrypto.newID()
+        let account = Account(uid: uid, email: email, wrappedAccountKey: Data(repeating: 7, count: 60), publicKey: pub,
+                              wrappedPrivateKey: try SyncCrypto.seal(priv, key: accountKey, aad: SyncCrypto.AAD.privateKey(uid: uid)),
+                              personalSpaceId: personalId, username: username, originSub: linked ? email : nil)
+        accounts[email] = account
+        createSpace(id: personalId, kind: "personal", owner: uid,
+                    wrappedKey: try SyncCrypto.wrapSpaceKey(SyncCrypto.randomBytes(32), spaceId: personalId, memberUid: uid, memberPublicKey: pub))
+        return RemoteSession(token: issueToken(for: uid, deviceName: deviceName), expiresAt: nil, account: account.remote)
     }
 
     func logout(token: String) { tokens[token] = nil }
@@ -660,12 +669,15 @@ actor FakeSyncServer {
     // MARK: Passwordless
 
     func passwordlessSignup(_ body: PasswordlessSignupRequest) throws -> RemoteSession {
-        let email = body.email ?? "google-\(body.uid.prefix(6))@gmail.com"
-        guard accounts[email] == nil else { throw SyncAPIError.server(status: 409, code: "conflict", message: "", retryAfter: nil) }
+        let email = try originAccount(body.originAccessToken)
+        try checkInvite(signupCode: body.signupCode, groupInviteId: body.groupInviteId)
+        guard !accounts.values.contains(where: { $0.originSub == email }) else {
+            throw SyncAPIError.server(status: 409, code: "origin_account_exists", message: "", retryAfter: nil)
+        }
         if isTaken(body.username) { throw Self.usernameTaken() }
-        let account = Account(uid: body.uid, email: email, authKey: Data(), kdf: KDFParams(salt: Data(count: 16), iterations: 600_000),
-                              wrappedAccountKey: Data(), publicKey: body.publicKey, wrappedPrivateKey: body.wrappedPrivateKey,
-                              personalSpaceId: body.personalSpace.id, username: body.username, passwordless: true)
+        let account = Account(uid: body.uid, email: email, wrappedAccountKey: nil, publicKey: body.publicKey,
+                              wrappedPrivateKey: body.wrappedPrivateKey, personalSpaceId: body.personalSpace.id,
+                              username: body.username, originSub: email)
         accounts[email] = account
         createSpace(id: body.personalSpace.id, kind: "personal", owner: body.uid, wrappedKey: body.personalSpace.wrappedKey)
         let token = issueToken(for: body.uid, deviceName: body.device.name)
@@ -673,13 +685,45 @@ actor FakeSyncServer {
         return RemoteSession(token: token, expiresAt: nil, account: account.remote)
     }
 
-    func requestDeviceLogin(_ body: WindowedRequest) -> DeviceLoginTicket {
-        let uid = accounts.values.first { $0.email == body.identifier || $0.username?.lowercased() == body.identifier.lowercased() }?.uid
+    func originSignIn(_ body: OriginSignInRequest) throws -> OriginSignInReply {
+        let sub = try originAccount(body.accessToken)
+        guard let account = accounts.values.first(where: { $0.originSub == sub }) else {
+            return OriginSignInReply(status: "no_account", username: String(sub.prefix { $0 != "@" }))
+        }
+        if body.holdsAccountKey {
+            let token = issueToken(for: account.uid, deviceName: body.device.name)
+            tokens[token]?.isDevice = true
+            tokens[token]?.windowMs = body.window.milliseconds
+            let sessionId = tokens[token]!.id
+            let sealed = try PasswordlessCrypto.wrap(Data(token.utf8), to: account.publicKey,
+                                                     info: PasswordlessCrypto.originSessionInfo(sessionId: sessionId),
+                                                     aad: PasswordlessCrypto.originSessionAAD(uid: account.uid, sessionId: sessionId))
+            return OriginSignInReply(status: "signed_in", expiresAt: body.window.milliseconds.map { Date.now.syncMillis + $0 },
+                                     sessionId: sessionId, sealedToken: sealed, account: account.remote)
+        }
         let id = SyncCrypto.newID()
         let secret = SyncCrypto.newID()
-        deviceRequests[id] = DeviceRequest(uid: uid, secret: secret, devicePublicKey: body.device.publicKey, deviceName: body.device.name,
+        deviceRequests[id] = DeviceRequest(uid: account.uid, secret: secret, devicePublicKey: body.device.publicKey, deviceName: body.device.name,
                                            windowMs: body.window.milliseconds, createdAt: Date.now.syncMillis)
-        return DeviceLoginTicket(requestId: id, secret: secret, expiresAt: Date.now.addingTimeInterval(300).syncMillis)
+        return OriginSignInReply(status: "pending", requestId: id, secret: secret, expiresAt: Date.now.addingTimeInterval(300).syncMillis)
+    }
+
+    func linkOrigin(uid: String, token: String, accessToken: String, devicePublicKey: Data?) throws -> OriginLink {
+        let sub = try originAccount(accessToken)
+        var account = try account(uid: uid)
+        guard account.originSub == nil || account.originSub == sub,
+              !accounts.values.contains(where: { $0.uid != uid && $0.originSub == sub }) else {
+            throw SyncAPIError.server(status: 409, code: "origin_conflict", message: "", retryAfter: nil)
+        }
+        if tokens[token]?.isDevice != true {
+            guard devicePublicKey != nil else { throw SyncAPIError.server(status: 400, code: "invalid", message: "", retryAfter: nil) }
+            tokens[token]?.isDevice = true
+            account.wrappedAccountKey = nil   // the password is retired
+        }
+        account.originSub = sub
+        accounts[account.email] = account
+        let session = try sessions(token: token).first { $0.current }!
+        return OriginLink(account: account.remote, session: session)
     }
 
     func pendingDeviceRequests(uid: String) -> [PendingDeviceRequest] {
@@ -730,22 +774,11 @@ actor FakeSyncServer {
 
     func remoteAccount(uid: String) throws -> RemoteAccount { try account(uid: uid).remote }
 
-    func changePassword(uid: String, token: String, _ body: PasswordChange) throws {
-        var account = try account(uid: uid)
-        guard account.authKey == body.authKey else {
-            throw SyncAPIError.server(status: 401, code: "invalid_credentials", message: "", retryAfter: nil)
-        }
-        account.authKey = body.newAuthKey
-        account.kdf = body.kdf
-        account.wrappedAccountKey = body.wrappedAccountKey
-        accounts[account.email] = account
-        tokens = tokens.filter { $0.value.uid != uid || $0.key == token }   // other sessions end
-    }
-
-    func deleteAccount(uid: String, authKey: Data) throws {
+    /// From a device session, with the username typed.
+    func deleteAccount(uid: String, token: String, confirm: String) throws {
         let account = try account(uid: uid)
-        guard account.authKey == authKey else {
-            throw SyncAPIError.server(status: 401, code: "invalid_credentials", message: "", retryAfter: nil)
+        guard tokens[token]?.isDevice == true, confirm.lowercased() == account.username?.lowercased() else {
+            throw SyncAPIError.server(status: 400, code: "invalid", message: "", retryAfter: nil)
         }
         accounts[account.email] = nil
         tokens = tokens.filter { $0.value.uid != uid }
@@ -1216,26 +1249,23 @@ nonisolated struct FakeClient: SyncService {
         return try await server.uid(forToken: try await token())
     }
 
-    func prelogin(email: String) async throws -> KDFParams { await server.prelogin(email: email) }
-    func signup(_ body: SignupRequest) async throws -> RemoteSession { try await server.signup(body) }
-    func login(email: String, authKey: Data, deviceName: String?) async throws -> RemoteSession {
-        try await server.login(email: email, authKey: authKey, deviceName: deviceName)
-    }
     func logout() async throws { await server.logout(token: try await token()) }
     func passwordlessSignup(_ body: PasswordlessSignupRequest) async throws -> RemoteSession { try await server.passwordlessSignup(body) }
-    func requestDeviceLogin(_ body: WindowedRequest) async throws -> DeviceLoginTicket { await server.requestDeviceLogin(body) }
+    func originSignIn(_ body: OriginSignInRequest) async throws -> OriginSignInReply { try await server.originSignIn(body) }
+    func linkOrigin(accessToken: String, devicePublicKey: Data?) async throws -> OriginLink {
+        try await server.linkOrigin(uid: try await caller(), token: try await token(), accessToken: accessToken, devicePublicKey: devicePublicKey)
+    }
     func pollDeviceLogin(id: String, secret: String) async throws -> DeviceLoginPoll { try await server.pollDeviceLogin(id: id, secret: secret) }
     func deviceRequests() async throws -> [PendingDeviceRequest] { await server.pendingDeviceRequests(uid: try await caller()) }
     func approveDeviceRequest(id: String, number: Int, wrappedAccountKey: Data?) async throws {
         try await server.approveDeviceRequest(uid: try await caller(), id: id, number: number, wrappedAccountKey: wrappedAccountKey)
     }
     func denyDeviceRequest(id: String, block: Bool) async throws { await server.denyDeviceRequest(uid: try await caller(), id: id) }
-    func changePassword(_ body: PasswordChange) async throws {
-        try await server.changePassword(uid: try await caller(), token: try await token(), body)
-    }
     func account() async throws -> RemoteAccount { try await server.remoteAccount(uid: try await caller()) }
     func setUsername(_ username: String) async throws -> String { try await server.setUsername(uid: try await caller(), username) }
-    func deleteAccount(authKey: Data) async throws { try await server.deleteAccount(uid: try await caller(), authKey: authKey) }
+    func deletePasswordlessAccount(confirm: String) async throws {
+        try await server.deleteAccount(uid: try await caller(), token: try await token(), confirm: confirm)
+    }
 
     func createSignupCode() async throws -> SignupCode { await server.createSignupCode(uid: try await caller()) }
     func signupCodes() async throws -> [OpenSignupCode] { await server.signupCodes(uid: try await caller()) }
@@ -2038,12 +2068,9 @@ struct SyncEngineTests {
 
 final class MemoryCredentials: SyncSessionStore {
     var saved: StoredSyncSession?
-    var floors: [String: Int] = [:]
     func load() -> StoredSyncSession? { saved }
     func save(_ session: StoredSyncSession) { saved = session }
     func clear() { saved = nil }
-    func kdfFloors() -> [String: Int] { floors }
-    func saveKDFFloors(_ floors: [String: Int]) { self.floors = floors }
 }
 
 /// One Mac's SyncAccount wired to the fake server.
@@ -2091,56 +2118,72 @@ final class AccountHarness {
 
 @MainActor
 struct SyncAccountTests {
-    @Test func signUpSignInAndWrongPassword() async throws {
+    @Test func signUpThenAnotherMacSignsInWithOriginAndApproval() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server)
-        await mac1.account.signUp(email: "  Alice@Example.com ", password: "correct horse", username: "useralice")
+        await mac1.account.signUp(email: "  Alice@Example.com ", username: "useralice")
         #expect(mac1.account.state == .signedIn(email: "alice@example.com"))
         let stored = try #require(mac1.credentials.saved)
-        #expect(stored.token != nil && stored.accountKey.count == 32)
-        #expect(await server.accounts["alice@example.com"]?.kdf.iterations == 600_000)
+        #expect(stored.token != nil && stored.accountKey.count == 32 && stored.isDeviceSession == true)
+        #expect(await server.accounts["alice@example.com"]?.originSub == "alice@example.com")
+        #expect(mac1.account.originLinked == true)
 
         let mac2 = try AccountHarness(server)
-        await mac2.account.signIn(email: "alice@example.com", password: "wrong horse")
-        #expect(mac2.account.state == .signedOut)
-        #expect(mac2.account.errorMessage == "Wrong email or password.")
-
-        await mac2.account.signIn(email: "ALICE@example.com", password: "correct horse")
+        try await mac2.account.signIn(email: "ALICE@example.com", approvedBy: mac1.account)
         #expect(mac2.account.state == .signedIn(email: "alice@example.com"))
         #expect(mac2.credentials.saved?.uid == stored.uid)
         #expect(mac2.credentials.saved?.accountKey == stored.accountKey)
 
+        // Signing up again with the same Origin account asks the account's devices instead.
         let mac3 = try AccountHarness(server)
-        await mac3.account.signUp(email: "alice@example.com", password: "another one", username: "useralice")
-        #expect(mac3.account.errorMessage == SyncAccountError.emailTaken.errorDescription)
+        await mac3.account.signUp(email: "alice@example.com", username: "useralice")
+        #expect(mac3.account.originSignup == nil)
+        #expect(mac3.account.deviceLogin?.isWaiting == true)
+        mac3.account.cancelDeviceLogin()
     }
 
-    @Test func passwordChangeEndsOtherSessionsAndTheyUnlockWithTheNewOne() async throws {
+    @Test func aPasswordMacMovesToOriginWithoutThePassword() async throws {
         let server = FakeSyncServer()
-        let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@b.at", password: "old password", username: "usera")
-        await mac2.account.signIn(email: "a@b.at", password: "old password")
-        mac1.store.ingest(.text("before the change"))
-        await mac1.settle()
+        let old = try await legacyMac(server, email: "a@b.at", username: "usera")
+        #expect(old.account.isSignedIn && !old.account.isPasswordlessDevice)
+        old.store.ingest(.text("before Origin"))
+        await old.settle()
 
-        #expect(await mac1.account.changePassword(current: "nope", new: "new password") == false)
-        #expect(mac1.account.errorMessage == "The current password is wrong.")
-        #expect(await mac1.account.changePassword(current: "old password", new: "new password"))
+        #expect(await old.account.linkOrigin(accessToken: FakeSyncServer.originToken("a@b.at")))
+        #expect(old.account.isPasswordlessDevice)
+        #expect(old.credentials.saved?.devicePrivateKey?.count == 32)
+        let account = try #require(await server.accounts["a@b.at"])
+        #expect(account.passwordless && account.originSub == "a@b.at")
 
+        // Another Mac signs in with Origin; the moved Mac approves it.
+        let mac2 = try AccountHarness(server)
+        try await mac2.account.signIn(email: "a@b.at", approvedBy: old.account)
         await mac2.settle()
-        #expect(mac2.account.state == .needsPassword(email: "a@b.at"))
-        await mac2.account.unlock(password: "new password")
-        #expect(mac2.account.isSignedIn)
-        await mac2.settle()
-        #expect(mac2.store.allItems().map(\.text) == ["before the change"])
+        #expect(mac2.store.allItems().map(\.text) == ["before Origin"])
+    }
+
+    @Test func anEndedPasswordSessionComesBackWithOriginAndNoOtherDevice() async throws {
+        let server = FakeSyncServer()
+        let old = try await legacyMac(server, email: "a@b.at", username: "usera", linked: true)
+        let ak = try #require(old.credentials.saved?.accountKey)
+        await old.settle()
+        await server.endSessions(uid: try #require(old.credentials.saved?.uid))
+        await old.account.runTick()
+        #expect(old.account.state == .needsSignIn(email: "a@b.at"))
+
+        await old.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .day, end: {})
+        #expect(old.account.isSignedIn)
+        #expect(old.account.deviceLogin == nil)
+        #expect(old.credentials.saved?.accountKey == ak)
+        #expect(old.account.isPasswordlessDevice)
     }
 
     @Test func inviteCodeJoinsAGroupOnce() async throws {
         let server = FakeSyncServer()
         let alice = try AccountHarness(server), bob = try AccountHarness(server), carol = try AccountHarness(server)
-        await alice.account.signUp(email: "alice@x.at", password: "alice password", username: "useralice")
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "userbob")
-        await carol.account.signUp(email: "carol@x.at", password: "carol password", username: "usercarol")
+        await alice.account.signUp(email: "alice@x.at", username: "useralice")
+        await bob.account.signUp(email: "bob@x.at", username: "userbob")
+        await carol.account.signUp(email: "carol@x.at", username: "usercarol")
 
         let group = try await alice.account.createGroup(named: "Team Wien")
         #expect(alice.prefs.syncDefaultGroupID == group.id)
@@ -2169,8 +2212,8 @@ struct SyncAccountTests {
     @Test func groupItemsShowWhoCopiedThem() async throws {
         let server = FakeSyncServer()
         let alice = try AccountHarness(server), bob = try AccountHarness(server)
-        await alice.account.signUp(email: "alice@x.at", password: "alice password", username: "Alice")
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "bobby")
+        await alice.account.signUp(email: "alice@x.at", username: "Alice")
+        await bob.account.signUp(email: "bob@x.at", username: "bobby")
         #expect(alice.account.username == "Alice")
         let group = try await alice.account.createGroup(named: "Team")
         try await bob.account.join(try await bob.account.previewInvite(code: try await alice.account.createInviteCode(for: group)))
@@ -2198,7 +2241,7 @@ struct SyncAccountTests {
         // A server without member names: fall back to the group's name.
         await server.setListsMembers(false)
         let other = try AccountHarness(server)
-        await other.account.signUp(email: "carol@x.at", password: "carol password", username: "carol")
+        await other.account.signUp(email: "carol@x.at", username: "carol")
         try await other.account.join(try await other.account.previewInvite(code: try await alice.account.createInviteCode(for: group)))
         await other.settle()
         let seen = try #require(other.store.items(inSpace: group.id).first)
@@ -2208,8 +2251,8 @@ struct SyncAccountTests {
     @Test func itemsSyncedBeforeUsernamesLearnTheirAuthor() async throws {
         let server = FakeSyncServer()
         let alice = try AccountHarness(server), bob = try AccountHarness(server)
-        await alice.account.signUp(email: "alice@x.at", password: "alice password", username: "Alice")
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "bobby")
+        await alice.account.signUp(email: "alice@x.at", username: "Alice")
+        await bob.account.signUp(email: "bob@x.at", username: "bobby")
         let group = try await alice.account.createGroup(named: "Team")
         try await bob.account.join(try await bob.account.previewInvite(code: try await alice.account.createInviteCode(for: group)))
         alice.store.ingest(.text("old item"), spaceID: group.id)
@@ -2232,11 +2275,11 @@ struct SyncAccountTests {
     @Test func signUpRefusesATakenOrInvalidUsername() async throws {
         let server = FakeSyncServer()
         let a = try AccountHarness(server), b = try AccountHarness(server)
-        await a.account.signUp(email: "a@x.at", password: "a password", username: "sam")
-        await b.account.signUp(email: "b@x.at", password: "b password", username: "SAM")
+        await a.account.signUp(email: "a@x.at", username: "sam")
+        await b.account.signUp(email: "b@x.at", username: "SAM")
         #expect(!b.account.isSignedIn)
         #expect(b.account.errorMessage == SyncAccountError.usernameTaken.localizedDescription)
-        await b.account.signUp(email: "b@x.at", password: "b password", username: "-sam")
+        await b.account.signUp(email: "b@x.at", username: "-sam")
         #expect(!b.account.isSignedIn)
         #expect(SyncAccount.usernameProblem("ab") != nil)
         #expect(SyncAccount.usernameProblem("Größe_2.0") == nil)
@@ -2247,8 +2290,8 @@ struct SyncAccountTests {
     @Test func revokedInvitesStopWorking() async throws {
         let server = FakeSyncServer()
         let alice = try AccountHarness(server), bob = try AccountHarness(server)
-        await alice.account.signUp(email: "alice@x.at", password: "alice password", username: "useralice")
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "userbob")
+        await alice.account.signUp(email: "alice@x.at", username: "useralice")
+        await bob.account.signUp(email: "bob@x.at", username: "userbob")
         let group = try await alice.account.createGroup(named: "Ops")
         let code = try await alice.account.createInviteCode(for: group)
         let pending = try #require(try await alice.account.pendingInvites(for: group).first)
@@ -2259,7 +2302,7 @@ struct SyncAccountTests {
     @Test func signOutAndDeleteAccount() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
-        await mac.account.signUp(email: "a@b.at", password: "a password", username: "usera")
+        await mac.account.signUp(email: "a@b.at", username: "usera")
         let group = try await mac.account.createGroup(named: "G")
         mac.store.ingest(.text("mine"))
         mac.store.ingest(.text("group item"), spaceID: group.id)
@@ -2270,11 +2313,12 @@ struct SyncAccountTests {
         #expect(mac.credentials.saved == nil)
         #expect(mac.store.allItems().map(\.text) == ["mine"])     // personal history stays
 
-        await mac.account.signIn(email: "a@b.at", password: "a password")
-        #expect(await mac.account.deleteAccount(password: "wrong") == false)
-        #expect(await mac.account.deleteAccount(password: "a password"))
-        #expect(mac.account.state == .signedOut)
-        #expect(await server.accounts["a@b.at"] == nil)
+        let other = try AccountHarness(server)
+        await other.account.signUp(email: "b@b.at", username: "userb")
+        #expect(await other.account.deletePasswordlessAccount(confirm: "someone") == false)
+        #expect(await other.account.deletePasswordlessAccount(confirm: "userb"))
+        #expect(other.account.state == .signedOut)
+        #expect(await server.accounts["b@b.at"] == nil)
     }
 }
 
@@ -2308,8 +2352,8 @@ struct SyncHardeningTests {
     @Test func aTickWithThreeImagesWhileLocalChangesFireLandsThemAll() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@x.at", password: "a password", username: "usera")
-        await mac2.account.signIn(email: "a@x.at", password: "a password")
+        await mac1.account.signUp(email: "a@x.at", username: "usera")
+        try await mac2.account.signIn(email: "a@x.at", approvedBy: mac1.account)
         await mac2.settle()
         for seed in 0..<3 { try ingestImage(mac1.store, seed: seed) }
         await mac1.settle()
@@ -2374,10 +2418,9 @@ struct SyncHardeningTests {
     }
 
     // Bug 4: retention while the session has ended must not become DELETEs later.
-    @Test func retentionWhileWaitingForThePasswordSendsNoDelete() async throws {
+    @Test func retentionWhileTheSessionIsPausedSendsNoDelete() async throws {
         let server = FakeSyncServer()
-        let mac = try AccountHarness(server)
-        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        let mac = try await legacyMac(server, email: "a@x.at", username: "usera", linked: true)
         mac.store.ingest(.text("old"), now: .now.addingTimeInterval(-40 * 86_400))
         await mac.settle()
         let personal = try #require(mac.credentials.saved?.personalSpaceId)
@@ -2386,12 +2429,12 @@ struct SyncHardeningTests {
         let uid = try #require(mac.credentials.saved?.uid)
         await server.endSessions(uid: uid)
         await mac.account.runTick()
-        #expect(mac.account.state == .needsPassword(email: "a@x.at"))
+        #expect(mac.account.state == .needsSignIn(email: "a@x.at"))
         #expect(mac.account.engine == nil)
         mac.store.enforceRetention(maxItems: 0, maxAge: 30 * 86_400)
         #expect(mac.store.count() == 0)
 
-        await mac.account.unlock(password: "a password")
+        await mac.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@x.at"), window: .day, end: {})
         await mac.settle()
         #expect(await server.deleteRequests.isEmpty)
         #expect(await server.live(space: personal).count == 1)
@@ -2572,31 +2615,6 @@ struct SyncHardeningTests {
 
     // MARK: Security
 
-    @Test func kdfParametersOutsideTheBoundsOrWeakerThanBeforeAreRefused() async throws {
-        let server = FakeSyncServer()
-        let mac = try AccountHarness(server)
-        let email = "a@x.at"
-        await mac.account.signUp(email: email, password: "a password", username: "usera")
-        #expect(mac.credentials.floors[SyncAccount.kdfKey(email: email)] == 600_000)
-        mac.account.signOut()
-        let real = try #require(await server.accounts[email]?.kdf)
-
-        for iterations in [100_000, 20_000_000] {
-            await server.setKDF(KDFParams(salt: real.salt, iterations: iterations), for: email)
-            await mac.account.signIn(email: email, password: "a password")
-            #expect(!mac.account.isSignedIn)
-            #expect(mac.account.errorMessage == SyncAccountError.unsafePasswordSettings.errorDescription)
-        }
-        await server.setKDF(real, for: email)
-        mac.credentials.floors[SyncAccount.kdfKey(email: email)] = 800_000   // this Mac saw stronger settings before
-        await mac.account.signIn(email: email, password: "a password")
-        #expect(!mac.account.isSignedIn)
-        #expect(mac.account.errorMessage == SyncAccountError.weakerPasswordSettings.errorDescription)
-
-        mac.credentials.floors[SyncAccount.kdfKey(email: email)] = 600_000
-        await mac.account.signIn(email: email, password: "a password")
-        #expect(mac.account.isSignedIn)
-    }
 
     @Test func aSpaceKeyThatChangesIsNotAdoptedUntilLeftAndRejoined() async throws {
         let server = FakeSyncServer()
@@ -2733,34 +2751,34 @@ struct SyncHardeningTests {
     @Test func signUpIsInviteOnly() async throws {
         let server = FakeSyncServer()
         let alice = try AccountHarness(server), bob = try AccountHarness(server), carol = try AccountHarness(server)
-        await alice.account.signUp(email: "alice@x.at", password: "alice password", username: "alice")
+        await alice.account.signUp(email: "alice@x.at", username: "alice")
         #expect(alice.credentials.saved?.spaceKeyPins?.keys.contains(try #require(alice.credentials.saved?.personalSpaceId)) == true)
         await server.setRequireInvites(true)
 
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "bob")
+        await bob.account.signUp(email: "bob@x.at", username: "bob")
         #expect(!bob.account.isSignedIn)
-        #expect(bob.account.errorMessage?.contains("Sign-up needs an invite code") == true)
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "bob", inviteCode: " ")
+        #expect(bob.account.errorMessage?.contains("unknown, already used or expired") == true)
+        await bob.account.signUp(email: "bob@x.at", username: "bob", inviteCode: " ")
         #expect(bob.account.errorMessage == SyncAccountError.inviteRequired.errorDescription)
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "bob", inviteCode: "nonsense")
+        await bob.account.signUp(email: "bob@x.at", username: "bob", inviteCode: "nonsense")
         #expect(bob.account.errorMessage == SyncAccountError.invalidInviteCode.errorDescription)
 
         let code = try await alice.account.createSignupCode()
         #expect(code.code.count == 19)
         #expect(try await alice.account.openSignupCodes().count == 1)
-        await bob.account.signUp(email: "bob@x.at", password: "bob password", username: "bob",
+        await bob.account.signUp(email: "bob@x.at", username: "bob",
                                  inviteCode: code.code.lowercased().replacingOccurrences(of: "-", with: " "))
         #expect(bob.account.isSignedIn)
         #expect(try await alice.account.openSignupCodes().isEmpty)
 
-        await carol.account.signUp(email: "carol@x.at", password: "carol password", username: "carol", inviteCode: code.code)
+        await carol.account.signUp(email: "carol@x.at", username: "carol", inviteCode: code.code)
         #expect(!carol.account.isSignedIn)
         #expect(carol.account.errorMessage?.contains("unknown, already used or expired") == true)
 
         // A group's invite code works too, and the new account joins that group right away.
         let group = try await alice.account.createGroup(named: "Team")
         let groupCode = try await alice.account.createInviteCode(for: group)
-        await carol.account.signUp(email: "carol@x.at", password: "carol password", username: "carol", inviteCode: groupCode)
+        await carol.account.signUp(email: "carol@x.at", username: "carol", inviteCode: groupCode)
         #expect(carol.account.isSignedIn)
         #expect(carol.account.groups.map(\.name) == ["Team"])
 
@@ -2773,8 +2791,8 @@ struct SyncHardeningTests {
     @Test func devicesListSignOutAndSendToDevice() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@x.at", password: "a password", username: "usera")
-        await mac2.account.signIn(email: "a@x.at", password: "a password")
+        await mac1.account.signUp(email: "a@x.at", username: "usera")
+        try await mac2.account.signIn(email: "a@x.at", approvedBy: mac1.account)
         await mac1.account.refreshDevices()
         await mac2.account.refreshDevices()
         #expect(mac1.account.devices.count == 2)
@@ -2798,18 +2816,18 @@ struct SyncHardeningTests {
         #expect(sentFrom != nil)
         #expect(mac2.store.items(inSpace: nil).first?.id == item.id)
 
-        // Signing out another device ends its session.
+        // Signing out another device ends its session, and that device wipes what it synced.
         try await mac1.account.signOut(try #require(mac1.account.devices.first { !$0.isCurrent }))
         #expect(mac1.account.devices.count == 1)
         await mac2.settle()
-        #expect(mac2.account.state == .needsPassword(email: "a@x.at"))
+        #expect(mac2.account.state == .signedOut)
     }
 
     @Test func pollingFollowsThePanelAndActivityAndStatusIsSimple() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
         #expect(mac.account.status == .signedOut)
-        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.account.signUp(email: "a@x.at", username: "usera")
         await mac.settle()
         #expect(mac.account.status == .idle)
         #expect(mac.account.lastSyncAt != nil)
@@ -2851,8 +2869,8 @@ struct SyncHardeningTests {
     @Test func headsPollsSyncOnlyWhenSomethingChanged() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@x.at", password: "a password", username: "usera")
-        await mac2.account.signIn(email: "a@x.at", password: "a password")
+        await mac1.account.signUp(email: "a@x.at", username: "usera")
+        try await mac2.account.signIn(email: "a@x.at", approvedBy: mac1.account)
         await mac1.settle()
         await mac2.settle()
 
@@ -2900,8 +2918,8 @@ struct SyncHardeningTests {
         let server = FakeSyncServer()
         await server.setWaits(true)
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@x.at", password: "a password", username: "usera")
-        await mac2.account.signIn(email: "a@x.at", password: "a password")
+        await mac1.account.signUp(email: "a@x.at", username: "usera")
+        try await mac2.account.signIn(email: "a@x.at", approvedBy: mac1.account)
         await mac1.settle()
         await mac2.settle()
 
@@ -2935,7 +2953,7 @@ struct SyncHardeningTests {
     @Test func aCaptureIsPushedRightAwayAndLaterEditsDoNotHoldItBack() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
-        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.account.signUp(email: "a@x.at", username: "usera")
         await mac.settle()
         let personal = try #require(mac.credentials.saved?.personalSpaceId)
         let before = await server.live(space: personal).count
@@ -2956,7 +2974,7 @@ struct SyncHardeningTests {
         let server = FakeSyncServer()
         await server.setWaits(true)
         let mac = try AccountHarness(server)
-        await mac.account.signUp(email: "a@x.at", password: "a password", username: "usera")
+        await mac.account.signUp(email: "a@x.at", username: "usera")
         await mac.settle()
         _ = await mac.account.poll()
         #expect(mac.account.pollInterval == .zero)
@@ -2971,8 +2989,8 @@ struct SyncHardeningTests {
         let server = FakeSyncServer()
         await server.setSupportsHeads(false)
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@x.at", password: "a password", username: "usera")
-        await mac2.account.signIn(email: "a@x.at", password: "a password")
+        await mac1.account.signUp(email: "a@x.at", username: "usera")
+        try await mac2.account.signIn(email: "a@x.at", approvedBy: mac1.account)
         await mac2.settle()
         #expect(!mac2.account.usesHeads)
         #expect(mac2.account.lastHeads == nil)
