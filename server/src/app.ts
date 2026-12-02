@@ -10,27 +10,13 @@ import type { Features } from "./config.js";
 import { decryptEmail, emailIndex, encryptEmail, type ServerKeys } from "./keys.js";
 import type { GoogleVerifier } from "./google.js";
 import { registerPasswordless, type Geo, sessionJson, SESSION_COLUMNS, INDEFINITE_YEARS, SECURITY_REVISION } from "./passwordless.js";
-import { RateLimiter, Semaphore } from "./rateLimit.js";
+import { RateLimiter } from "./rateLimit.js";
 import { localChanges, type ChangeFeed } from "./changes.js";
 import type { PushSender } from "./apns.js";
 import { PUSH_SOURCES, pushNotifier } from "./push.js";
 import { isPublicShareOpen, registerShares } from "./shares.js";
 import { registerOrigin, type OriginVerifier } from "./origin.js";
-import {
-  burnScrypt,
-  FAKE_KDF_ITERATIONS,
-  fakeSalt,
-  hashAuthKey,
-  issueSignupCode,
-  newSessionToken,
-  normalizeSignupCode,
-  preloginKey,
-  rateKey,
-  SESSION_DAYS,
-  signupCodeHash,
-  tokenHash,
-  verifyAuthKey,
-} from "./auth.js";
+import { issueSignupCode, newSessionToken, normalizeSignupCode, preloginKey, rateKey, SESSION_DAYS, signupCodeHash, tokenHash } from "./auth.js";
 
 export interface Caller {
   uid: string;
@@ -87,6 +73,8 @@ export class ApiError extends Error {
 }
 
 const notFound = () => new ApiError(404, "not_found", "Not found");
+/** What every password route answers now: the client is too old. */
+export const originRequired = () => new ApiError(410, "origin_required", "Clipboard2 now signs in with Origin. Update the app, then sign in with Origin.");
 const usernameTaken = () => new ApiError(409, "username_taken", "That username is taken");
 /** The unique index on lower(username) fired (a race past the explicit check). */
 const isUsernameConflict = (error: { code?: string; constraint?: string }) => error.code === "23505" && error.constraint === "users_username";
@@ -108,7 +96,6 @@ const b64 = (maxBytes: number) =>
     .refine((b) => b.length <= maxBytes, `at most ${maxBytes} bytes`);
 const millis = z.number().int().nonnegative().max(8.64e15);
 const category = z.enum(["history", "pinned", "snippet", "secret", "folder", "otp", "origin"]);
-const kdf = z.object({ salt: b64(64).refine((b) => b.length >= 16, "salt too short"), iterations: z.number().int().min(100_000).max(10_000_000) });
 const sealed = b64(4096);
 const publicKey = b64(65).refine((b) => b.length === 65 && b[0] === 0x04, "X9.63 uncompressed P-256 key");
 
@@ -122,25 +109,7 @@ const username = z
   .transform((s) => s.normalize("NFC"))
   .pipe(z.string().regex(/^[\p{L}\p{Nd}][\p{L}\p{Nd}_.-]{2,23}$/u, "3–24 letters, digits, _ . or -, starting with a letter or digit"));
 const inviteId = z.string().regex(/^[0-9a-f]{64}$/, "64 hex chars");
-const preloginBody = z.object({ email });
-const signupBody = z.object({
-  email,
-  username: username.optional(),
-  signupCode: z.string().max(64).optional(),
-  groupInviteId: inviteId.optional(),
-  authKey,
-  kdf,
-  uid: uuid,
-  wrappedAccountKey: sealed,
-  publicKey,
-  wrappedPrivateKey: sealed,
-  personalSpace: z.object({ id: uuid, wrappedKey: sealed }),
-  deviceName,
-});
-const platform = z.string().trim().max(20).optional();
-const loginBody = z.object({ email, authKey, deviceName, platform });
-const passwordBody = z.object({ authKey, newAuthKey: authKey, kdf, wrappedAccountKey: sealed });
-const deleteAccountBody = z.object({ authKey: authKey.optional(), confirm: z.string().max(100).optional() });
+const deleteAccountBody = z.object({ confirm: z.string().max(100).optional() });
 const usernameBody = z.object({ username });
 const groupBody = z.object({ id: uuid, encryptedName: sealed, wrappedKey: sealed });
 const renameBody = z.object({ encryptedName: sealed });
@@ -170,10 +139,6 @@ const changesQuery = z.object({
 });
 const blobBody = z.object({ id: uuid, size: z.number().int().positive(), ifGenerationMatch: z.boolean().optional() });
 const deleteQuery = z.object({ updatedAt: z.coerce.number().int().nonnegative() });
-
-/** The account that signs in with a password at this address: its own, or one a verified claim took it from. */
-const PASSWORD_USER_BY_EMAIL = `SELECT * FROM users WHERE (email_index = $1 OR email_released_index = $1) AND auth_hash IS NOT NULL
-  ORDER BY (email_index = $1) DESC NULLS LAST LIMIT 1`;
 
 interface UserRow {
   uid: string;
@@ -425,7 +390,6 @@ export function buildApp(deps: Deps): FastifyInstance {
   const addServerBytes = (delta: number) => {
     if (serverTotal) serverTotal.bytes += delta;
   };
-  const scryptSlots = new Semaphore(limits.scryptConcurrency, limits.scryptQueue);
   const serverKey = preloginKey(pool);
   serverKey.catch(() => {}); // surfaced on first prelogin instead of as an unhandled rejection
   const lastPurge = new Map<string, number>();
@@ -522,13 +486,6 @@ export function buildApp(deps: Deps): FastifyInstance {
     }
   };
 
-  /** Runs scrypt work in one of the few slots; beyond the queue the caller is told to come back. */
-  const withScrypt = <T>(fn: () => Promise<T>): Promise<T> => {
-    const running = scryptSlots.run(fn);
-    if (!running) throw new ApiError(429, "rate_limited", "The server is busy; try again in a moment", { retryAfter: 2 });
-    return running;
-  };
-
   const geoOf = (request: FastifyRequest): Geo | null => {
     if (deps.geo) return deps.geo(request);
     if (!feature.geoHeaders) return null;
@@ -574,24 +531,6 @@ export function buildApp(deps: Deps): FastifyInstance {
 
   const indexOf = (address: string) => emailIndex(keys, address);
 
-  /**
-   * Checks authKey against the stored scrypt hash; null for unknown users (or accounts without a
-   * password) after the same work. By email it finds the account holding the address, or one whose
-   * unverified address a verified account took over (so its password still works).
-   */
-  const checkAuthKey = async (db: Queryable, where: { uid?: string; email?: string }, key: Buffer) => {
-    const { rows } = await db.query<{ uid: string; auth_salt: Buffer; auth_hash: Buffer }>(
-      where.uid ? "SELECT uid, auth_salt, auth_hash FROM users WHERE uid = $1 AND auth_hash IS NOT NULL" : PASSWORD_USER_BY_EMAIL,
-      [where.uid ?? indexOf(where.email!)],
-    );
-    const user = rows[0];
-    if (!user) {
-      await withScrypt(() => burnScrypt(key));
-      return null;
-    }
-    return (await withScrypt(() => verifyAuthKey(key, user.auth_salt, user.auth_hash))) ? user.uid : null;
-  };
-
   // MARK: Account
 
   /**
@@ -612,15 +551,6 @@ export function buildApp(deps: Deps): FastifyInstance {
     personalSpaceId: r.personal_space_id,
     /** Signed in with Origin, or linked to it (docs/features/origin-identity.md). */
     originLinked: r.identity_sub !== null,
-  });
-
-  app.post("/v1/auth/prelogin", async (request) => {
-    const body = preloginBody.parse(request.body);
-    await throttleAuth(request, body.email);
-    const { rows } = await pool.query<{ kdf_salt: Buffer; kdf_iterations: number }>(PASSWORD_USER_BY_EMAIL, [indexOf(body.email)]);
-    const user = rows[0];
-    const salt = user ? user.kdf_salt : fakeSalt(await serverKey, body.email);
-    return { kdf: { alg: "pbkdf2-sha256", salt: salt.toString("base64"), iterations: user?.kdf_iterations ?? FAKE_KDF_ITERATIONS } };
   });
 
   /**
@@ -647,73 +577,13 @@ export function buildApp(deps: Deps): FastifyInstance {
     throw new ApiError(403, "invite_required", "Signing up needs an invite code");
   };
 
-  app.post("/v1/auth/signup", async (request, reply) => {
-    const body = signupBody.parse(request.body);
-    await throttleAuth(request, body.email);
-    // Checked before the scrypt work (and before the email check, so it can't probe for accounts), then again in the transaction.
-    await signupInvite(pool, body);
-    const verifier = await withScrypt(() => hashAuthKey(body.authKey));
-    const index = indexOf(body.email);
-    const result = await tx(pool, async (db) => {
-      const existing = await db.query("SELECT 1 FROM users WHERE email_index = $1", [index]);
-      if (existing.rowCount) throw new ApiError(409, "conflict", "An account with that email already exists");
-      if (body.username) {
-        const taken = await db.query("SELECT 1 FROM users WHERE lower(username) = lower($1)", [body.username]);
-        if (taken.rowCount) throw usernameTaken();
-      }
-      const invite = await signupInvite(db, body);
-      const { rows } = await db.query(
-        `INSERT INTO users (uid, email_index, email_enc, fallback_name, username, auth_salt, auth_hash, kdf_salt, kdf_iterations, wrapped_account_key, public_key, wrapped_private_key, personal_space_id)
-         VALUES ($1, $12, $2, $13, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-        [
-          body.uid,
-          encryptEmail(keys, body.email),
-          body.username ?? null,
-          verifier.salt,
-          verifier.hash,
-          body.kdf.salt,
-          body.kdf.iterations,
-          body.wrappedAccountKey,
-          body.publicKey,
-          body.wrappedPrivateKey,
-          body.personalSpace.id,
-          index,
-          body.username ? null : body.email.split("@")[0],
-        ],
-      );
-      await db.query("INSERT INTO spaces (id, kind, owner_uid) VALUES ($1, 'personal', $2)", [body.personalSpace.id, body.uid]);
-      await db.query("INSERT INTO space_members (space_id, uid, role, wrapped_key) VALUES ($1, $2, 'owner', $3)", [
-        body.personalSpace.id,
-        body.uid,
-        body.personalSpace.wrappedKey,
-      ]);
-      if (invite.signupCodeId) {
-        // A concurrent sign-up with the same code waits on the row and then finds it used.
-        const used = await db.query("UPDATE signup_codes SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL AND expires_at > now()", [
-          invite.signupCodeId,
-          body.uid,
-        ]);
-        if (!used.rowCount) throw inviteInvalid();
-      }
-      const { token, expiresAt } = await startSession(db, body.uid, body.deviceName, { geo: geoOf(request) });
-      return { token, expiresAt, account: accountJson(rows[0]) };
-    }).catch((error: { code?: string; constraint?: string }) => {
-      if (isUsernameConflict(error)) throw usernameTaken();
-      if (error.code === "23505") throw new ApiError(409, "conflict", "An account with that email already exists");
-      throw error;
+  // Password accounts are gone (docs/features/origin-identity.md): everyone signs in with Origin.
+  // The old routes stay only to tell old clients so.
+  for (const path of ["/v1/auth/prelogin", "/v1/auth/signup", "/v1/auth/login"]) {
+    app.post(path, async () => {
+      throw originRequired();
     });
-    return reply.status(201).send(result);
-  });
-
-  app.post("/v1/auth/login", async (request) => {
-    const body = loginBody.parse(request.body);
-    await throttleAuth(request, body.email);
-    const uid = await checkAuthKey(pool, { email: body.email }, body.authKey);
-    if (!uid) throw new ApiError(401, "invalid_credentials", "Wrong email or password");
-    const { rows } = await pool.query("SELECT * FROM users WHERE uid = $1", [uid]);
-    const { token, expiresAt } = await startSession(pool, uid, body.deviceName, { platform: body.platform ?? null, geo: geoOf(request) });
-    return { token, expiresAt, account: accountJson(rows[0]) };
-  });
+  }
 
   app.post("/v1/auth/logout", async (request, reply) => {
     await pool.query("DELETE FROM sessions WHERE token_hash = $1", [request.caller.tokenHash]);
@@ -741,39 +611,20 @@ export function buildApp(deps: Deps): FastifyInstance {
     return { username: rows[0].username };
   });
 
-  app.put("/v1/account/password", async (request, reply) => {
-    const body = passwordBody.parse(request.body);
-    const { uid, tokenHash: current } = request.caller;
-    await throttleAuth(request, `uid:${uid}`);
-    if (!(await checkAuthKey(pool, { uid }, body.authKey))) throw new ApiError(401, "invalid_credentials", "Your current password is wrong");
-    const verifier = await withScrypt(() => hashAuthKey(body.newAuthKey));
-    await tx(pool, async (db) => {
-      await db.query(
-        "UPDATE users SET auth_salt = $2, auth_hash = $3, kdf_salt = $4, kdf_iterations = $5, wrapped_account_key = $6 WHERE uid = $1",
-        [uid, verifier.salt, verifier.hash, body.kdf.salt, body.kdf.iterations, body.wrappedAccountKey],
-      );
-      await db.query("DELETE FROM sessions WHERE uid = $1 AND token_hash <> $2", [uid, current]);
-    });
-    return reply.status(204).send();
+  app.put("/v1/account/password", async () => {
+    throw originRequired();
   });
 
   app.delete("/v1/account", async (request, reply) => {
     const body = deleteAccountBody.parse(request.body);
     const { uid } = request.caller;
     await throttleAuth(request, `uid:${uid}`);
-    if (body.authKey) {
-      if (!(await checkAuthKey(pool, { uid }, body.authKey))) throw new ApiError(401, "invalid_credentials", "Wrong password");
-    } else {
-      // Passwordless: a device session confirms with the username, typed. Password accounts always need the password.
-      const { rows } = await pool.query<{ username: string | null; has_password: boolean }>(
-        "SELECT username, auth_hash IS NOT NULL AS has_password FROM users WHERE uid = $1",
-        [uid],
-      );
-      const user = rows[0];
-      if (!user || user.has_password || request.caller.sessionKind !== "device") throw new ApiError(401, "invalid_credentials", "Wrong password");
-      if (!body.confirm || !user.username || body.confirm.trim().normalize("NFC").toLowerCase() !== user.username.toLowerCase()) {
-        throw new ApiError(400, "invalid", "Type your username to confirm");
-      }
+    // A device session confirms with the username, typed. A password session moves to Origin first.
+    if (request.caller.sessionKind !== "device") throw originRequired();
+    const { rows } = await pool.query<{ username: string | null }>("SELECT username FROM users WHERE uid = $1", [uid]);
+    const user = rows[0];
+    if (!user || !body.confirm || !user.username || body.confirm.trim().normalize("NFC").toLowerCase() !== user.username.toLowerCase()) {
+      throw new ApiError(400, "invalid", "Type your username to confirm");
     }
     const paths = await tx(pool, async (db) => {
       // Every direct space they're in or were asked into goes for both people, items and blobs included.
@@ -1922,8 +1773,8 @@ export function buildApp(deps: Deps): FastifyInstance {
     signupInvite,
     startSession,
     accountJson: accountJson as (row: never) => unknown,
-    checkPassword: async (uid, key) => (await checkAuthKey(pool, { uid }, key)) !== null,
-    schemas: { uuid, email, username, sealed, publicKey, authKey, inviteId },
+    originRequired,
+    schemas: { uuid, email, username, sealed, publicKey, inviteId },
   });
   registerOrigin(app, {
     pool,

@@ -37,8 +37,6 @@ export interface Limits {
   authenticatorsPerUser: number;
   sharedAuthenticatorsPerUser: number;
   sharesPerAuthenticator: number;
-  scryptConcurrency: number;
-  scryptQueue: number;
   /** Passwordless (docs/features/passwordless.md). */
   deviceRequestMinutes: number;
   /** Device requests and recovery starts are counted in fixed windows of this many minutes. */
@@ -91,8 +89,6 @@ export const limits = (): Limits => ({
   authenticatorsPerUser: int("LIMIT_AUTHENTICATORS_PER_USER", 200),
   sharedAuthenticatorsPerUser: int("LIMIT_SHARED_AUTHENTICATORS_PER_USER", 200),
   sharesPerAuthenticator: int("LIMIT_SHARES_PER_AUTHENTICATOR", 20),
-  scryptConcurrency: int("SCRYPT_CONCURRENCY", 2),
-  scryptQueue: int("SCRYPT_QUEUE", 8),
   deviceRequestMinutes: int("DEVICE_REQUEST_MINUTES", 5),
   requestWindowMinutes: int("REQUEST_WINDOW_MINUTES", 10),
   deviceRequestsPerAccount: int("RATE_DEVICE_REQUESTS_PER_ACCOUNT", 5),

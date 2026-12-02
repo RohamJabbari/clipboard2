@@ -8,9 +8,9 @@ import { z } from "zod";
 import type pg from "pg";
 import type { Db } from "./db.js";
 import { tx } from "./db.js";
-import { wrapTo } from "./keys.js";
+import { isP256Point, wrapTo } from "./keys.js";
 import type { Identity } from "../vendor/origin-identity.js";
-import type { PasswordlessContext, PasswordlessHelpers } from "./passwordless.js";
+import { INDEFINITE_YEARS, SESSION_COLUMNS, sessionJson, type PasswordlessContext, type PasswordlessHelpers } from "./passwordless.js";
 
 type Queryable = Pick<pg.PoolClient, "query">;
 
@@ -104,7 +104,12 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
   const { pool, passwordless } = ctx;
   const err = ctx.error;
   const signInBody = passwordless.windowed({ accessToken: originToken });
-  const linkBody = z.object({ accessToken: originToken });
+  const linkBody = z.object({
+    accessToken: originToken,
+    /** Needed from a password session, which becomes this device's passwordless session. */
+    devicePublicKey: z.string().regex(/^[A-Za-z0-9+/]{86}[A-Za-z0-9+/=]{2}$/, "base64").transform((v) => Buffer.from(v, "base64")).refine(isP256Point, "a P-256 point").optional(),
+    platform: z.string().trim().max(20).optional(),
+  });
   const tokenSubject = (token: string) => `origin:${createHash("sha256").update(token, "utf8").digest("hex")}`;
   const isUniqueViolation = (error: { code?: string }) => error.code === "23505";
 
@@ -133,7 +138,7 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
       pub,
     ]);
     if (!rows.length) {
-      const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs, true);
+      const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs);
       return reply.status(201).send({ status: "pending", ...ticket });
     }
     // Already enrolled: the same limits, pauses and blocks as a request, then a session only that key can open.
@@ -153,21 +158,36 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
   });
 
   /**
-   * Links the signed-in account to an Origin account. Only from a device session: a password
-   * session switches to passwordless first (`POST /v1/account/passwordless`, which checks the
-   * password), so the account proven here is one whose key this device holds.
+   * Links the signed-in account to an Origin account: how every account moves to Origin. A device
+   * session just links. A password session (a device that signed in with the password before Origin)
+   * already holds the account key, so the session itself is the proof: it becomes this device's
+   * passwordless session (indefinitely, as switching always did) and the password is retired for
+   * good. The account's other password devices keep their sessions and move the same way.
    */
   app.post("/v1/account/origin", async (request) => {
     const body = linkBody.parse(request.body);
-    const { uid, sessionKind } = request.caller;
+    const { uid, sessionKind, sessionId } = request.caller;
     await ctx.throttleAuth(request, `uid:${uid}`);
-    if (sessionKind !== "device") throw err(409, "password_session", "Switch this device to passwordless first");
+    if (sessionKind !== "device" && !body.devicePublicKey) throw err(400, "invalid", "devicePublicKey: required to move a password session");
     const who = await checkOrigin(ctx.origin, body.accessToken, err);
     if (who.appUserId && who.appUserId !== uid) throw err(409, "origin_conflict", "That Origin account belongs to another Clipboard2 account");
     return tx(pool, async (db) => {
-      const { rows } = await db.query("UPDATE users SET identity_sub = $2 WHERE uid = $1 AND (identity_sub IS NULL OR identity_sub = $2) RETURNING *", [uid, who.sub]);
+      const { rows } = await db.query("UPDATE users SET identity_sub = $2 WHERE uid = $1 AND (identity_sub IS NULL OR identity_sub = $2) RETURNING uid", [uid, who.sub]);
       if (!rows[0]) throw err(409, "origin_conflict", "This account is linked to another Origin account; unlink it first");
-      return ctx.accountJson(rows[0] as never);
+      if (sessionKind !== "device") {
+        await db.query(
+          `UPDATE sessions SET kind = 'device', device_public_key = $2, platform = COALESCE($3, platform), window_ms = NULL,
+             expires_at = now() + make_interval(years => $4) WHERE id = $1`,
+          [sessionId, body.devicePublicKey, body.platform ?? null, INDEFINITE_YEARS],
+        );
+        await db.query(
+          "UPDATE users SET auth_salt = NULL, auth_hash = NULL, kdf_salt = NULL, kdf_iterations = NULL, wrapped_account_key = NULL WHERE uid = $1",
+          [uid],
+        );
+      }
+      const user = (await db.query("SELECT * FROM users WHERE uid = $1", [uid])).rows[0] as never;
+      const session = (await db.query(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = $1`, [sessionId])).rows[0];
+      return { account: ctx.accountJson(user), session: sessionJson({ ...session, current: true }) };
     }).catch((error: { code?: string }) => {
       if (isUniqueViolation(error)) throw err(409, "origin_conflict", "That Origin account is linked to another Clipboard2 account");
       throw error;

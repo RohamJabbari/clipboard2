@@ -14,7 +14,8 @@ import { migrate } from "../src/db.js";
 import { cpSync, writeFileSync } from "node:fs";
 import type { BlobStorage } from "../src/services.js";
 import { issueSignupCode } from "../src/auth.js";
-import { Semaphore } from "../src/rateLimit.js";
+import { originVerifier } from "../src/origin.js";
+import type { Identity } from "../vendor/origin-identity.js";
 import * as cc from "../src/clientCrypto.js";
 import { serverKeys } from "../src/keys.js";
 import type { PushMessage, PushResult, PushSender } from "../src/apns.js";
@@ -42,9 +43,21 @@ const storage: BlobStorage = {
   },
 };
 
+/** Origin's introspection, faked: every account here signs up and signs in with Origin. */
+const originTokens = new Map<string, Identity>();
+const origin = originVerifier({ introspect: async (token) => originTokens.get(token) ?? null });
+let nextSub = 0;
+
+/** A fresh Origin access token for `sub`. */
+function originToken(sub: number, email: string | null = null) {
+  const token = randomBytes(32).toString("base64url");
+  originTokens.set(token, { userId: sub, username: `o${sub}`, displayName: null, canWrite: true, apiKey: null, email, appUserId: null });
+  return token;
+}
+
 function rebuild(overrides: Partial<Limits> = {}, extra: { push?: PushSender; pushWindowMs?: number; trustProxyHops?: number } = {}) {
   currentLimits = { ...defaultLimits(), ...overrides };
-  app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, ...extra });
+  app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, origin, ...extra });
 }
 
 beforeAll(async () => {
@@ -77,8 +90,12 @@ beforeEach(async () => {
 interface TestUser {
   uid: string;
   email: string;
-  password: string;
+  username: string;
+  /** The Origin account. */
+  sub: number;
+  /** The first device's session; `device` its key. */
   token: string;
+  device: cc.KeyPair;
   id: cc.KeyPair;
   ak: Buffer;
   personalSpaceId: string;
@@ -86,7 +103,6 @@ interface TestUser {
 }
 
 const b64 = (b: Buffer) => b.toString("base64");
-const ITERATIONS = 100_000; // the server's floor; keeps tests fast
 
 async function call(user: TestUser | string | null, method: string, url: string, body?: unknown, ip = "10.0.0.1") {
   const token = typeof user === "string" ? user : user?.token;
@@ -99,46 +115,59 @@ async function call(user: TestUser | string | null, method: string, url: string,
   return { status: res.statusCode, body: res.body ? res.json() : undefined, headers: res.headers };
 }
 
-/** Signs up exactly as a client would: password-derived keys, client-chosen uid, only authKey sent. */
-async function signUp(name: string, password = "pw-" + name, extra: Record<string, unknown> = {}): Promise<TestUser> {
-  const { res, user } = await trySignUp(name, password, extra);
+/** Signs up exactly as a client would: Origin says who it is, every key is made on the device. */
+async function signUp(name: string, extra: Record<string, unknown> = {}): Promise<TestUser> {
+  const { res, user } = await trySignUp(name, extra);
   expect(res.status).toBe(201);
   expect(res.body.account.email).toBe(user.email);
   return { ...user, token: res.body.token };
 }
 
-async function trySignUp(name: string, password = "pw-" + name, extra: Record<string, unknown> = {}) {
+async function trySignUp(name: string, extra: Record<string, unknown> = {}) {
   const uid = randomUUID();
+  const sub = ++nextSub;
   const email = `${name}-${uid.slice(0, 6)}@example.com`;
-  const salt = randomBytes(16);
-  const keys = cc.passwordKeys(password, salt, ITERATIONS);
   const ak = randomBytes(32);
   const id = cc.keyPair();
+  const device = cc.keyPair();
   const personalSpaceId = randomUUID();
   const personalKey = randomBytes(32);
-  const res = await call(null, "POST", "/v1/auth/signup", {
-    email: `  ${email.toUpperCase()} `,
-    authKey: b64(keys.authKey),
-    kdf: { salt: b64(salt), iterations: ITERATIONS },
+  const username = `${name}${uid.slice(0, 4)}`;
+  const res = await call(null, "POST", "/v1/auth/passwordless/signup", {
+    originAccessToken: originToken(sub, email),
+    username,
     uid,
-    wrappedAccountKey: b64(cc.aeadSeal(keys.wrapKey, ak, cc.aad.accountKey(uid))),
     publicKey: b64(id.pub),
     wrappedPrivateKey: b64(cc.aeadSeal(ak, id.priv, cc.aad.privateKey(uid))),
     personalSpace: { id: personalSpaceId, wrappedKey: b64(cc.wrapSpaceKey(personalKey, personalSpaceId, uid, id.pub)) },
-    deviceName: "test",
+    device: { publicKey: b64(device.pub), name: "test", platform: "macos" },
     // Sign-up is invite-only: unless the test brings its own, use a fresh operator code.
     ...("signupCode" in extra || "groupInviteId" in extra ? {} : { signupCode: (await issueSignupCode(pool, null)).code }),
     ...extra,
   });
-  return { res, user: { uid, email, password, id, ak, personalSpaceId, personalKey } };
+  const chosen = typeof extra.username === "string" ? extra.username.trim() : username;
+  return { res, user: { uid, email, username: chosen, sub, id, device, ak, personalSpaceId, personalKey } };
 }
 
-/** A second device: prelogin, derive, login. */
-async function logIn(email: string, password: string, ip?: string) {
-  const pre = await call(null, "POST", "/v1/auth/prelogin", { email }, ip);
-  expect(pre.status).toBe(200);
-  const keys = cc.passwordKeys(password, Buffer.from(pre.body.kdf.salt, "base64"), pre.body.kdf.iterations);
-  return { ...(await call(null, "POST", "/v1/auth/login", { email, authKey: b64(keys.authKey) }, ip)), keys };
+/**
+ * A second device: signs in with Origin, the first device approves it with the right number and
+ * wraps the account key to it. Answers like the poll that let it in (`body.token`, `body.account`).
+ */
+async function secondDevice(user: TestUser, options: { ip?: string; name?: string; platform?: string } = {}) {
+  const key = cc.keyPair();
+  const asked = await call(
+    null,
+    "POST",
+    "/v1/auth/origin",
+    { accessToken: originToken(user.sub), device: { publicKey: b64(key.pub), name: options.name ?? "second", platform: options.platform ?? "macos" }, windowMs: 86_400_000 },
+    options.ip ?? "10.0.0.5",
+  );
+  expect(asked.status).toBe(201);
+  const { requestId, secret } = asked.body;
+  const wrapped = cc.wrapTo(key.pub, user.ak, cc.deviceWrap.info(requestId), cc.deviceWrap.aad(user.uid, requestId));
+  const number = cc.matchNumber(requestId, key.pub);
+  expect((await call(user, "POST", `/v1/device-requests/${requestId}/approve`, { number, wrappedAccountKey: b64(wrapped) })).status).toBe(200);
+  return { ...(await call(null, "POST", `/v1/auth/device-requests/${requestId}/poll`, { secret })), key, requestId: requestId as string };
 }
 
 function sealItem(sk: Buffer, spaceId: string, itemId: string, category: string, payload: object) {
@@ -200,12 +229,6 @@ async function invite(owner: TestUser, group: { id: string; sk: Buffer }, member
   const created = await createInvite(owner, group);
   expect(created.status).toBe(201);
   return redeem(member, created.code);
-}
-
-/** The authKey a client would derive again for a password check (account deletion). */
-async function authKeyOf(user: TestUser) {
-  const pre = await call(null, "POST", "/v1/auth/prelogin", { email: user.email });
-  return b64(cc.passwordKeys(user.password, Buffer.from(pre.body.kdf.salt, "base64"), ITERATIONS).authKey);
 }
 
 /** An item of exactly `bytes` ciphertext bytes; the server never looks inside. */
@@ -282,65 +305,50 @@ describe("auth", () => {
     expect((await call(null, "GET", "/health")).status).toBe(200);
   });
 
-  it("logs in from a second device with only the password and unlocks the keys", async () => {
-    const alice = await signUp("alice", "hunter2");
-    const res = await logIn(alice.email.toUpperCase(), "hunter2");
-    expect(res.status).toBe(200);
-    expect(res.body.token).not.toBe(alice.token);
-    expect(res.body.expiresAt).toBeGreaterThan(Date.now() + 29 * 86_400_000);
-    const account = res.body.account;
-    expect(account).toMatchObject({ uid: alice.uid, personalSpaceId: alice.personalSpaceId });
+  it("tells old clients that every password route is gone: sign in with Origin", async () => {
+    const alice = await signUp("alice");
+    const gone = [
+      await call(null, "POST", "/v1/auth/prelogin", { email: alice.email }),
+      await call(null, "POST", "/v1/auth/signup", { email: "new@example.com" }),
+      await call(null, "POST", "/v1/auth/login", { email: alice.email, authKey: b64(randomBytes(32)) }),
+      await call(null, "POST", "/v1/auth/device-requests", { identifier: alice.username }),
+      await call(null, "POST", "/v1/auth/passwordless/signup", { email: "new@example.com", username: "newbie" }),
+      await call(alice, "PUT", "/v1/account/password", {}),
+      await call(alice, "POST", "/v1/account/passwordless", {}),
+    ];
+    for (const res of gone) {
+      expect(res.status).toBe(410);
+      expect(res.body.error).toBe("origin_required");
+    }
+  });
 
-    const ak = cc.aeadOpen(res.keys.wrapKey, Buffer.from(account.wrappedAccountKey, "base64"), cc.aad.accountKey(alice.uid));
+  it("lets a second device in through Origin and another device's approval, which unlocks the keys", async () => {
+    const alice = await signUp("alice");
+    const res = await secondDevice(alice);
+    expect(res.body.status).toBe("approved");
+    expect(res.body.token).not.toBe(alice.token);
+    const account = res.body.account;
+    expect(account).toMatchObject({ uid: alice.uid, personalSpaceId: alice.personalSpaceId, hasPassword: false, kdf: null, wrappedAccountKey: null });
+    const ak = cc.unwrapFrom(res.key, Buffer.from(res.body.wrappedAccountKey, "base64"), cc.deviceWrap.info(res.requestId), cc.deviceWrap.aad(alice.uid, res.requestId));
     expect(ak.equals(alice.ak)).toBe(true);
     const priv = cc.aeadOpen(ak, Buffer.from(account.wrappedPrivateKey, "base64"), cc.aad.privateKey(alice.uid));
     const personal = (await call(res.body.token, "GET", "/v1/spaces")).body.spaces[0];
     expect(personal).toMatchObject({ kind: "personal", role: "owner", memberCount: 1, encryptedName: null });
     const sk = cc.unwrapSpaceKey(Buffer.from(personal.wrappedKey, "base64"), personal.id, { uid: alice.uid, priv, pub: alice.id.pub });
     expect(sk.equals(alice.personalKey)).toBe(true);
-
-    // The server never stored anything that decrypts the account key.
-    const { rows } = await pool.query("SELECT auth_hash, auth_salt FROM users WHERE uid = $1", [alice.uid]);
-    expect(rows[0].auth_hash.equals(res.keys.authKey)).toBe(false);
-  });
-
-  it("refuses wrong passwords and unknown emails the same way", async () => {
-    const alice = await signUp("alice", "right");
-    const wrong = await logIn(alice.email, "wrong");
-    expect(wrong.status).toBe(401);
-    expect(wrong.body.error).toBe("invalid_credentials");
-    const unknown = await logIn("nobody@example.com", "whatever");
-    expect(unknown.status).toBe(401);
-    expect(unknown.body.error).toBe("invalid_credentials");
-  });
-
-  it("answers prelogin for unknown emails with a stable fake salt", async () => {
-    const alice = await signUp("alice");
-    const real = await call(null, "POST", "/v1/auth/prelogin", { email: alice.email });
-    expect(real.body.kdf).toMatchObject({ alg: "pbkdf2-sha256", iterations: ITERATIONS });
-    const fake1 = await call(null, "POST", "/v1/auth/prelogin", { email: "ghost@example.com" });
-    const fake2 = await call(null, "POST", "/v1/auth/prelogin", { email: " GHOST@example.com " });
-    const other = await call(null, "POST", "/v1/auth/prelogin", { email: "ghost2@example.com" });
-    expect(fake1.body.kdf.iterations).toBe(600_000);
-    expect(Buffer.from(fake1.body.kdf.salt, "base64")).toHaveLength(16);
-    expect(fake2.body.kdf.salt).toBe(fake1.body.kdf.salt);
-    expect(other.body.kdf.salt).not.toBe(fake1.body.kdf.salt);
-    // The HMAC key survives a restart.
-    rebuild();
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "ghost@example.com" })).body.kdf.salt).toBe(fake1.body.kdf.salt);
   });
 
   it("logs out one session only", async () => {
     const alice = await signUp("alice");
-    const second = (await logIn(alice.email, alice.password)).body.token;
+    const second = (await secondDevice(alice)).body.token;
     expect((await call(alice, "POST", "/v1/auth/logout")).status).toBe(204);
     expect((await call(alice, "GET", "/v1/account")).status).toBe(401);
     expect((await call(second, "GET", "/v1/account")).status).toBe(200);
   });
 
-  it("expires idle sessions and slides active ones", async () => {
+  it("slides password sessions that are still around from before Origin, and ends them when idle", async () => {
     const alice = await signUp("alice");
-    await pool.query("UPDATE sessions SET last_used_at = now() - interval '2 hours', expires_at = now() + interval '1 day'");
+    await pool.query("UPDATE sessions SET kind = 'password', last_used_at = now() - interval '2 hours', expires_at = now() + interval '1 day'");
     expect((await call(alice, "GET", "/v1/account")).status).toBe(200);
     const { rows } = await pool.query<{ days: number }>("SELECT extract(day FROM expires_at - now())::int AS days FROM sessions");
     expect(rows[0]!.days).toBeGreaterThanOrEqual(29);
@@ -348,74 +356,38 @@ describe("auth", () => {
     expect((await call(alice, "GET", "/v1/account")).status).toBe(401);
   });
 
-  it("changes the password, re-wraps the account key and revokes other sessions", async () => {
-    const alice = await signUp("alice", "old-pass");
-    const other = (await logIn(alice.email, "old-pass")).body.token;
-    const pre = await call(null, "POST", "/v1/auth/prelogin", { email: alice.email });
-    const oldKeys = cc.passwordKeys("old-pass", Buffer.from(pre.body.kdf.salt, "base64"), ITERATIONS);
-    const salt = randomBytes(16);
-    const newKeys = cc.passwordKeys("new-pass", salt, ITERATIONS);
-    const body = {
-      authKey: b64(oldKeys.authKey),
-      newAuthKey: b64(newKeys.authKey),
-      kdf: { salt: b64(salt), iterations: ITERATIONS },
-      wrappedAccountKey: b64(cc.aeadSeal(newKeys.wrapKey, alice.ak, cc.aad.accountKey(alice.uid))),
-    };
-    expect((await call(alice, "PUT", "/v1/account/password", { ...body, authKey: b64(newKeys.authKey) })).status).toBe(401);
-    expect((await call(alice, "PUT", "/v1/account/password", body)).status).toBe(204);
-    expect((await call(alice, "GET", "/v1/account")).status).toBe(200);
-    expect((await call(other, "GET", "/v1/account")).status).toBe(401);
-    expect((await logIn(alice.email, "old-pass")).status).toBe(401);
-    const fresh = await logIn(alice.email, "new-pass");
-    expect(fresh.status).toBe(200);
-    const ak = cc.aeadOpen(fresh.keys.wrapKey, Buffer.from(fresh.body.account.wrappedAccountKey, "base64"), cc.aad.accountKey(alice.uid));
-    expect(ak.equals(alice.ak)).toBe(true);
-  });
-
-  it("refuses a taken email and weak KDF settings", async () => {
-    const alice = await signUp("alice");
-    const base = {
-      authKey: b64(randomBytes(32)),
-      kdf: { salt: b64(randomBytes(16)), iterations: ITERATIONS },
-      uid: randomUUID(),
-      wrappedAccountKey: b64(randomBytes(60)),
-      publicKey: b64(cc.keyPair().pub),
-      wrappedPrivateKey: b64(randomBytes(61)),
-      personalSpace: { id: randomUUID(), wrappedKey: b64(randomBytes(126)) },
-      signupCode: (await issueSignupCode(pool, null)).code,
-    };
-    expect((await call(null, "POST", "/v1/auth/signup", { ...base, email: alice.email.toUpperCase() })).status).toBe(409);
-    const weak = await call(null, "POST", "/v1/auth/signup", { ...base, email: "weak@example.com", kdf: { ...base.kdf, iterations: 1000 } });
-    expect(weak.status).toBe(400);
-    expect((await call(null, "POST", "/v1/auth/signup", { ...base, email: "not-an-email" })).status).toBe(400);
-  });
-
-  it("rate limits auth per email and per IP, and requests per user", async () => {
+  it("rate limits Origin sign-ins per token and per IP, and requests per device", async () => {
     await freshAuthWindow();
     rebuild({ authPerMinutePerEmail: 3, authPerMinutePerIp: 5 });
-    for (let i = 0; i < 3; i++) expect((await call(null, "POST", "/v1/auth/prelogin", { email: "a@example.com" })).status).toBe(200);
-    const byEmail = await call(null, "POST", "/v1/auth/prelogin", { email: "a@example.com" }, "10.9.9.9");
-    expect(byEmail.status).toBe(429);
-    expect(Number(byEmail.headers["retry-after"])).toBeGreaterThan(0);
-    for (let i = 0; i < 2; i++) expect((await call(null, "POST", "/v1/auth/prelogin", { email: `b${i}@example.com` })).status).toBe(200);
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "c@example.com" })).status).toBe(429);
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "c@example.com" }, "10.0.0.2")).status).toBe(200);
+    const signIn = (token: string, ip?: string) =>
+      call(null, "POST", "/v1/auth/origin", { accessToken: token, device: { publicKey: b64(cc.keyPair().pub) }, windowMs: 3_600_000 }, ip);
+    const bad = randomBytes(32).toString("base64url");
+    for (let i = 0; i < 3; i++) expect((await signIn(bad)).status).toBe(401);
+    const byToken = await signIn(bad, "10.9.9.9");
+    expect(byToken.status).toBe(429);
+    expect(Number(byToken.headers["retry-after"])).toBeGreaterThan(0);
+    for (let i = 0; i < 2; i++) expect((await signIn(randomBytes(32).toString("base64url"))).status).toBe(401);
+    expect((await signIn(randomBytes(32).toString("base64url"))).status).toBe(429);
+    expect((await signIn(randomBytes(32).toString("base64url"), "10.0.0.2")).status).toBe(401);
 
-    rebuild({ requestsPerMinute: 3 });
+    rebuild();
     const alice = await signUp("alice");
+    const second = await secondDevice(alice, { ip: "10.0.0.9" });
+    rebuild({ requestsPerMinute: 3 });
     for (let i = 0; i < 3; i++) expect((await call(alice, "GET", "/v1/account")).status).toBe(200);
     expect((await call(alice, "GET", "/v1/account")).status).toBe(429);
     // Another device of the same account has its own allowance.
-    const second = await logIn(alice.email, alice.password, "10.0.0.9");
-    expect(second.status).toBe(200);
     expect((await call(second.body.token, "GET", "/v1/account")).status).toBe(200);
   });
 });
 
 describe("account", () => {
-  it("requires the password to delete the account", async () => {
-    const alice = await signUp("alice", "pw");
-    expect((await call(alice, "DELETE", "/v1/account", { authKey: b64(randomBytes(32)) })).status).toBe(401);
+  it("deletes the account only from a device session with the username typed", async () => {
+    const alice = await signUp("alice");
+    expect((await call(alice, "DELETE", "/v1/account", { confirm: "someone-else" })).status).toBe(400);
+    await pool.query("UPDATE sessions SET kind = 'password'");
+    const legacy = await call(alice, "DELETE", "/v1/account", { confirm: alice.username });
+    expect(legacy.status).toBe(410);
     expect((await call(alice, "GET", "/v1/account")).status).toBe(200);
   });
 
@@ -427,36 +399,31 @@ describe("account", () => {
     const blobId = randomUUID();
     expect((await call(alice, "POST", `/v1/spaces/${group.id}/blobs`, { id: blobId, size: 10 })).status).toBe(200);
     expect((await putItem(alice, group.id, group.sk, { blobIds: [blobId] })).status).toBe(200);
-    const pre = await call(null, "POST", "/v1/auth/prelogin", { email: alice.email });
-    const keys = cc.passwordKeys(alice.password, Buffer.from(pre.body.kdf.salt, "base64"), ITERATIONS);
-    expect((await call(alice, "DELETE", "/v1/account", { authKey: b64(keys.authKey) })).status).toBe(204);
+    expect((await call(alice, "DELETE", "/v1/account", { confirm: alice.username.toUpperCase() })).status).toBe(204);
     expect(deletedPaths).toEqual([`${group.id}/${blobId}`]);
     expect((await call(alice, "GET", "/v1/account")).status).toBe(401);
-    expect((await logIn(alice.email, alice.password)).status).toBe(401);
     expect((await call(bob, "GET", "/v1/spaces")).body.spaces).toHaveLength(1);
   });
 });
 
 describe("usernames", () => {
-  it("signs up with or without a username and returns it on every account", async () => {
-    const plain = await signUp("plain");
-    expect((await call(plain, "GET", "/v1/account")).body.username).toBeNull();
-
-    const { res, user } = await trySignUp("named", "pw", { username: "  Jürgen_K.  " });
+  it("signs up with a username and returns it on every account", async () => {
+    const { res, user } = await trySignUp("named", { username: "  Jürgen_K.  " });
     expect(res.status).toBe(201);
     expect(res.body.account.username).toBe("Jürgen_K.");
     expect((await call(res.body.token, "GET", "/v1/account")).body.username).toBe("Jürgen_K.");
-    expect((await logIn(user.email, "pw")).body.account.username).toBe("Jürgen_K.");
+    expect((await secondDevice({ ...user, token: res.body.token })).body.account.username).toBe("Jürgen_K.");
+    expect((await trySignUp("nameless", { username: undefined })).res.status).toBe(400);
   });
 
   it("rejects invalid usernames with 400", async () => {
     for (const bad of ["ab", "_alice", ".alice", "-alice", "a".repeat(25), "al ice", "al@ice", "ali😀", "", "   "]) {
-      const { res } = await trySignUp("bad", "pw", { username: bad });
+      const { res } = await trySignUp("bad", { username: bad });
       expect(res.status, bad).toBe(400);
       expect(res.body.error).toBe("invalid");
     }
     for (const good of ["abc", "a".repeat(24), "9lives", "名前です", "a-b.c_d"]) {
-      expect((await trySignUp("good", "pw", { username: good })).res.status, good).toBe(201);
+      expect((await trySignUp("good", { username: good })).res.status, good).toBe(201);
     }
     const alice = await signUp("alice");
     expect((await call(alice, "PUT", "/v1/account/username", { username: "x" })).status).toBe(400);
@@ -464,8 +431,8 @@ describe("usernames", () => {
   });
 
   it("refuses a taken username case-insensitively on signup and change", async () => {
-    await signUp("alice", "pw", { username: "Alice" });
-    const { res } = await trySignUp("alice2", "pw", { username: "aLiCe" });
+    await signUp("alice", { username: "Alice" });
+    const { res } = await trySignUp("alice2", { username: "aLiCe" });
     expect(res.status).toBe(409);
     expect(res.body).toEqual({ error: "username_taken", message: "That username is taken" });
     expect((await pool.query("SELECT 1 FROM users WHERE email LIKE 'alice2-%'")).rowCount).toBe(0);
@@ -474,7 +441,7 @@ describe("usernames", () => {
     const taken = await call(bob, "PUT", "/v1/account/username", { username: "ALICE" });
     expect(taken.status).toBe(409);
     expect(taken.body.error).toBe("username_taken");
-    expect((await call(bob, "GET", "/v1/account")).body.username).toBeNull();
+    expect((await call(bob, "GET", "/v1/account")).body.username).toBe(bob.username);
   });
 
   it("maps a racing unique-index hit to username_taken, not the email conflict", async () => {
@@ -488,7 +455,7 @@ describe("usernames", () => {
          VALUES ($1, 'racer@example.com', 'Racer', '\\x00', '\\x00', '\\x00', 1, '\\x00', '\\x00', '\\x00', $2)`,
         [randomUUID(), randomUUID()],
       );
-      const pending = trySignUp("carol", "pw", { username: "racer" });
+      const pending = trySignUp("carol", { username: "racer" });
       for (let i = 0; i < 200; i++) {
         const waiting = await pool.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO users%'");
         if (waiting.rowCount) break;
@@ -504,18 +471,18 @@ describe("usernames", () => {
   });
 
   it("changes the username and GET /v1/account reflects it", async () => {
-    const alice = await signUp("alice", "pw", { username: "alice" });
+    const alice = await signUp("alice", { username: "alice" });
     const res = await call(alice, "PUT", "/v1/account/username", { username: " Alice.W " });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ username: "Alice.W" });
     expect((await call(alice, "GET", "/v1/account")).body.username).toBe("Alice.W");
     expect((await call(null, "PUT", "/v1/account/username", { username: "nobody" })).status).toBe(401);
     // The old name is free again.
-    expect((await trySignUp("other", "pw", { username: "alice" })).res.status).toBe(201);
+    expect((await trySignUp("other", { username: "alice" })).res.status).toBe(201);
   });
 
-  it("lists space members by username, falling back to the email's local part", async () => {
-    const alice = await signUp("alice", "pw", { username: "Alice" });
+  it("lists space members by username", async () => {
+    const alice = await signUp("alice", { username: "Alice" });
     const bob = await signUp("bob");
     const personal = (await call(alice, "GET", "/v1/spaces")).body.spaces;
     expect(personal).toHaveLength(1);
@@ -527,7 +494,7 @@ describe("usernames", () => {
     const accepted = await invite(alice, group, bob);
     const expected = [
       { uid: alice.uid, name: "Alice" },
-      { uid: bob.uid, name: bob.email.split("@")[0] },
+      { uid: bob.uid, name: bob.username },
     ];
     expect(accepted.body.members).toEqual(expected);
     for (const user of [alice, bob]) {
@@ -536,7 +503,7 @@ describe("usernames", () => {
     }
     // Bob's personal space shows only Bob.
     const bobPersonal = (await call(bob, "GET", "/v1/spaces")).body.spaces.find((s: { kind: string }) => s.kind === "personal");
-    expect(bobPersonal.members).toEqual([{ uid: bob.uid, name: bob.email.split("@")[0] }]);
+    expect(bobPersonal.members).toEqual([{ uid: bob.uid, name: bob.username }]);
 
     await call(bob, "PUT", "/v1/account/username", { username: "bobby" });
     const after = (await call(alice, "GET", "/v1/spaces")).body.spaces.find((s: { id: string }) => s.id === group.id);
@@ -544,14 +511,14 @@ describe("usernames", () => {
   });
 
   it("lists group members with usernames and names but no emails", async () => {
-    const alice = await signUp("alice", "pw", { username: "Alice" });
+    const alice = await signUp("alice", { username: "Alice" });
     const bob = await signUp("bob");
     const group = await createGroup(alice);
     await invite(alice, group, bob);
     const res = await call(bob, "GET", `/v1/groups/${group.id}/members`);
     expect(res.body.members).toEqual([
       { uid: alice.uid, username: "Alice", name: "Alice", role: "owner", canSend: true, canSeeSecrets: true },
-      { uid: bob.uid, username: null, name: bob.email.split("@")[0], role: "member", canSend: true, canSeeSecrets: true },
+      { uid: bob.uid, username: bob.username, name: bob.username, role: "member", canSend: true, canSeeSecrets: true },
     ]);
     expect(JSON.stringify(res.body)).not.toContain("@");
   });
@@ -990,15 +957,15 @@ describe("items", () => {
 
 describe("sign-up invites", () => {
   it("needs a sign-up code or an open group invite", async () => {
-    const none = await trySignUp("nobody", "pw", { signupCode: undefined });
+    const none = await trySignUp("nobody", { signupCode: undefined });
     expect(none.res.status).toBe(403);
     expect(none.res.body.error).toBe("invite_required");
     for (const bad of ["AAAA-AAAA-AAAA-AAAA", "not a code", ""]) {
-      const res = (await trySignUp("guess", "pw", { signupCode: bad })).res;
+      const res = (await trySignUp("guess", { signupCode: bad })).res;
       expect(res.status, bad).toBe(403);
       expect(res.body.error).toBe("invite_invalid");
     }
-    expect((await trySignUp("guess", "pw", { groupInviteId: "0".repeat(64) })).res.body.error).toBe("invite_invalid");
+    expect((await trySignUp("guess", { groupInviteId: "0".repeat(64) })).res.body.error).toBe("invite_invalid");
     expect((await pool.query("SELECT 1 FROM users")).rowCount).toBe(0);
   });
 
@@ -1006,9 +973,9 @@ describe("sign-up invites", () => {
     const alice = await signUp("alice");
     const created = await call(alice, "POST", "/v1/signup-codes");
     const sloppy = created.body.code.toLowerCase().replace(/-/g, " ").replace(/O/gi, "0");
-    const { res, user } = await trySignUp("bob", "pw", { signupCode: sloppy });
+    const { res, user } = await trySignUp("bob", { signupCode: sloppy });
     expect(res.status).toBe(201);
-    const used = await trySignUp("carol", "pw", { signupCode: created.body.code });
+    const used = await trySignUp("carol", { signupCode: created.body.code });
     expect(used.res.status).toBe(403);
     expect(used.res.body.error).toBe("invite_invalid");
     const { rows } = await pool.query("SELECT used_by FROM signup_codes WHERE id = $1", [created.body.id]);
@@ -1018,10 +985,10 @@ describe("sign-up invites", () => {
   it("refuses expired codes, and a failed sign-up doesn't use the code up", async () => {
     const alice = await signUp("alice");
     const code = (await call(alice, "POST", "/v1/signup-codes")).body.code;
-    expect((await trySignUp("taken", "pw", { signupCode: code, email: alice.email })).res.status).toBe(409);
+    expect((await trySignUp("taken", { signupCode: code, username: alice.username })).res.status).toBe(409);
     expect((await call(alice, "GET", "/v1/signup-codes")).body.codes).toHaveLength(1);
     await pool.query("UPDATE signup_codes SET expires_at = now() - interval '1 second'");
-    expect((await trySignUp("late", "pw", { signupCode: code })).res.body.error).toBe("invite_invalid");
+    expect((await trySignUp("late", { signupCode: code })).res.body.error).toBe("invite_invalid");
   });
 
   it("accepts an open group invite without consuming it, so the new account can join", async () => {
@@ -1029,16 +996,16 @@ describe("sign-up invites", () => {
     const group = await createGroup(alice);
     const created = await createInvite(alice, group);
     const id = cc.inviteId(cc.parseInviteCode(created.code)!);
-    const { res, user } = await trySignUp("bob", "pw", { groupInviteId: id });
+    const { res, user } = await trySignUp("bob", { groupInviteId: id });
     expect(res.status).toBe(201);
     const bob = { ...user, token: res.body.token };
     expect((await redeem(bob, created.code)).status).toBe(201);
     // Joined, so the invite is gone and can't let anyone else in.
-    expect((await trySignUp("carol", "pw", { groupInviteId: id })).res.body.error).toBe("invite_invalid");
+    expect((await trySignUp("carol", { groupInviteId: id })).res.body.error).toBe("invite_invalid");
     await createInvite(alice, group);
     await pool.query("UPDATE invites SET expires_at = now() - interval '1 second'");
     const expired = (await pool.query<{ id: string }>("SELECT id FROM invites")).rows[0]!.id;
-    expect((await trySignUp("dave", "pw", { groupInviteId: expired })).res.body.error).toBe("invite_invalid");
+    expect((await trySignUp("dave", { groupInviteId: expired })).res.body.error).toBe("invite_invalid");
   });
 });
 
@@ -1062,7 +1029,7 @@ describe("sign-up codes", () => {
     expect((await call(alice, "DELETE", `/v1/signup-codes/${created.body.id}`)).status).toBe(204);
     expect((await call(alice, "DELETE", `/v1/signup-codes/${created.body.id}`)).status).toBe(404);
     expect((await call(alice, "GET", "/v1/signup-codes")).body.codes).toEqual([]);
-    expect((await trySignUp("late", "pw", { signupCode: created.body.code })).res.body.error).toBe("invite_invalid");
+    expect((await trySignUp("late", { signupCode: created.body.code })).res.body.error).toBe("invite_invalid");
   });
 
   it("allows at most 10 open codes per user", async () => {
@@ -1077,7 +1044,7 @@ describe("sign-up codes", () => {
     expect(eleventh.status).toBe(429);
     expect(eleventh.body.error).toBe("too_many_codes");
     // A used code no longer counts, and neither does an expired one.
-    expect((await trySignUp("bob", "pw", { signupCode: codes[0] })).res.status).toBe(201);
+    expect((await trySignUp("bob", { signupCode: codes[0] })).res.status).toBe(201);
     expect((await call(alice, "GET", "/v1/signup-codes")).body.codes).toHaveLength(9);
     expect((await call(alice, "POST", "/v1/signup-codes")).status).toBe(201);
     await pool.query(
@@ -1093,7 +1060,7 @@ describe("sessions", () => {
   it("lists devices and revokes others or the current one", async () => {
     const alice = await signUp("alice");
     const bob = await signUp("bob");
-    const second = await logIn(alice.email, alice.password);
+    const second = await secondDevice(alice);
     await call(second.body.token, "GET", "/v1/account");
     const listed = (await call(alice, "GET", "/v1/sessions")).body.sessions;
     expect(listed).toHaveLength(2);
@@ -1104,7 +1071,7 @@ describe("sessions", () => {
     const mine = listed.find((s: { current: boolean }) => s.current);
     const other = listed.find((s: { current: boolean }) => !s.current);
     expect(mine.deviceName).toBe("test");
-    expect(other.deviceName).toBeNull();
+    expect(other.deviceName).toBe("second");
 
     // Someone else's session id is unknown to you.
     expect((await call(bob, "DELETE", `/v1/sessions/${other.id}`)).status).toBe(404);
@@ -1186,7 +1153,7 @@ describe("account deletion in groups", () => {
     const alices = await putItem(alice, group.id, group.sk);
     const before = (await call(alice, "GET", `/v1/spaces/${group.id}/changes`)).body.nextSince;
 
-    expect((await call(bob, "DELETE", "/v1/account", { authKey: await authKeyOf(bob) })).status).toBe(204);
+    expect((await call(bob, "DELETE", "/v1/account", { confirm: bob.username })).status).toBe(204);
     expect(deletedPaths.sort()).toEqual([`${group.id}/${used}`, `${group.id}/${pending}`].sort());
     const changes = (await call(alice, "GET", `/v1/spaces/${group.id}/changes?since=${before}`)).body.items;
     expect(changes).toHaveLength(1);
@@ -1219,39 +1186,44 @@ describe("blob upload URLs", () => {
 });
 
 describe("client IPs, auth limits and logs", () => {
+  /** An Origin sign-in with a token Origin doesn't know: counted by the auth limits, then 401. */
+  const SAME = randomBytes(32).toString("base64url");
+  const attempt = (token = randomBytes(32).toString("base64url")) => ({ accessToken: token, device: { publicKey: b64(cc.keyPair().pub) }, windowMs: 3_600_000 });
+  const originAttempt = (ip?: string, token?: string) => call(null, "POST", "/v1/auth/origin", attempt(token), ip);
+
   it("uses the last X-Forwarded-For hop, so a client can't spoof its IP", async () => {
     await freshAuthWindow();
     rebuild({ authPerMinutePerIp: 2 });
     for (const [i, spoof] of ["1.1.1.1", "2.2.2.2"].entries()) {
-      expect((await call(null, "POST", "/v1/auth/prelogin", { email: `s${i}@example.com` }, `${spoof}, 10.0.0.7`)).status).toBe(200);
+      expect((await originAttempt(`${spoof}, 10.0.0.7`)).status).toBe(401);
     }
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "s3@example.com" }, "3.3.3.3, 10.0.0.7")).status).toBe(429);
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "s4@example.com" }, "10.0.0.7, 10.0.0.8")).status).toBe(200);
+    expect((await originAttempt("3.3.3.3, 10.0.0.7")).status).toBe(429);
+    expect((await originAttempt("10.0.0.7, 10.0.0.8")).status).toBe(401);
   });
 
   it("trusts as many X-Forwarded-For hops as TRUST_PROXY says", async () => {
     await freshAuthWindow();
     // Two proxies that both append (Funnel -> Caddy -> Node): the client is second from the right.
     rebuild({ authPerMinutePerIp: 1 }, { trustProxyHops: 2 });
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h1@example.com" }, "9.9.9.9, 4.4.4.4, 127.0.0.1")).status).toBe(200);
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h2@example.com" }, "8.8.8.8, 5.5.5.5, 127.0.0.1")).status).toBe(200);
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h3@example.com" }, "4.4.4.4, 127.0.0.1")).status).toBe(429);
+    expect((await originAttempt("9.9.9.9, 4.4.4.4, 127.0.0.1")).status).toBe(401);
+    expect((await originAttempt("8.8.8.8, 5.5.5.5, 127.0.0.1")).status).toBe(401);
+    expect((await originAttempt("4.4.4.4, 127.0.0.1")).status).toBe(429);
     // 0: the socket peer, whatever the header says, so every injected request is one client.
     await freshAuthWindow();
     rebuild({ authPerMinutePerIp: 1 }, { trustProxyHops: 0 });
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h4@example.com" }, "6.6.6.6")).status).toBe(200);
-    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h5@example.com" }, "7.7.7.7")).status).toBe(429);
+    expect((await originAttempt("6.6.6.6")).status).toBe(401);
+    expect((await originAttempt("7.7.7.7")).status).toBe(429);
   });
 
   it("counts auth attempts across instances, keyed by HMAC", async () => {
     await freshAuthWindow();
     rebuild({ authPerMinutePerEmail: 2 });
-    const other = buildApp({ pool, storage, limits: currentLimits, keys: testKeys });
+    const other = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, origin });
     try {
-      expect((await call(null, "POST", "/v1/auth/prelogin", { email: "x@example.com" })).status).toBe(200);
-      const res = await other.inject({ method: "POST", url: "/v1/auth/prelogin", payload: { email: "x@example.com" }, headers: { "x-forwarded-for": "10.1.1.1" } });
-      expect(res.statusCode).toBe(200);
-      const third = await call(null, "POST", "/v1/auth/prelogin", { email: "x@example.com" }, "10.2.2.2");
+      expect((await originAttempt(undefined, SAME)).status).toBe(401);
+      const res = await other.inject({ method: "POST", url: "/v1/auth/origin", payload: attempt(SAME), headers: { "x-forwarded-for": "10.1.1.1" } });
+      expect(res.statusCode).toBe(401);
+      const third = await originAttempt("10.2.2.2", SAME);
       expect(third.status).toBe(429);
       expect(third.body.retryAfter).toBeGreaterThan(0);
       expect(third.body.retryAfter).toBeLessThanOrEqual(60);
@@ -1263,45 +1235,14 @@ describe("client IPs, auth limits and logs", () => {
     expect(stored.rows.map((r) => r.key.toString("latin1")).join()).not.toMatch(/example\.com|10\.0\.0\.1/);
   });
 
-  it("runs scrypt a few at a time and turns away the overflow", async () => {
-    const alice = await signUp("alice");
-    rebuild({ scryptConcurrency: 1, scryptQueue: 1 });
-    const pre = await call(null, "POST", "/v1/auth/prelogin", { email: alice.email });
-    const authKey = b64(cc.passwordKeys(alice.password, Buffer.from(pre.body.kdf.salt, "base64"), ITERATIONS).authKey);
-    const results = await Promise.all(
-      Array.from({ length: 6 }, (_, i) => call(null, "POST", "/v1/auth/login", { email: alice.email, authKey }, `10.3.0.${i}`)),
-    );
-    const statuses = results.map((r) => r.status);
-    expect(statuses.filter((s) => s === 200).length).toBeGreaterThanOrEqual(2);
-    const busy = results.filter((r) => r.status === 429);
-    expect(busy.length).toBeGreaterThan(0);
-    expect(busy[0]!.body.error).toBe("rate_limited");
-    expect(Number(busy[0]!.headers["retry-after"])).toBeGreaterThan(0);
-  });
-
-  it("queues semaphore work in order and refuses beyond the queue", async () => {
-    const gate = new Semaphore(1, 1);
-    const order: number[] = [];
-    let open!: () => void;
-    const first = gate.run(() => new Promise<void>((resolve) => (open = resolve)).then(() => order.push(1)));
-    const second = gate.run(async () => order.push(2));
-    expect(first).not.toBeNull();
-    expect(second).not.toBeNull();
-    expect(gate.run(async () => order.push(3))).toBeNull();
-    open();
-    await Promise.all([first, second]);
-    expect(order).toEqual([1, 2]);
-    expect(await gate.run(async () => "free again")).toBe("free again");
-  });
-
   it("keeps IPs and emails out of request logs", async () => {
     const lines: string[] = [];
-    app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, logger: true, logStream: { write: (line) => lines.push(line) } });
+    app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, origin, logger: true, logStream: { write: (line) => lines.push(line) } });
     const alice = await signUp("alice");
-    await logIn(alice.email, alice.password, "10.4.4.4");
+    await secondDevice(alice, { ip: "10.4.4.4" });
     await call(alice, "GET", "/v1/account");
     const log = lines.join("");
-    expect(log).toContain("/v1/auth/login");
+    expect(log).toContain("/v1/auth/origin");
     expect(log).not.toContain("10.4.4.4");
     expect(log).not.toContain("10.0.0.1");
     expect(log).not.toContain("127.0.0.1");
@@ -1314,7 +1255,7 @@ describe("client IPs, auth limits and logs", () => {
 type Named = TestUser & { username: string };
 
 async function person(name: string): Promise<Named> {
-  return { ...(await signUp(name.toLowerCase(), undefined, { username: name })), username: name };
+  return { ...(await signUp(name.toLowerCase(), { username: name })), username: name };
 }
 
 /** The requester side: look the other person up, make the space, wrap SK to both. */
@@ -1559,7 +1500,7 @@ describe("contacts", () => {
 
     // A contact code can't be used to sign up (that needs a group invite or a sign-up code).
     const code = await contactCode(alice);
-    const { res } = await trySignUp("newbie", "pw", { groupInviteId: code.inviteId });
+    const { res } = await trySignUp("newbie", { groupInviteId: code.inviteId });
     expect(res.body.error).toBe("invite_invalid");
 
     // Group-only routes answer 404 for a direct space, even to its members.
@@ -1688,7 +1629,7 @@ describe("contacts", () => {
     await putItem(carol, joined.spaceId, joined.sk, { blobIds: [blobId] });
     await putItem(alice, joined.spaceId, joined.sk);
 
-    expect((await call(alice, "DELETE", "/v1/account", { authKey: await authKeyOf(alice) })).status).toBe(204);
+    expect((await call(alice, "DELETE", "/v1/account", { confirm: alice.username })).status).toBe(204);
     for (const id of [owned.spaceId, joined.spaceId, incoming.spaceId]) {
       expect((await pool.query("SELECT 1 FROM spaces WHERE id = $1", [id])).rowCount).toBe(0);
     }
@@ -2109,7 +2050,7 @@ describe("authenticators", () => {
     const bobs = await createAuthenticator(bob);
     await putItem(bob, bobs.id, bobs.sk, { category: "otp", payload: otpPayload });
     await shareCodes(bob, bobs.id, alice);
-    expect((await call(alice, "DELETE", "/v1/account", { authKey: await authKeyOf(alice) })).status).toBe(204);
+    expect((await call(alice, "DELETE", "/v1/account", { confirm: alice.username })).status).toBe(204);
     expect((await pool.query("SELECT 1 FROM spaces WHERE id = $1", [mine.id])).rowCount).toBe(0);
     expect((await pool.query("SELECT 1 FROM items WHERE space_id = $1", [mine.id])).rowCount).toBe(0);
     expect((await call(bob, "GET", "/v1/shared-codes")).body.shared).toEqual([]);
@@ -2125,7 +2066,7 @@ describe("authenticators", () => {
     await putItem(alice, auth.id, auth.sk, { category: "otp", payload: otpPayload });
     await shareCodes(alice, auth.id, bob);
     await call(alice, "POST", `/v1/authenticators/${auth.id}/transfer`, { uid: bob.uid, wrappedKey: b64(cc.wrapSpaceKey(auth.sk, auth.id, bob.uid, bob.id.pub)) });
-    expect((await call(alice, "DELETE", "/v1/account", { authKey: await authKeyOf(alice) })).status).toBe(204);
+    expect((await call(alice, "DELETE", "/v1/account", { confirm: alice.username })).status).toBe(204);
     const items = (await call(bob, "GET", `/v1/spaces/${auth.id}/changes?since=0`)).body.items;
     expect(items).toHaveLength(1);
     expect(items[0].deleted).toBeNull();
@@ -2149,7 +2090,7 @@ describe("member access", () => {
     expect(await groupEntry(bob, group.id)).toMatchObject({ canSend: true, canSeeSecrets: true });
     const changed = await setAccess(alice, group.id, bob.uid, { canSend: false });
     expect(changed.status).toBe(200);
-    expect(changed.body).toEqual({ uid: bob.uid, username: null, name: bob.email.split("@")[0], role: "member", canSend: false, canSeeSecrets: true });
+    expect(changed.body).toEqual({ uid: bob.uid, username: bob.username, name: bob.username, role: "member", canSend: false, canSeeSecrets: true });
     expect((await setAccess(alice, group.id, bob.uid, { canSeeSecrets: false })).body).toMatchObject({ canSend: false, canSeeSecrets: false });
     expect(await groupEntry(bob, group.id)).toMatchObject({ canSend: false, canSeeSecrets: false });
     expect(await groupEntry(alice, group.id)).toMatchObject({ canSend: true, canSeeSecrets: true });
@@ -2514,7 +2455,7 @@ describe("heads", () => {
     for (let i = 0; i < 3; i++) expect((await call(alice, "GET", "/v1/heads")).status).toBe(200);
     expect((await call(alice, "GET", "/v1/heads")).status).toBe(429);
     expect((await call(alice, "GET", "/v1/account")).status).toBe(200);
-    const second = await logIn(alice.email, alice.password);
+    const second = await secondDevice(alice);
     expect((await call(second.body.token, "GET", "/v1/heads")).status).toBe(200);
     expect((await call(null, "GET", "/v1/heads")).status).toBe(401);
   });
@@ -2540,9 +2481,7 @@ describe("push", () => {
 
   /** A second device of the user, named. */
   async function device(user: TestUser, name: string) {
-    const pre = await call(null, "POST", "/v1/auth/prelogin", { email: user.email });
-    const keys = cc.passwordKeys(user.password, Buffer.from(pre.body.kdf.salt, "base64"), pre.body.kdf.iterations);
-    const res = await call(null, "POST", "/v1/auth/login", { email: user.email, authKey: b64(keys.authKey), deviceName: name, platform: "ios" });
+    const res = await secondDevice(user, { name, platform: "ios" });
     expect(res.status).toBe(200);
     return { ...user, token: res.body.token as string };
   }
@@ -2633,7 +2572,7 @@ describe("push", () => {
   it("alerts other members of a group by name, and forgets tokens APNs says are dead", async () => {
     const apns = fakeApns({ [TOKEN_B]: { ok: false, status: 410, reason: "Unregistered", unregistered: true } });
     rebuild({}, { push: apns.sender, pushWindowMs: 10 });
-    const alice = await signUp("alice", "pw-alice", { username: "alice" });
+    const alice = await signUp("alice", { username: "alice" });
     const bob = await signUp("bob");
     const group = await createGroup(alice);
     expect((await invite(alice, group, bob)).status).toBe(201);
@@ -2651,9 +2590,9 @@ describe("push", () => {
   it("leaves out the sources a device switched off", async () => {
     const apns = fakeApns();
     rebuild({}, { push: apns.sender, pushWindowMs: 10 });
-    const alice = await signUp("alice", "pw-alice", { username: "alice" });
+    const alice = await signUp("alice", { username: "alice" });
     const phone = await device(alice, "iPhone");
-    const bob = await signUp("bob", "pw-bob", { username: "bob" });
+    const bob = await signUp("bob", { username: "bob" });
     const group = await createGroup(bob);
     expect((await invite(bob, group, alice)).status).toBe(201);
     expect((await call(phone, "PUT", "/v1/push-token", { token: TOKEN_B, off: ["groups", "nonsense"] })).status).toBe(400);

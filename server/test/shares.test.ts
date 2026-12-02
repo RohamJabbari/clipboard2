@@ -9,6 +9,8 @@ import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
+import { originVerifier } from "../src/origin.js";
+import type { Identity } from "../vendor/origin-identity.js";
 import { limits as defaultLimits, type Limits } from "../src/config.js";
 import { migrate } from "../src/db.js";
 import type { BlobStorage } from "../src/services.js";
@@ -35,8 +37,13 @@ const storage: BlobStorage = {
 let published = 0;
 const changes: ChangeFeed = { publish: () => void published++, next: async () => {}, close: async () => {} };
 
+/** Origin's introspection, faked. */
+const originTokens = new Map<string, Identity>();
+let lastSub = 0;
+
 function rebuild(overrides: Partial<Limits> = {}, log?: string[]) {
   app = buildApp({
+    origin: originVerifier({ introspect: async (token) => originTokens.get(token) ?? null }),
     pool,
     storage,
     keys,
@@ -73,42 +80,41 @@ beforeEach(async () => {
 // MARK: Helpers
 
 const b64 = (b: Buffer) => b.toString("base64");
-const ITERATIONS = 100_000;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 interface User {
   uid: string;
   token: string;
-  authKey: Buffer;
+  username: string;
 }
 
+/** An account as the apps make one: Origin says who it is, every key is made on the device. */
 async function signUp(name: string): Promise<User> {
   const uid = randomUUID();
-  const salt = randomBytes(16);
-  const pk = cc.passwordKeys("pw-" + name, salt, ITERATIONS);
   const ak = randomBytes(32);
   const id = cc.keyPair();
   const personalSpaceId = randomUUID();
+  const accessToken = randomBytes(32).toString("base64url");
+  originTokens.set(accessToken, { userId: ++lastSub, username: name, displayName: null, canWrite: true, apiKey: null, email: null, appUserId: null });
+  const username = `${name}${uid.slice(0, 4)}`;
   const res = await app.inject({
     method: "POST",
-    url: "/v1/auth/signup",
+    url: "/v1/auth/passwordless/signup",
     headers: { "x-forwarded-for": "10.0.0.1" },
     payload: {
-      email: `${name}-${uid.slice(0, 6)}@example.com`,
-      authKey: b64(pk.authKey),
-      kdf: { salt: b64(salt), iterations: ITERATIONS },
+      originAccessToken: accessToken,
+      username,
       uid,
-      wrappedAccountKey: b64(cc.aeadSeal(pk.wrapKey, ak, cc.aad.accountKey(uid))),
       publicKey: b64(id.pub),
       wrappedPrivateKey: b64(cc.aeadSeal(ak, id.priv, cc.aad.privateKey(uid))),
       personalSpace: { id: personalSpaceId, wrappedKey: b64(cc.wrapSpaceKey(randomBytes(32), personalSpaceId, uid, id.pub)) },
-      deviceName: "test",
+      device: { publicKey: b64(cc.keyPair().pub), name: "test" },
       signupCode: (await issueSignupCode(pool, null)).code,
     },
   });
   expect(res.statusCode).toBe(201);
-  return { uid, token: res.json().token, authKey: pk.authKey };
+  return { uid, token: res.json().token, username };
 }
 
 const auth = (user: User | null) => (user ? { authorization: `Bearer ${user.token}` } : {});
@@ -314,7 +320,7 @@ describe("share links", () => {
   it("deletes a user's shares with their account", async () => {
     const alice = await signUp("alice");
     const { id } = (await shareText(alice, envelope(100))).json();
-    const res = await app.inject({ method: "DELETE", url: "/v1/account", headers: auth(alice), payload: { authKey: b64(alice.authKey) } });
+    const res = await app.inject({ method: "DELETE", url: "/v1/account", headers: auth(alice), payload: { confirm: alice.username } });
     expect(res.statusCode).toBe(204);
     expect(await shareRow(id)).toBeUndefined();
     expect((await openShare(id)).statusCode).toBe(404);

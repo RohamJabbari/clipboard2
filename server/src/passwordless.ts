@@ -13,7 +13,7 @@ import type { GoogleVerifier } from "./google.js";
 import { IdTokenError } from "./google.js";
 import { RateLimiter } from "./rateLimit.js";
 import { rateKey } from "./auth.js";
-import { checkOrigin, originToken, type OriginVerifier } from "./origin.js";
+import { checkOrigin, findOriginAccount, originToken, type OriginVerifier } from "./origin.js";
 import { decryptEmail, emailIndex, encryptEmail, isP256Point, matchNumber, migrateEmails, openEscrow, sealEscrow, type ServerKeys, wrapTo } from "./keys.js";
 
 type Queryable = Pick<pg.PoolClient, "query">;
@@ -109,14 +109,14 @@ export interface PasswordlessContext {
     options: { kind?: "password" | "device"; platform?: string | null; devicePublicKey?: Buffer | null; windowMs?: number | null; geo?: Geo | null },
   ) => Promise<{ token: string; expiresAt: number | null; sessionId: string }>;
   accountJson: (row: never) => unknown;
-  checkPassword: (uid: string, authKey: Buffer) => Promise<boolean>;
+  /** The 410 the password-era routes answer (sign in with Origin instead). */
+  originRequired: () => Error;
   schemas: {
     uuid: z.ZodType<string>;
     email: z.ZodType<string>;
     username: z.ZodType<string>;
     sealed: z.ZodType<Buffer>;
     publicKey: z.ZodType<Buffer>;
-    authKey: z.ZodType<Buffer>;
     inviteId: z.ZodType<string>;
   };
 }
@@ -149,16 +149,13 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
   const ackMessage = { message: `Keeping a device signed in indefinitely needs the acknowledgement “${ACKNOWLEDGEMENT}”`, path: ["acknowledgement"] };
   /** A new device asking in, with its window: `extra` names who it asks as. */
   const windowed = <T extends z.ZodRawShape>(extra: T) => z.object({ ...extra, device, ...windowFields }).refine((b) => acknowledged(b as Parameters<typeof acknowledged>[0]), ackMessage);
-  const identifier = z.string().trim().min(1).max(320);
   const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/, "request secret");
   const idToken = z.string().min(20).max(8192);
 
   const signupBody = z
     .object({
-      email: s.email.optional(),
-      googleIdToken: idToken.optional(),
-      /** Sign in with Origin: the account belongs to that Origin account (docs/features/origin-identity.md). */
-      originAccessToken: originToken.optional(),
+      /** The account belongs to this Origin account (docs/features/origin-identity.md); Origin's verified email comes with it. */
+      originAccessToken: originToken,
       username: s.username,
       signupCode: z.string().max(64).optional(),
       groupInviteId: s.inviteId.optional(),
@@ -167,17 +164,11 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
       wrappedPrivateKey: s.sealed,
       personalSpace: z.object({ id: s.uuid, wrappedKey: s.sealed }),
       device,
-    })
-    .refine(
-      (b) => [b.email, b.googleIdToken, b.originAccessToken].filter((v) => v !== undefined).length === 1,
-      "one of email, googleIdToken or originAccessToken",
-    );
-  const deviceRequestBody = windowed({ identifier });
+    });
   const secretBody = z.object({ secret });
   const approveBody = z.object({ number: z.number().int().min(0).max(999), wrappedAccountKey: s.sealed.optional() });
   const denyBody = z.object({ block: z.boolean().optional() });
   const windowBody = z.object(windowFields).refine(acknowledged, ackMessage);
-  const switchBody = z.object({ authKey: s.authKey, devicePublicKey, platform: z.string().trim().max(20).optional(), retirePassword: z.boolean().optional() });
   const emailBody = z
     .object({ email: s.email.optional(), googleIdToken: idToken.optional() })
     .refine((b) => (b.email === undefined) !== (b.googleIdToken === undefined), "email or googleIdToken");
@@ -199,7 +190,7 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
       code: z.string().min(16).max(64),
     }),
   ]);
-  const recoveryStartBody = windowed({ identifier, method: z.enum(["contacts", "email"]) });
+  const recoveryStartBody = windowed({ originAccessToken: originToken, method: z.enum(["contacts", "email"]) });
   const recoveryApproveBody = z.object({ number: z.number().int().min(0).max(999), wrappedShare: s.sealed.optional() });
 
   // MARK: Helpers
@@ -249,20 +240,6 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
 
   // Any request may run the sweep (after answering), at most every 10 minutes per instance.
   app.addHook("onResponse", async () => sweep());
-
-  /** An email (has @) or a username, to the account's uid; null when nobody has it. */
-  const resolve = async (raw: string): Promise<string | null> => {
-    if (raw.includes("@")) {
-      const parsed = s.email.safeParse(raw);
-      if (!parsed.success) return null;
-      const { rows } = await pool.query<{ uid: string }>("SELECT uid FROM users WHERE email_index = $1", [emailIndex(keys, parsed.data)]);
-      return rows[0]?.uid ?? null;
-    }
-    const parsed = s.username.safeParse(raw);
-    if (!parsed.success) return null;
-    const { rows } = await pool.query<{ uid: string }>("SELECT uid FROM users WHERE lower(username) = lower($1)", [parsed.data]);
-    return rows[0]?.uid ?? null;
-  };
 
   /** The limits every unauthenticated request for an account shares (device requests, recoveries). */
   const throttleRequest = async (request: FastifyRequest, kind: string, account: string, pub: Buffer) => {
@@ -346,30 +323,28 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
   // MARK: Sign up
 
   app.post("/v1/auth/passwordless/signup", async (request, reply) => {
+    const raw = request.body as { originAccessToken?: unknown } | undefined;
+    if (raw?.originAccessToken === undefined) throw ctx.originRequired();
     const body = signupBody.parse(request.body);
-    await ctx.throttleAuth(request, body.email ?? `username:${body.username.toLowerCase()}`);
+    await ctx.throttleAuth(request, `username:${body.username.toLowerCase()}`);
     await ctx.signupInvite(pool, body);
     // Checked before the transaction: it's a network call to Origin.
-    const origin = body.originAccessToken ? await checkOrigin(ctx.origin, body.originAccessToken, err) : null;
+    const origin = await checkOrigin(ctx.origin, body.originAccessToken, err);
     const result = await tx(pool, async (db) => {
-      if (origin?.appUserId && (await db.query("SELECT 1 FROM users WHERE uid = $1", [origin.appUserId])).rowCount) {
+      if (origin.appUserId && (await db.query("SELECT 1 FROM users WHERE uid = $1", [origin.appUserId])).rowCount) {
         throw err(409, "origin_account_exists", "Your Origin account already has a Clipboard2 account; sign in instead");
       }
-      const address = body.googleIdToken ? (await verifyGoogle(db, body.googleIdToken)).email : (body.email ?? origin?.email ?? null);
+      const address = origin.email;
       const taken = await db.query("SELECT 1 FROM users WHERE lower(username) = lower($1)", [body.username]);
       if (taken.rowCount) throw err(409, "username_taken", "That username is taken");
       const invite = await ctx.signupInvite(db, body);
       await db.query(
         `INSERT INTO users (uid, username, public_key, wrapped_private_key, personal_space_id, identity_sub) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [body.uid, body.username, body.publicKey, body.wrappedPrivateKey, body.personalSpace.id, origin?.sub ?? null],
+        [body.uid, body.username, body.publicKey, body.wrappedPrivateKey, body.personalSpace.id, origin.sub],
       );
-      if (origin) {
-        // Origin's verified address, unless another account holds it (that one keeps it).
-        if (address && !(await db.query("SELECT 1 FROM users WHERE email_index = $1", [emailIndex(keys, address)])).rowCount) {
-          await claimEmail(db, body.uid, address, true);
-        }
-      } else {
-        await claimEmail(db, body.uid, address!, Boolean(body.googleIdToken));
+      // Origin's verified address, unless another account holds it (that one keeps it).
+      if (address && !(await db.query("SELECT 1 FROM users WHERE email_index = $1", [emailIndex(keys, address)])).rowCount) {
+        await claimEmail(db, body.uid, address, true);
       }
       await db.query("INSERT INTO spaces (id, kind, owner_uid) VALUES ($1, 'personal', $2)", [body.personalSpace.id, body.uid]);
       await db.query("INSERT INTO space_members (space_id, uid, role, wrapped_key) VALUES ($1, $2, 'owner', $3)", [
@@ -407,28 +382,25 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
   // MARK: New device requests
 
   /** The limits, pauses and blocks every device request of an account goes through; the request's IP key. */
-  const guardDeviceRequest = async (request: FastifyRequest, uid: string | null, pub: Buffer, identifier?: string) => {
-    await throttleRequest(request, "device", uid ?? `id:${identifier!.toLowerCase()}`, pub);
-    return uid ? refusePausedOrBlocked(uid, request, pub, "requests_paused_until") : hmac(`ip:${request.ip}`);
+  const guardDeviceRequest = async (request: FastifyRequest, uid: string, pub: Buffer) => {
+    await throttleRequest(request, "device", uid, pub);
+    return refusePausedOrBlocked(uid, request, pub, "requests_paused_until");
   };
 
   /**
-   * Stores a pending request for `uid` (NULL for an unknown identifier: an answer that looks real).
-   * `viaOrigin`: the person signed in with Origin first (approvers are told).
+   * Stores a pending request for `uid`, whom Origin vouched for (`via_origin`; older rows asked by identifier).
    */
   const createDeviceRequest = async (
     request: FastifyRequest,
-    uid: string | null,
+    uid: string,
     device: { publicKey: Buffer; name?: string; platform?: string },
     windowMs: number | null,
-    viaOrigin: boolean,
-    identifier?: string,
   ) => {
     const pub = device.publicKey;
-    const ipKey = await guardDeviceRequest(request, uid, pub, identifier);
+    const ipKey = await guardDeviceRequest(request, uid, pub);
     const geo = ctx.geoOf(request);
     let newCountry = false;
-    if (uid && geo?.country) {
+    if (geo?.country) {
       const { rows } = await pool.query<{ known: boolean; any: boolean }>(
         `SELECT bool_or(country = $2) AS known, bool_or(country IS NOT NULL) AS any FROM sessions WHERE uid = $1 AND expires_at > now()`,
         [uid, geo.country],
@@ -452,18 +424,16 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
         newCountry,
         ipKey,
         windowMs,
-        viaOrigin,
+        true,
         limits.deviceRequestMinutes,
       ],
     );
     return { requestId: id, secret: value, expiresAt: rows[0]!.expires_at.getTime() };
   };
 
-  app.post("/v1/auth/device-requests", async (request, reply) => {
-    const body = deviceRequestBody.parse(request.body);
-    // An unknown identifier gets a request too (uid NULL): it looks the same and simply never gets approved.
-    const uid = await resolve(body.identifier);
-    return reply.status(201).send(await createDeviceRequest(request, uid, body.device, body.windowMs, false, body.identifier));
+  // New devices ask through POST /v1/auth/origin now: Origin says whose account it is.
+  app.post("/v1/auth/device-requests", async () => {
+    throw ctx.originRequired();
   });
 
   interface DeviceRequestRow {
@@ -626,38 +596,9 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
     });
   });
 
-  app.post("/v1/account/passwordless", async (request) => {
-    const body = switchBody.parse(request.body);
-    const { uid, sessionId } = request.caller;
-    await ctx.throttleAuth(request, `uid:${uid}`);
-    if (!(await ctx.checkPassword(uid, body.authKey))) throw err(401, "invalid_credentials", "Wrong password");
-    return tx(pool, async (db) => {
-      await db.query("SELECT 1 FROM users WHERE uid = $1 FOR UPDATE", [uid]);
-      if (body.retirePassword) {
-        const { rows } = await db.query<{ device_name: string | null }>(
-          "SELECT device_name FROM sessions WHERE uid = $1 AND id <> $2 AND kind = 'password' AND expires_at > now()",
-          [uid, sessionId],
-        );
-        if (rows.length) {
-          throw err(409, "password_devices", "Other devices still sign in with the password; sign them out first", {
-            devices: rows.map((r) => r.device_name ?? "Unnamed device"),
-          });
-        }
-      }
-      const { rows: session } = await db.query<SessionRow>(
-        `UPDATE sessions SET kind = 'device', device_public_key = $2, platform = COALESCE($3, platform), window_ms = NULL,
-           expires_at = now() + make_interval(years => $4)
-         WHERE id = $1 RETURNING ${SESSION_COLUMNS}`,
-        [sessionId, body.devicePublicKey, body.platform ?? null, INDEFINITE_YEARS],
-      );
-      if (body.retirePassword) {
-        await db.query(
-          "UPDATE users SET auth_salt = NULL, auth_hash = NULL, kdf_salt = NULL, kdf_iterations = NULL, wrapped_account_key = NULL WHERE uid = $1",
-          [uid],
-        );
-      }
-      return { account: ctx.accountJson(await userRow(db, uid)), session: sessionJson({ ...session[0]!, current: true }) };
-    });
+  // Replaced by POST /v1/account/origin, which needs no password.
+  app.post("/v1/account/passwordless", async () => {
+    throw ctx.originRequired();
   });
 
   // MARK: Email
@@ -904,12 +845,15 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
     const body = recoveryStartBody.parse(request.body);
     if (body.method === "email" && !emailCodesOn()) throw disabled();
     const pub = body.device.publicKey;
-    const uid = await resolve(body.identifier);
-    await throttleRequest(request, "recovery", uid ?? `id:${body.identifier.toLowerCase()}`, pub);
-    const ipKey = uid ? await refusePausedOrBlocked(uid, request, pub, "recovery_paused_until") : await hmac(`ip:${request.ip}`);
+    await ctx.throttleAuth(request, `origin:${secretHash(body.originAccessToken).toString("hex")}`);
+    const who = await checkOrigin(ctx.origin, body.originAccessToken, err);
+    const uid = await tx(pool, (db) => findOriginAccount(db, who, err));
+    if (!uid) throw err(404, "no_account", "No Clipboard2 account belongs to this Origin account");
+    await throttleRequest(request, "recovery", uid, pub);
+    const ipKey = await refusePausedOrBlocked(uid, request, pub, "recovery_paused_until");
     // Only a working setup of the asked method counts; anything else gets a request that never completes.
     let setupId: string | null = null;
-    if (uid) {
+    {
       const { rows } = await pool.query<{ id: string }>(
         `SELECT s.id FROM recovery_setups s WHERE s.uid = $1 AND s.method = $2 AND NOT s.broken
            AND (SELECT count(*) FROM recovery_contacts c WHERE c.setup_id = s.id AND c.accepted_at IS NOT NULL) >= s.contacts_needed`,
