@@ -150,6 +150,7 @@ The plaintext inside `item` is one compact JSON object. Readers ignore unknown f
   - `username`: string, trimmed.
   - `urls`: the sites, as typed or imported (a full URL or a bare host), trimmed, empty ones and case-insensitive duplicates dropped, order kept. The first one picks the password's source in Auth (its registrable domain).
   - `notes`: free text.
+- **Wi-Fi networks (1.14+):** a `secret` with `"wifi": {"ssid", "security": "WPA|WPA2|WPA3|WEP|none", "hidden"?}`; its `value` is the password. Omitted on every other secret. See [`docs/features/sharing.md`](../features/sharing.md) → Wi-Fi entries.
 - **Authenticator sites (1.11+):** `urls` on `otp`, same rules; set with Edit → Website. Optional, omitted when empty.
 - **Origins (1.13+, Mac):** see [Origins](#origins). `origin` on `secret` and `otp` is the lowercase id of the `origin` item the entry is filed under; omitted when unset, so other payloads keep their bytes and fingerprints.
 - These fields are content: they're part of the fingerprint like every other field.
@@ -271,8 +272,9 @@ account took this account's unverified address; it should change its email.
   New servers get their first code from `npm run signup-code` (an operator code that belongs to nobody).
 - **Rate limits:** prelogin, signup and login (and the password checks of password change and account
   deletion) share one limit per IP and one per email, counted in Postgres in fixed one-minute windows,
-  so they hold across instances. The client IP is the last `X-Forwarded-For` hop (Cloud Run's front
-  end); earlier entries are ignored. Password hashing runs at most 2 at a time per instance with a
+  so they hold across instances. The client IP is the `X-Forwarded-For` entry `TRUST_PROXY`
+  hops from the right (default 1: Cloud Run's front end, or origin's gateway, which sets the header
+  to the real client); earlier entries are ignored. `TRUST_PROXY=0` uses the socket peer. Password hashing runs at most 2 at a time per instance with a
   short queue; beyond it the answer is `429 rate_limited` with `retryAfter`.
 
 ### Spaces and groups
@@ -585,6 +587,10 @@ up in one ("3 new copies from Roham's Mac", no item). The app syncs when it open
 - **Device names:** every client write puts its device name in the payload as `fromDevice`
   (ignored unless `toDevice` matches the reader); the Mac names the device in its own notification
   of copies from your other devices from it.
+- **Copied on:** a clip also carries the device it was last copied on, `copiedOn` (its name,
+  "Roham's iPhone") and `copiedOnId` (a random id each device makes once). The writer sets both
+  when it records a copy (a new item, or the same content copied again); every other change keeps
+  them. Readers show "on ‹copiedOn›" when `copiedOnId` isn't their own. Older apps don't write them.
 
 **Server configuration**, all from the environment; with any of the first four missing nothing is sent:
 
@@ -613,6 +619,18 @@ removed.
 - Asking again for your own pending blob (same size) returns a fresh URL. Once an item references the blob, no URL is issued again: `409 conflict`.
 - A blob no item references 24 hours after registration may be garbage-collected.
 - In a group, registering a blob needs [Send](#member-access): `403 send_not_allowed` otherwise.
+
+### Share links
+
+Links anyone can open in a browser, for one item sealed on the device with a key that only the
+link's fragment carries. Format, page and limits: [`docs/features/sharing.md`](../features/sharing.md) → Share links.
+
+| Request | Response |
+|---|---|
+| `POST /v1/shares` `{kind: "text", ciphertext, expiresIn?, oneTime?}` | `201 {id, expiresAt}` |
+| `POST /v1/shares/file?expiresIn=&oneTime=` (raw sealed bytes) | `201 {id, expiresAt}` |
+| `GET /v1/shares/:id` | **No session.** The sealed bytes once (one-time) or until expiry; `410 opened` / `410 expired`; `404` |
+| `GET /s/:id` | The page that decrypts it |
 
 ### Limits
 
@@ -748,6 +766,7 @@ RecoverySetup = {"id","method":"contacts|email","status":"pending|active|broken"
 - sign-up code hashes, who made and used each, and expiry
 - for about two minutes, auth attempt counts keyed by an HMAC of the IP or email
 - per item: category, `sortAt`, `updatedAt`, size, author, blob ids and sizes
+- per share link: its owner, `text` or `file`, size, times and whether it was opened (never the key or what it is)
 - per iOS session: its APNs device token; Apple sees, per push, the device token, the writer's device
   or user name and the item's ciphertext (never its content)
 

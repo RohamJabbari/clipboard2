@@ -13,7 +13,7 @@ enum AuthEditor: Identifiable {
 
     var id: String {
         switch self {
-        case .secret(let secret, let spaceId, let draft): "s:" + (secret?.id ?? "new-\(spaceId)-\(draft.isLogin)")
+        case .secret(let secret, let spaceId, let draft): "s:" + (secret?.id ?? "new-\(spaceId)-\(draft.isLogin)-\(draft.isWiFi)")
         case .authenticator(let otp, _): "o:" + (otp?.id ?? "new")
         case .note(let source, let noteId, _): "n:" + source.key + (noteId ?? "new")
         }
@@ -26,6 +26,10 @@ enum AuthEditor: Identifiable {
 
     static func newSecret(site: String?, spaceId: String) -> AuthEditor {
         .secret(nil, spaceId: spaceId, draft: SecretDraft(isLogin: false, site: site))
+    }
+
+    static func newWiFi(spaceId: String) -> AuthEditor {
+        .secret(nil, spaceId: spaceId, draft: .newWiFi())
     }
 
     static func newAuthenticator(site: String?) -> AuthEditor {
@@ -80,7 +84,8 @@ private struct EditorForm<Content: View>: View {
     }
 }
 
-/// A login (site, username, password, notes) or a secret (name, value, notes).
+/// A login (site, username, password, notes), a secret (name, value, notes) or a Wi-Fi network
+/// (network name, security, hidden, password, name, notes).
 private struct SecretEditor: View {
     @Environment(AppModel.self) private var model
     let existing: MobileSecret?
@@ -96,6 +101,43 @@ private struct SecretEditor: View {
 
     var body: some View {
         EditorForm(title: title, problem: draft.problem, save: save) {
+            if draft.isWiFi {
+                wifiFields
+            } else {
+                loginFields
+            }
+            Section("Notes") {
+                TextField("Notes", text: $draft.notes, axis: .vertical)
+                    .lineLimit(3...8)
+            }
+            if let space = model.store.state.space(spaceId) {
+                Section {
+                    Label("In \(space.name)", systemImage: "person.2.fill").foregroundStyle(Theme.Tint.group)
+                } footer: {
+                    Text("Everyone in the group who may see secrets sees it.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var wifiFields: some View {
+        Section {
+            TextField("Network name (SSID)", text: $draft.ssid)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Picker("Security", selection: $draft.security) {
+                ForEach(WiFiSecurity.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Hidden network", isOn: $draft.hidden)
+            if draft.security.needsPassword { valueField("Password") }
+            TextField("Name (optional), e.g. Home", text: $draft.name)
+        } footer: {
+            Text("Its QR code lets any phone join by scanning it.")
+        }
+    }
+
+    @ViewBuilder private var loginFields: some View {
+        Group {
             if existing == nil {
                 Picker("Kind", selection: $draft.isLogin) {
                     Text("Login").tag(true)
@@ -112,23 +154,7 @@ private struct SecretEditor: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                HStack {
-                    Group {
-                        if revealed {
-                            TextField(draft.isLogin ? "Password" : "Secret", text: $draft.value)
-                        } else {
-                            SecureField(draft.isLogin ? "Password" : "Secret", text: $draft.value)
-                        }
-                    }
-                    .font(.body.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    Button { revealed.toggle() } label: {
-                        Image(systemName: revealed ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(revealed ? "Hide" : "Show")
-                }
+                valueField(draft.isLogin ? "Password" : "Secret")
             }
             Section {
                 TextField("Websites, e.g. example.com", text: $draft.sites)
@@ -138,22 +164,33 @@ private struct SecretEditor: View {
             } footer: {
                 Text("Separate several with commas. Auth files it under the first site.")
             }
-            Section("Notes") {
-                TextField("Notes", text: $draft.notes, axis: .vertical)
-                    .lineLimit(3...8)
-            }
-            if let space = model.store.state.space(spaceId) {
-                Section {
-                    Label("In \(space.name)", systemImage: "person.2.fill").foregroundStyle(Theme.Tint.group)
-                } footer: {
-                    Text("Everyone in the group who may see secrets sees it.")
+        }
+    }
+
+    /// The password or secret, hidden until the eye is tapped.
+    private func valueField(_ title: String) -> some View {
+        HStack {
+            Group {
+                if revealed {
+                    TextField(title, text: $draft.value)
+                } else {
+                    SecureField(title, text: $draft.value)
                 }
             }
+            .font(.body.monospaced())
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            Button { revealed.toggle() } label: {
+                Image(systemName: revealed ? "eye.slash" : "eye")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(revealed ? "Hide" : "Show")
         }
     }
 
     private var title: String {
-        switch (existing == nil, draft.isLogin) {
+        if draft.isWiFi { return existing == nil ? "New Wi-Fi network" : "Edit Wi-Fi network" }
+        return switch (existing == nil, draft.isLogin) {
         case (true, true): "New login"
         case (true, false): "New secret"
         case (false, true): "Edit login"

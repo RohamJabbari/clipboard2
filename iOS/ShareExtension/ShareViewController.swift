@@ -46,20 +46,23 @@ final class ShareModel {
     var destination: SaveDestination
     var sendTo: Set<String> = []
     var error: String?
-    let store = MobileStore()
-    let session = SessionKeychain.load()
+    private let saver: QuickSave
+    var store: MobileStore { saver.store }
+    var session: MobileSession? { saver.session }
 
     /// How long the sheet waits for the upload before closing anyway (the app finishes it).
     static let pushTimeout: Duration = .seconds(15)
 
     init(providers: [NSItemProvider], finish: @escaping ((any Error)?) -> Void) {
+        let saver = QuickSave.live()
+        self.saver = saver
         self.providers = providers
         self.finish = finish
-        destination = .personalRoot(session?.personalSpaceId ?? MobileState.localSpaceId)
+        destination = .personalRoot(saver.spaceId)
         Task { await load() }
     }
 
-    var spaceId: String { session?.personalSpaceId ?? MobileState.localSpaceId }
+    var spaceId: String { saver.spaceId }
     var isSignedIn: Bool { session != nil }
 
     var destinations: [SaveDestination] {
@@ -91,22 +94,14 @@ final class ShareModel {
         let chosen = targets.filter { sendTo.contains($0.id) }
         let placements = Destinations.placements(personalSpaceId: spaceId, save: SaveOptions(save: save, label: label),
                                                  destination: save ? destination : nil, targets: chosen)
+        var clips: [MobileClip] = []
         do {
-            for content in contents { try store.add(content, placements: placements) }
+            for content in contents { clips += try store.add(content, placements: placements) }
         } catch {
             self.error = error.localizedDescription
             return
         }
-        if let session, !session.expired {
-            let sync = MobileSync(session: session, store: store, vault: nil, deviceName: UIDevice.current.name)
-            let push = Task { try? await sync.pushPending() }
-            let timeout = Task {
-                try? await Task.sleep(for: Self.pushTimeout)
-                push.cancel()
-            }
-            _ = await push.value
-            timeout.cancel()
-        }
+        _ = await saver.upload(clips, within: Self.pushTimeout)
         let failures = store.takeSendFailures(personalSpaceId: spaceId)
         guard failures.isEmpty else {
             error = failures.joined(separator: "\n")

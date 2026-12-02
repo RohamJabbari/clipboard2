@@ -136,6 +136,18 @@ final class MobileSync {
         }
     }
 
+    /// `pushPending`, stopped after `limit`: an extension or intent only has a little time. What
+    /// isn't uploaded by then stays waiting, and the app pushes it next time.
+    func pushPending(within limit: Duration) async {
+        let push = Task { try await pushPending() }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            push.cancel()
+        }
+        _ = try? await push.value
+        timer.cancel()
+    }
+
     /// Something is waiting to be pushed.
     var hasPending: Bool {
         let state = store.state
@@ -387,7 +399,8 @@ final class MobileSync {
             try await pushOnce()
         }
         pushing = task
-        try await task.value
+        // The caller giving up (a time limit) stops its own upload; one it waited for is left alone.
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     private func pushOnce() async throws {

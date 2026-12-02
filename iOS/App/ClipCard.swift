@@ -43,6 +43,28 @@ extension MobileClip {
         return title
     }
 
+    /// Where it was copied: the app, and the device when that wasn't this iPhone
+    /// ("Google Chrome on Roham's MacBook Pro"); nil when neither is known.
+    var origin: String? {
+        let device = payload.copiedElsewhere(than: .thisPhone)
+        switch (payload.sourceName, device) {
+        case let (source?, device?): return "\(source) on \(device)"
+        case let (nil, device?): return "On \(device)"
+        case let (source?, nil): return source
+        case (nil, nil): return nil
+        }
+    }
+
+    /// A preview's heading: the label, what the text is ("Link"), or the file's name.
+    var previewTitle: String {
+        payload.label ?? content.title ?? (kind == .file ? listTitle : kind.displayName)
+    }
+
+    /// The origin and the full time, for previews.
+    var originAndTime: String {
+        [origin, lastCopiedAt.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var badgeKind: ContentBadge.Kind {
         switch kind {
         case .image: .image(ThumbnailCache.image(at: thumbnailFile))
@@ -60,7 +82,7 @@ extension MobileClip {
         }
         var parts = [what]
         if let label = payload.label, kind != .text, kind != .richText { parts.append("label \(label)") }
-        if let source = payload.sourceName { parts.append("from \(source)") }
+        if let origin { parts.append("from \(origin)") }
         parts.append(lastCopiedAt.formatted(.relative(presentation: .named)))
         if isSaved { parts.append("saved") }
         return parts.joined(separator: ", ")
@@ -74,20 +96,18 @@ struct ClipCard: View {
     var query = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if clip.kind == .image, let image = ThumbnailCache.image(at: clip.thumbnailFile) {
-                imagePreview(image)
-            }
-            HStack(alignment: .center, spacing: Theme.Space.m) {
-                if clip.kind != .image || ThumbnailCache.image(at: clip.thumbnailFile) == nil {
-                    ContentBadge(kind: clip.badgeKind)
+        ClipThumbnail(clip: clip) { image in
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                if let image { imagePreview(image) }
+                HStack(alignment: .center, spacing: Theme.Space.m) {
+                    if image == nil { ContentBadge(kind: clip.badgeKind) }
+                    VStack(alignment: .leading, spacing: 3) {
+                        titleView
+                        subtitleLine
+                    }
+                    Spacer(minLength: 0)
+                    trailingMarkers
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    titleView
-                    subtitleLine
-                }
-                Spacer(minLength: 0)
-                trailingMarkers
             }
         }
         .padding(Theme.Space.m)
@@ -100,16 +120,27 @@ struct ClipCard: View {
         .accessibilityHint("Opens it")
     }
 
+    /// A picture fills the strip; a document shows its whole first page, on a backdrop.
     private func imagePreview(_ image: UIImage) -> some View {
-        Color.clear
+        let page = clip.kind == .file && clip.fileNames.first.map { $0.lowercased().hasSuffix(".pdf") } == true
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+        return (page ? Theme.canvas : Color.clear)
             .frame(maxWidth: .infinity)
             .frame(height: 150)
             .overlay {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+                if page {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+                        .padding(.vertical, Theme.Space.s)
+                } else {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .clipShape(shape)
             .overlay(alignment: .bottomLeading) {
                 if let w = clip.payload.imageWidth, let h = clip.payload.imageHeight {
                     Text("\(w) × \(h)")
@@ -168,8 +199,8 @@ struct ClipCard: View {
                 Text(size.formatted(.byteCount(style: .file)))
                 Text("·")
             }
-            if let source = clip.payload.sourceName {
-                Text(source).lineLimit(1)
+            if let origin = clip.origin {
+                Text(origin).lineLimit(1)
                 Text("·")
             }
             Text(clip.lastCopiedAt.shortRelative)
@@ -202,7 +233,9 @@ struct SlimClipRow: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.m) {
-            ContentBadge(kind: clip.badgeKind, size: 28)
+            ClipThumbnail(clip: clip) { image in
+                ContentBadge(kind: image.map { .image($0) } ?? clip.badgeKind, size: 28)
+            }
             Text(SearchHighlight.text(clip.listTitle, query: query))
                 .font(Theme.Font.rowTitle)
                 .lineLimit(1)
@@ -231,53 +264,58 @@ struct SlimClipRow: View {
         } else if let w = clip.payload.imageWidth, let h = clip.payload.imageHeight {
             parts.append("\(w) × \(h)")
         }
-        if let source = clip.payload.sourceName { parts.append(source) }
+        if let origin = clip.origin { parts.append(origin) }
         parts.append(clip.lastCopiedAt.shortRelative)
         return parts.joined(separator: " · ")
     }
 }
 
-/// The long-press preview: more of the text, or the picture, on a card.
+/// The long-press preview: a picture large and at its own shape (the full image once it's here,
+/// a file's first page), or more of the text, on a card.
 struct ClipPreview: View {
     let clip: MobileClip
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            HStack(spacing: Theme.Space.m) {
-                ContentBadge(kind: clip.badgeKind, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(clip.payload.label ?? clip.content.title ?? clip.kind.displayName)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text([clip.payload.sourceName, clip.lastCopiedAt.formatted(date: .abbreviated, time: .shortened)]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        if ClipThumbnails.hasPicture(clip) {
+            VStack(alignment: .leading, spacing: 0) {
+                HoldPicture(clip: clip)
+                header.padding(Theme.Space.m)
+            }
+            .frame(width: HoldPicture.width)
+            .background(Theme.card)
+        } else {
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                header
+                if clip.kind == .file {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(clip.fileNames.prefix(8), id: \.self) { name in
+                            Label(name, systemImage: ContentBadge.fileSymbol(for: name))
+                                .font(.subheadline)
+                                .lineLimit(1)
+                        }
+                    }
+                } else {
+                    previewText
                 }
             }
-            switch clip.kind {
-            case .image:
-                if let image = ThumbnailCache.image(at: clip.thumbnailFile) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-                }
-            case .file:
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(clip.fileNames.prefix(8), id: \.self) { name in
-                        Label(name, systemImage: ContentBadge.fileSymbol(for: name))
-                            .font(.subheadline)
-                            .lineLimit(1)
-                    }
-                }
-            case .text, .richText:
-                previewText
+            .padding(Theme.Space.l)
+            .frame(width: 340, alignment: .leading)
+            .background(Theme.card)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: Theme.Space.m) {
+            ContentBadge(kind: clip.badgeKind, size: 32)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(clip.previewTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(clip.originAndTime)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(Theme.Space.l)
-        .frame(width: 340, alignment: .leading)
-        .background(Theme.card)
     }
 
     @ViewBuilder private var previewText: some View {
@@ -306,5 +344,40 @@ struct ClipPreview: View {
                 Text(text).font(.body).lineLimit(14)
             }
         }
+    }
+}
+
+/// The picture in a hold preview: the thumbnail at once, swapped for the full image when that's
+/// ready, sized to the picture's own shape.
+private struct HoldPicture: View {
+    static let width: CGFloat = 360
+    private static let maxHeight: CGFloat = 520
+
+    @Environment(AppModel.self) private var model: AppModel?
+    let clip: MobileClip
+    @State private var full: UIImage?
+
+    var body: some View {
+        ClipThumbnail(clip: clip) { thumb in
+            if let image = full ?? thumb {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: Self.width, height: height(of: image))
+                    .background(Color.black.opacity(0.04))
+            } else {
+                ProgressView().frame(width: Self.width, height: 200)
+            }
+        }
+        .task(id: clip.id) {
+            guard clip.kind == .image, let model, let url = try? await model.imageFile(of: clip) else { return }
+            full = await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: url.path)?.preparingForDisplay() }.value
+        }
+    }
+
+    private func height(of image: UIImage) -> CGFloat {
+        let w = CGFloat(clip.payload.imageWidth ?? 0), h = CGFloat(clip.payload.imageHeight ?? 0)
+        let ratio = w > 0 && h > 0 ? h / w : image.size.height / max(image.size.width, 1)
+        return min(Self.maxHeight, Self.width * ratio)
     }
 }

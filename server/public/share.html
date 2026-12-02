@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Shared with Clipboard2</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="share.css" />
+    <script type="module" src="share.js"></script>
+  </head>
+  <body>
+    <main class="card" aria-live="polite">
+      <header class="brand">
+        <span class="badge" aria-hidden="true"></span>
+        <span class="brand-name">Clipboard2</span>
+      </header>
+
+      <section id="loading" class="state">
+        <span class="spinner" aria-hidden="true"></span>
+        <p class="muted">Opening…</p>
+      </section>
+
+      <section id="gate" class="state" hidden>
+        <h1>Someone shared something with you</h1>
+        <p class="muted">This link works once. Open it when you're ready to see it.</p>
+        <button id="open" class="button primary" type="button">Open</button>
+      </section>
+
+      <section id="message" class="state" hidden>
+        <span id="message-icon" class="icon" aria-hidden="true"></span>
+        <h1 id="message-title"></h1>
+        <p id="message-text" class="muted"></p>
+      </section>
+
+      <section id="item" class="item" hidden></section>
+    </main>
+    <footer class="footer">Encrypted on the sender's device. The server never sees the key.</footer>
+  </body>
+</html>

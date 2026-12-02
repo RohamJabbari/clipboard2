@@ -40,6 +40,10 @@ final class ClipItem {
     /// An image holding an authenticator QR code (found on this Mac, never synced): it's kept like
     /// any image but never shared to a group or contact, and never sent to AI.
     var isConcealed: Bool = false
+    /// The device it was last copied on: its name, and its `DeviceIdentity.id`, so a copy from
+    /// another device can say "on Roham's iPhone". Synced; nil for copies made before it was recorded.
+    var copiedOn: String?
+    var copiedOnId: String?
 
     init(capture: ProcessedCapture, now: Date = .now) {
         id = UUID()
@@ -103,9 +107,51 @@ final class ClipItem {
 
     var accessibilityDescription: String {
         let app = sourceAppName.map { ", from \($0)" } ?? ""
+        let device = copiedElsewhere().map { ", copied on \($0)" } ?? ""
         let pin = isPinned && label == nil ? ", saved" : ""
         let name = label.map { "\($0), " } ?? ""
-        return "\(name)\(kind.displayName): \(preview)\(app)\(pin)"
+        return "\(name)\(kind.displayName): \(preview)\(app)\(device)\(pin)"
+    }
+}
+
+// MARK: - Where it was copied
+
+extension ClipItem {
+    /// When and on which device it was last copied, kept together so a merge never pairs one
+    /// copy's time with another copy's device.
+    struct LastCopy: Equatable {
+        var at: Date
+        var device: String?
+        var deviceId: String?
+    }
+
+    var lastCopy: LastCopy {
+        get { LastCopy(at: lastCopiedAt, device: copiedOn, deviceId: copiedOnId) }
+        set {
+            lastCopiedAt = newValue.at
+            copiedOn = newValue.device
+            copiedOnId = newValue.deviceId
+        }
+    }
+
+    /// Records a copy made on `device` (this Mac unless a test says otherwise): it goes to the top
+    /// of history and no longer reads as copied elsewhere.
+    func markCopied(at date: Date = .now, on device: DeviceIdentity = .current) {
+        lastCopy = LastCopy(at: date, device: device.name, deviceId: device.id)
+    }
+
+    /// The other device it was last copied on, for "on Roham's iPhone"; nil when that was this Mac
+    /// or isn't known. The same rule as `ClipPayload.copiedElsewhere(than:)`.
+    func copiedElsewhere(than device: DeviceIdentity = .current) -> String? {
+        guard let copiedOn, !copiedOn.isEmpty, copiedOnId != device.id else { return nil }
+        return copiedOn
+    }
+
+    /// Where it came from, for row subtitles: "Safari on Roham's iPhone", "On Roham's iPhone",
+    /// "Safari", or nil. Copies made on this Mac name only the app, as they always did.
+    func origin(on device: DeviceIdentity = .current) -> String? {
+        guard let elsewhere = copiedElsewhere(than: device) else { return sourceAppName }
+        return sourceAppName.map { "\($0) on \(elsewhere)" } ?? "On \(elsewhere)"
     }
 }
 

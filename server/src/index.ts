@@ -1,5 +1,5 @@
 import { buildApp } from "./app.js";
-import { config, features, googleClientIds, limits, serverSecret } from "./config.js";
+import { config, features, googleClientIds, limits, serverSecret, trustProxyHops } from "./config.js";
 import { migrate, openPool } from "./db.js";
 import { diskStorage } from "./diskStorage.js";
 import { postgresChanges } from "./changes.js";
@@ -31,6 +31,7 @@ const app = buildApp({
   google: googleVerifier({ clientIds: googleClientIds() }),
   changes,
   push: apns && apnsSender(apns),
+  trustProxyHops: trustProxyHops(),
 });
 await disk?.routes(app);
 app.log.info(apns ? { push: "apns", environment: apns.environment } : { push: "off" }, "push notifications");

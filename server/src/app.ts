@@ -14,6 +14,7 @@ import { RateLimiter, Semaphore } from "./rateLimit.js";
 import { localChanges, type ChangeFeed } from "./changes.js";
 import type { PushSender } from "./apns.js";
 import { PUSH_SOURCES, pushNotifier } from "./push.js";
+import { isPublicShareOpen, registerShares } from "./shares.js";
 import {
   burnScrypt,
   FAKE_KDF_ITERATIONS,
@@ -61,6 +62,8 @@ export interface Deps {
   push?: PushSender;
   /** Push grouping, for tests: alerts to one device within this many ms are summed up. */
   pushWindowMs?: number;
+  /** Proxies in front of the server whose X-Forwarded-For entries are believed (TRUST_PROXY). Default 1. */
+  trustProxyHops?: number;
 }
 
 declare module "fastify" {
@@ -391,12 +394,13 @@ export function buildApp(deps: Deps): FastifyInstance {
         ...(deps.logStream ? { stream: deps.logStream } : {}),
       }
     : false;
-  // Base64 adds a third; leave room for the JSON envelope. Cloud Run's front end is exactly one hop
-  // (TRUSTED_PROXY_HOPS, default 1; the origin server has two, its gateway and Tailscale Funnel):
-  // trust only those, so the client IP is the last X-Forwarded-For entry and anything a
-  // client put before it is ignored. (A function, because Fastify 5.12 treats `trustProxy: 1` as
-  // "trust nothing".)
-  const app = Fastify({ logger, bodyLimit: Math.ceil(limits.itemBytes * 1.4) + 64 * 1024, trustProxy: (_address: string, hop: number) => hop < limits.trustedProxyHops });
+  // Base64 adds a third; leave room for the JSON envelope. Behind N trusted proxies (TRUST_PROXY, else
+  // TRUSTED_PROXY_HOPS, default 1: Cloud Run's front end, or origin's gateway, which sets
+  // X-Forwarded-For to the real client), the client IP is the N-th X-Forwarded-For entry from the
+  // right and anything a client put before it is ignored. 0 trusts nothing. (A function, because
+  // Fastify 5.12 treats `trustProxy: 1` as "trust nothing".)
+  const hops = deps.trustProxyHops ?? limits.trustedProxyHops;
+  const app = Fastify({ logger, bodyLimit: Math.ceil(limits.itemBytes * 1.4) + 64 * 1024, trustProxy: (_address: string, hop: number) => hop < hops });
   const requests = new RateLimiter(limits.requestsPerMinute);
   // Devices poll /v1/heads every few seconds; it has its own per-session bucket so polling never
   // eats into the budget of the syncs it triggers (and several devices don't add up).
@@ -433,7 +437,10 @@ export function buildApp(deps: Deps): FastifyInstance {
   // Every successful write wakes the heads requests waiting for one (GET /v1/heads, `wait`).
   // The response is only sent once its transaction committed, so a woken request sees the write.
   app.addHook("onResponse", async (request, reply) => {
-    if (request.method !== "GET" && request.method !== "HEAD" && reply.statusCode < 400 && request.url.startsWith("/v1/")) changes.publish();
+    if (request.method === "GET" || request.method === "HEAD" || reply.statusCode >= 400 || !request.url.startsWith("/v1/")) return;
+    // Share links live outside the spaces: creating one changes nothing a device syncs.
+    if (/^\/v1\/shares(?:[/?]|$)/.test(request.url)) return;
+    changes.publish();
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -460,7 +467,8 @@ export function buildApp(deps: Deps): FastifyInstance {
   const isPublic = (path: string) => PUBLIC_ROUTES.has(path) || PUBLIC_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));
 
   app.addHook("onRequest", async (request) => {
-    if (!request.url.startsWith("/v1/") || isPublic(request.url.split("?")[0]!)) return;
+    const path = request.url.split("?")[0]!;
+    if (!request.url.startsWith("/v1/") || isPublic(path) || isPublicShareOpen(request.method, path)) return;
     const header = request.headers.authorization ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token) throw new ApiError(401, "unauthenticated", "Sign in first");
@@ -814,7 +822,7 @@ export function buildApp(deps: Deps): FastifyInstance {
         [uid],
       );
       paths.push(...unused.map((r) => blobPath(r.space_id, r.id)));
-      // Cascades to sessions, owned spaces (items, blobs, members, invites; authenticators included), their sign-up codes and memberships elsewhere.
+      // Cascades to sessions, owned spaces (items, blobs, members, invites; authenticators included), their sign-up codes, share links and memberships elsewhere.
       await db.query("DELETE FROM users WHERE uid = $1", [uid]);
       return paths;
     });
@@ -1909,6 +1917,8 @@ export function buildApp(deps: Deps): FastifyInstance {
     checkPassword: async (uid, key) => (await checkAuthKey(pool, { uid }, key)) !== null,
     schemas: { uuid, email, username, sealed, publicKey, authKey, inviteId },
   });
+
+  registerShares(app, { pool, limits, error: (status, code, message, extra) => new ApiError(status, code, message, extra), b64 });
 
   return app;
 }

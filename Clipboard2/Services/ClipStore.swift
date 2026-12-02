@@ -79,7 +79,7 @@ final class ClipStore {
     @discardableResult
     func ingest(_ capture: ProcessedCapture, spaceID: String? = nil, now: Date = .now) -> ClipItem {
         if let existing = item(withHash: capture.hash, inSpace: spaceID) {
-            existing.lastCopiedAt = now
+            existing.markCopied(at: now)
             existing.copyCount += 1
             if let source = capture.source {
                 existing.sourceBundleID = source.bundleID
@@ -99,13 +99,14 @@ final class ClipStore {
 
         let item = ClipItem(capture: capture, now: now)
         item.spaceID = spaceID
+        item.markCopied(at: now)
         context.insert(item)
         commit()
         return item
     }
 
     func touch(_ item: ClipItem, now: Date = .now) {
-        item.lastCopiedAt = now
+        item.markCopied(at: now)
         commit()
     }
 
@@ -379,7 +380,7 @@ final class ClipStore {
         item.thumbnailFile = nil
         item.contentHash = hash
         item.byteCount = text.utf8.count
-        item.lastCopiedAt = .now
+        item.markCopied()
         commit()
     }
 
@@ -417,7 +418,8 @@ final class ClipStore {
     }
 
     /// Collapses items with the same content within each space. Pinned items are never deleted;
-    /// otherwise the most recently copied one survives and inherits the group's copy count.
+    /// otherwise the most recently copied one survives and inherits the group's copy count. The
+    /// survivor takes the newest copy's time and device.
     @discardableResult
     func mergeDuplicates() -> Int {
         var removed = 0
@@ -427,7 +429,7 @@ final class ClipStore {
             guard let newest = items.max(by: { $0.lastCopiedAt < $1.lastCopiedAt }) else { continue }
             let keepers = pinned.isEmpty ? [newest] : pinned
             guard let survivor = keepers.max(by: { $0.lastCopiedAt < $1.lastCopiedAt }) else { continue }
-            survivor.lastCopiedAt = newest.lastCopiedAt
+            survivor.lastCopy = newest.lastCopy
             survivor.copyCount = items.reduce(0) { $0 + $1.copyCount }
             for item in items where !keepers.contains(where: { $0.id == item.id }) {
                 remove(item)
@@ -574,6 +576,7 @@ final class ClipStore {
                                        hash: ContentHasher.hash(fileURLs: [url]), byteCount: size)
         let item = ClipItem(capture: capture, now: now)
         item.id = id
+        item.markCopied(at: now)
         context.insert(item)
         commit()
         return item
@@ -640,13 +643,14 @@ final class ClipStore {
     @discardableResult
     func shareCopy(of item: ClipItem, toSpace spaceID: String?, keepLabel: Bool = true, now: Date = .now) -> ClipItem {
         if let existing = self.item(withHash: item.contentHash, inSpace: spaceID), !item.contentHash.isEmpty {
-            existing.lastCopiedAt = now
+            existing.markCopied(at: now)
             existing.copyCount += 1
             commit()
             return existing
         }
         let copy = ClipItem(capture: .text(""), now: now)
         copy.spaceID = spaceID
+        copy.markCopied(at: now)
         copy.kind = item.kind
         copy.text = item.text
         copy.preview = item.preview
@@ -706,7 +710,7 @@ final class ClipStore {
     }
 
     /// Sync's duplicate rule: within one space the lexicographically smallest (lowercase) id wins,
-    /// adds up the copy counts, keeps the newest `lastCopiedAt` and either side's label and pin.
+    /// adds up the copy counts, keeps the newest copy (time and device) and either side's label and pin.
     /// Every device picks the same survivor, so they converge. Returns the number removed.
     @discardableResult
     func convergeDuplicates(inSpace spaceID: String?) -> Int {
@@ -716,7 +720,7 @@ final class ClipStore {
             let sorted = items.sorted { $0.id.uuidString.lowercased() < $1.id.uuidString.lowercased() }
             let winner = sorted[0]
             winner.copyCount = items.reduce(0) { $0 + $1.copyCount }
-            winner.lastCopiedAt = items.map(\.lastCopiedAt).max() ?? winner.lastCopiedAt
+            if let newest = items.max(by: { $0.lastCopiedAt < $1.lastCopiedAt }) { winner.lastCopy = newest.lastCopy }
             winner.createdAt = items.map(\.createdAt).min() ?? winner.createdAt
             if winner.label == nil { winner.label = sorted.lazy.compactMap(\.label).first }
             if !winner.isPinned, let pinned = sorted.first(where: \.isPinned) {

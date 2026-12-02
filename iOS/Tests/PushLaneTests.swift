@@ -7,12 +7,14 @@ import Testing
 // long pull, a re-read of every space or thumbnails; and what isn't uploaded yet is shown.
 
 /// A server in memory behind `SyncAPI`'s transport: one personal space, writes accepted, and
-/// `changes` that can be held open to stand in for a long pull.
+/// `changes` (a long pull) or writes (a slow upload) that can be held open.
 nonisolated final class FakeServer: @unchecked Sendable {
+    enum Hold { case changes, writes }
+
     private let lock = NSLock()
     private var requests: [String] = []
     private var held: [CheckedContinuation<Void, Never>] = []
-    private var holding = false
+    private var holding: Set<Hold> = []
     let spaces: [RemoteSpace]
 
     init(spaces: [RemoteSpace]) { self.spaces = spaces }
@@ -23,15 +25,35 @@ nonisolated final class FakeServer: @unchecked Sendable {
     func count(_ prefix: String) -> Int { log.filter { $0.hasPrefix(prefix) }.count }
 
     /// From now on, `changes` waits until `release`.
-    func holdChanges() { lock.withLock { holding = true } }
+    func holdChanges() { lock.withLock { _ = holding.insert(.changes) } }
+
+    /// From now on, writes wait until `release`, or until the request is cancelled.
+    func holdWrites() { lock.withLock { _ = holding.insert(.writes) } }
 
     func release() {
         let waiting = lock.withLock {
-            holding = false
+            holding = []
             defer { held = [] }
             return held
         }
         waiting.forEach { $0.resume() }
+    }
+
+    /// A cancelled request lets everything go, like a dropped connection.
+    private func wait(_ hold: Hold) async {
+        guard lock.withLock({ holding.contains(hold) }) else { return }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let wait = lock.withLock { () -> Bool in
+                    guard holding.contains(hold) else { return false }
+                    held.append(continuation)
+                    return true
+                }
+                if !wait { continuation.resume() }
+            }
+        } onCancel: {
+            release()
+        }
     }
 
     func respond(to request: URLRequest) async -> (Data, HTTPURLResponse) {
@@ -39,18 +61,10 @@ nonisolated final class FakeServer: @unchecked Sendable {
         let path = request.url?.path ?? ""
         lock.withLock { requests.append("\(method) \(path)") }
         if path.hasSuffix("/changes") {
-            if lock.withLock({ holding }) {
-                await withCheckedContinuation { continuation in
-                    let wait = lock.withLock { () -> Bool in
-                        guard holding else { return false }
-                        held.append(continuation)
-                        return true
-                    }
-                    if !wait { continuation.resume() }
-                }
-            }
+            await wait(.changes)
             return Self.json(ChangesPage(items: [], nextSince: 0, hasMore: false, resetRequired: false), request)
         }
+        if method == "PUT" { await wait(.writes) }
         switch (method, path) {
         case ("GET", "/v1/spaces"): return Self.json(["spaces": spaces], request)
         case ("GET", "/v1/shared-codes"): return Self.json(["shared": [SharedCodesEntry]()], request)
@@ -69,7 +83,10 @@ nonisolated struct FakeTransport: HTTPTransport {
     let server: FakeServer
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        await server.respond(to: request)
+        let response = await server.respond(to: request)
+        // As URLSession does: a cancelled request fails.
+        try Task.checkCancellation()
+        return response
     }
 }
 
@@ -244,5 +261,8 @@ struct SelectionTests {
         let commands = ClipCommand.all(for: clip, canSend: true, canSelect: true, failed: true)
         #expect(commands.first == .retry && commands.contains(.select) && commands.last == .delete)
         #expect(!ClipCommand.all(for: clip, canSend: false, canSelect: false, failed: false).contains(.select))
+        // Share as QR: text and images, with a session.
+        #expect(commands.contains(.shareLink))
+        #expect(!ClipCommand.all(for: clip, canSend: false, canSelect: false, failed: false).contains(.shareLink))
     }
 }

@@ -79,6 +79,7 @@ nonisolated enum ClipImporter {
             clip = MobileClip(id: id, spaceId: spaceId, payload: payload, updatedAt: ms, localFiles: files)
         }
         clip.payload.sourceName = sourceName
+        clip.payload.stampCopied(on: .thisPhone)
         apply(options, to: &clip.payload, now: now)
         clip.needsPush = true
         return clip
@@ -122,6 +123,7 @@ nonisolated enum ClipImporter {
         payload.copyCount = 1
         payload.createdAt = ms
         payload.lastCopiedAt = ms
+        payload.stampCopied(on: .thisPhone)
         var copy = MobileClip(id: id, spaceId: spaceId, payload: payload, updatedAt: ms)
         switch clip.kind {
         case .image:
@@ -203,6 +205,7 @@ extension MobileStore {
                 var existing = state.clips[index]
                 existing.payload.lastCopiedAt = now.syncMillis
                 existing.payload.copyCount += 1
+                existing.payload.stampCopied(on: .thisPhone)
                 ClipImporter.apply(options, to: &existing.payload, now: now)
                 existing.updatedAt = max(now.syncMillis, existing.updatedAt + 1)
                 existing.needsPush = true
@@ -278,6 +281,7 @@ extension MobileStore {
         change(id, now: now) { payload in
             payload.lastCopiedAt = now.syncMillis
             payload.copyCount += 1
+            payload.stampCopied(on: .thisPhone)
         }
     }
 

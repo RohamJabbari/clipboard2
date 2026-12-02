@@ -18,8 +18,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
-    MARKETING_VERSION: "1.13.1"
-    CURRENT_PROJECT_VERSION: "33"
+    MARKETING_VERSION: "1.13.2"
+    CURRENT_PROJECT_VERSION: "34"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and
@@ -208,6 +208,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: iOS/App
+      - path: iOS/Intents
       - path: iOS/Shared
       - path: iOS/Design
       - path: iOS/Resources
@@ -261,6 +262,44 @@ targets:
     dependencies:
       - target: Clipboard2 Share
       - target: Clipboard2 Notifications
+      - target: Clipboard2 Controls
+
+  # "Save clipboard" in Control Center, on the Lock Screen and the Action Button (iOS 18+). Runs
+  # the Save Clipboard intent, so it shares the store and session like the share extension.
+  Clipboard2 Controls:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: iOS/Controls
+      - path: iOS/Intents
+      - path: iOS/Shared
+      - path: Core
+    info:
+      path: iOS/Controls/Info.plist
+      properties:
+        CFBundleDisplayName: Clipboard2
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: iOS/Controls/Clipboard2Controls.entitlements
+      properties:
+        com.apple.security.application-groups: [group.at.softmaze.Clippy.ios]
+        keychain-access-groups: [$(AppIdentifierPrefix)at.softmaze.Clippy.ios.shared]
+    settings:
+      base:
+        PRODUCT_NAME: Clipboard2 Controls
+        PRODUCT_MODULE_NAME: Clipboard2Controls
+        PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.Clippy.ios.controls
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        ENABLE_HARDENED_RUNTIME: NO
+        SKIP_INSTALL: YES
 
   # Opens the sealed copy a push carries and shows its preview (PROTOCOL.md → Push).
   Clipboard2 Notifications:

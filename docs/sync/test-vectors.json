@@ -202,5 +202,77 @@
       "deviceInfo": "c2/recdev/v1/5d2c9e1a-7b3f-4c6d-8e9f-0a1b2c3d4e5f",
       "deviceAad": "c2/recdev/v1/5d2c9e1a-7b3f-4c6d-8e9f-0a1b2c3d4e5f/vHn3bq0ZtWQ2dXo9JpL7cA1sR4e2"
     }
+  },
+  "share": {
+    "key": "Mk5G1bA/l2vPw1fkI5ZtXLk9cNpbdX2tEeaX6SIX8Uc=",
+    "keyBase64url": "Mk5G1bA_l2vPw1fkI5ZtXLk9cNpbdX2tEeaX6SIX8Uc",
+    "nonce": "yycPQK1ZkF460Ct2",
+    "link": {
+      "base": "https://origin.tail9bf9d6.ts.net/clipboard2",
+      "id": "AAECAwQFBgcICQoLDA0ODw",
+      "oneTime": true,
+      "url": "https://origin.tail9bf9d6.ts.net/clipboard2/s/AAECAwQFBgcICQoLDA0ODw#k=Mk5G1bA_l2vPw1fkI5ZtXLk9cNpbdX2tEeaX6SIX8Uc&o=1"
+    },
+    "items": [
+      {
+        "kind": "text",
+        "header": "{\"v\":1,\"type\":\"text\",\"text\":\"Meeting at 3 — Zimmer 4 ✓\"}",
+        "aad": "c2/share/v1/text",
+        "plaintext": "eyJ2IjoxLCJ0eXBlIjoidGV4dCIsInRleHQiOiJNZWV0aW5nIGF0IDMg4oCUIFppbW1lciA0IOKckyJ9",
+        "sealed": "AcsnD0CtWZBeOtArdskGOiZIk1iZF2JQbhVF439I7YBprLpvOUMcI18fWv9jsri69ZRYh5MWhjy415t0k2k54CxnQH7XgQ1WvskuRpuIws2yUlIPM2uwyDE="
+      },
+      {
+        "kind": "text",
+        "header": "{\"v\":1,\"type\":\"password\",\"name\":\"GitHub\",\"username\":\"me@example.com\",\"password\":\"correct-horse\",\"urls\":[\"github.com\"]}",
+        "aad": "c2/share/v1/text",
+        "plaintext": "eyJ2IjoxLCJ0eXBlIjoicGFzc3dvcmQiLCJuYW1lIjoiR2l0SHViIiwidXNlcm5hbWUiOiJtZUBleGFtcGxlLmNvbSIsInBhc3N3b3JkIjoiY29ycmVjdC1ob3JzZSIsInVybHMiOlsiZ2l0aHViLmNvbSJdfQ==",
+        "sealed": "AcsnD0CtWZBeOtArdskGOiZIk1iZF2JQbhVF43tM5oc87+p/fhdKbwRQcrg85Ja95vxMkZEJhKtLJslAm2kxp2RlGTt1eOYVruynEqeR8eXa117Nmxityr9ErLMEg9/F+wnvxlgamZ8TxFGlwIMBU5qmY/2vansXZnmaEtHwYRuDN5ASEgYXNNetM7jvsq5/UlDQ"
+      },
+      {
+        "kind": "text",
+        "header": "{\"v\":1,\"type\":\"wifi\",\"name\":\"Home\",\"ssid\":\"Home;Net\",\"password\":\"p@ss:word\",\"security\":\"WPA2\",\"hidden\":true,\"qr\":\"iVBORw0KGgo=\"}",
+        "aad": "c2/share/v1/text",
+        "plaintext": "eyJ2IjoxLCJ0eXBlIjoid2lmaSIsIm5hbWUiOiJIb21lIiwic3NpZCI6IkhvbWU7TmV0IiwicGFzc3dvcmQiOiJwQHNzOndvcmQiLCJzZWN1cml0eSI6IldQQTIiLCJoaWRkZW4iOnRydWUsInFyIjoiaVZCT1J3MEtHZ289In0=",
+        "sealed": "AcsnD0CtWZBeOtArdskGOiZIk1iZF2JQbhVF43xE851prLp1PVYNI18fX/Vro/P4sMdKmtcHnPxwLNZLwUox8XxrVi5Ubu0DrO6vVbPQ7siLiEbKlRm6n/wUu/Rd1M7D/QKonw5gobFTlRilhMgQRZO7Y/2AOmkbPjOeAt2pLB/3KKKLJ5odekJkiJ6N0piLbv0r4K1GP+MGLAnb+w=="
+      },
+      {
+        "kind": "file",
+        "header": "{\"v\":1,\"type\":\"image\",\"name\":\"dot.png\",\"mime\":\"image/png\",\"size\":4}",
+        "file": "iVBORw==",
+        "aad": "c2/share/v1/file",
+        "plaintext": "eyJ2IjoxLCJ0eXBlIjoiaW1hZ2UiLCJuYW1lIjoiZG90LnBuZyIsIm1pbWUiOiJpbWFnZS9wbmciLCJzaXplIjo0fQCJUE5H",
+        "sealed": "AcsnD0CtWZBeOtArdskGOiZIk1iZF2JQbhVF42JA9JMuorQ5MloFZEcHNf5psv+k/NMb35FIz7NdYYEMk2k14jtoBDBSP7JWsPWxEqvIqvX4cizzvUrsBd9wThWEOPgGzyJlbp8="
+      }
+    ],
+    "wifi": [
+      {
+        "ssid": "Home",
+        "password": "secret123",
+        "security": "WPA2",
+        "hidden": false,
+        "qr": "WIFI:T:WPA;S:Home;P:secret123;;"
+      },
+      {
+        "ssid": "My;Net,\\Work",
+        "password": "a:b\"c",
+        "security": "WPA3",
+        "hidden": true,
+        "qr": "WIFI:T:WPA;S:My\\;Net\\,\\\\Work;P:a\\:b\\\"c;H:true;;"
+      },
+      {
+        "ssid": "Café Gäste",
+        "password": "",
+        "security": "none",
+        "hidden": false,
+        "qr": "WIFI:T:nopass;S:Café Gäste;;"
+      },
+      {
+        "ssid": "Old",
+        "password": "12345",
+        "security": "WEP",
+        "hidden": false,
+        "qr": "WIFI:T:WEP;S:Old;P:12345;;"
+      }
+    ]
   }
 }

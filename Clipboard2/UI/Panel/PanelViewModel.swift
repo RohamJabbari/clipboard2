@@ -167,6 +167,8 @@ enum PanelMode: Equatable {
     case cardForm
     /// An origin's page in Auth: everything for one site, edited inline.
     case originPage
+    /// Share Link / Share as QR: the options, then the link and its QR code.
+    case shareLink
 }
 
 enum PanelAction: Identifiable, Hashable {
@@ -216,6 +218,8 @@ enum PanelAction: Identifiable, Hashable {
     case authenticator(AuthenticatorAction)
     /// Auth: the page of the site the entry is listed under.
     case editSite
+    /// A link (and QR code) anyone can open: copies, passwords, secrets, Wi-Fi networks.
+    case shareLink
 
     var id: String {
         switch self {
@@ -254,6 +258,7 @@ enum PanelAction: Identifiable, Hashable {
         case .delete: "delete"
         case .authenticator(let action): "authenticator-" + action.rawValue
         case .editSite: "editSite"
+        case .shareLink: "shareLink"
         }
     }
 
@@ -262,7 +267,7 @@ enum PanelAction: Identifiable, Hashable {
         case .paste, .pastePlain, .copy, .quickLook: "Paste"
         case .transform: "Transform & Paste"
         case .ai, .setUpAI: "Ask \(aiName)"
-        case .sendToDevice, .sendToContact, .chooseContact: "Send"
+        case .sendToDevice, .sendToContact, .chooseContact, .shareLink: "Send"
         case .saveToFolder, .saveToChosenFolder: "Save"
         case .addToSaved, .saveCopy, .moveToFolder, .moveToNewFolder, .copyToNewFolder, .removeFromFolder,
              .removeFromLabelled: "Saved"
@@ -313,6 +318,7 @@ enum PanelAction: Identifiable, Hashable {
         case .delete: "Delete"
         case .authenticator(let action): action.title
         case .editSite: "Edit Site…"
+        case .shareLink: "Share Link and QR Code…"
         }
     }
 
@@ -352,6 +358,7 @@ enum PanelAction: Identifiable, Hashable {
         case .delete: "trash"
         case .authenticator(let action): action.symbol
         case .editSite: "globe"
+        case .shareLink: "qrcode"
         }
     }
 
@@ -560,11 +567,12 @@ final class SaveSecretState {
     }
 }
 
-/// New Password…, New Secret… and Edit on either: name, value, and a password's sites, username
-/// and notes. An existing one is filled in after Touch ID; the value lives only as long as the form.
+/// New Password…, New Secret…, New Wi-Fi Network… and Edit on each: name, value, a password's
+/// sites, username and notes, a network's name, security and hidden flag. An existing one is filled
+/// in after Touch ID; the value lives only as long as the form.
 @Observable
 final class EditSecretState {
-    enum Kind: Equatable { case password, secret }
+    enum Kind: Equatable { case password, secret, wifi }
 
     /// Nil while it's new.
     let ref: SecretRef?
@@ -577,6 +585,10 @@ final class EditSecretState {
     /// One row per site; an empty last row is where the next one is typed.
     var sites: [String]
     var notes: String
+    /// A Wi-Fi network's name (SSID), security and hidden flag.
+    var ssid: String
+    var security: WiFiSecurity
+    var hidden: Bool
     /// Generate's two options, side by side until one is picked.
     var suggestions: PasswordGenerator.Suggestions?
     var error: String?
@@ -585,7 +597,7 @@ final class EditSecretState {
 
     init(ref: SecretRef, value: String, notes: String? = nil) {
         self.ref = ref
-        kind = ref.isPassword ? .password : .secret
+        kind = ref.wifi != nil ? .wifi : ref.isPassword ? .password : .secret
         originalValue = value
         originalNotes = notes ?? ""
         name = ref.name
@@ -593,6 +605,9 @@ final class EditSecretState {
         username = ref.username ?? ""
         sites = ref.urls.isEmpty ? [""] : ref.urls
         self.notes = notes ?? ""
+        ssid = ref.wifi?.ssid ?? ""
+        security = ref.wifi?.security ?? .wpa2
+        hidden = ref.wifi?.isHidden ?? false
     }
 
     init(new kind: Kind) {
@@ -605,6 +620,9 @@ final class EditSecretState {
         username = ""
         sites = [""]
         notes = ""
+        ssid = ""
+        security = .wpa2
+        hidden = false
     }
 
     var isNew: Bool { ref == nil }
@@ -615,11 +633,19 @@ final class EditSecretState {
         case (true, .secret): "New Secret"
         case (false, .password): "Edit Password"
         case (false, .secret): "Edit Secret"
+        case (true, .wifi): "New Wi-Fi Network"
+        case (false, .wifi): "Edit Wi-Fi Network"
         }
     }
 
-    /// A new secret asks only for a name and a value; everything else shows sites and username.
-    var showsPasswordFields: Bool { kind == .password || !isNew }
+    /// A new secret asks only for a name and a value, a network for its own fields; everything else
+    /// shows sites and username.
+    var showsPasswordFields: Bool { kind == .password || (!isNew && kind == .secret) }
+
+    /// What's saved for a network (nil for passwords and secrets).
+    var wifi: WiFiInfo? {
+        kind == .wifi ? WiFiInfo(ssid: ssid, security: security, hidden: hidden) : nil
+    }
 
     var cleanSites: [String] { SecretExtras.cleanURLs(sites) }
 
@@ -646,13 +672,27 @@ final class EditSecretState {
     /// The name to save under: as typed, or for a password its site, else its username.
     var resolvedName: String {
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .wifi { return typed.isEmpty ? ssid.trimmingCharacters(in: .whitespacesAndNewlines) : typed }
         if !typed.isEmpty || !showsPasswordFields { return typed }
         if let site = cleanSites.first { return AuthSource.domain(ofSite: site) ?? site }
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         return user.isEmpty ? (kind == .password ? "Password" : "") : user
     }
 
-    var canSave: Bool { !resolvedName.isEmpty && !value.isEmpty }
+    var canSave: Bool {
+        if kind == .wifi { return !ssid.isEmpty && (!security.needsPassword || !value.isEmpty) }
+        return !resolvedName.isEmpty && !value.isEmpty
+    }
+
+    /// Why Save is refused.
+    var problem: String {
+        switch kind {
+        case .wifi: ssid.isEmpty ? "Enter the network name." : "Enter the password."
+        case _ where !value.isEmpty: "Enter a name."
+        case .password: "Enter a password."
+        case .secret: "Enter a value."
+        }
+    }
 }
 
 /// Picks the sync group that the selected items are copied into.
@@ -1131,6 +1171,8 @@ final class PanelViewModel {
     private(set) var folderPicker: FolderPickerState?
     private(set) var addItemsForm: AddItemsState?
     private(set) var contactPicker: ContactPickerState?
+    /// Share Link / Share as QR (`PanelViewModel+ShareLink.swift`).
+    var shareLinkDraft: ShareLinkDraft?
     private(set) var addContactForm: AddContactState?
     /// Contacts shows People (requests and contacts) instead of the Inbox.
     var contactsShowPeople = false {
@@ -1472,6 +1514,7 @@ final class PanelViewModel {
         addItemsForm = nil
         contactPicker = nil
         addContactForm = nil
+        shareLinkDraft = nil
         actionQuery = ""
         actionSelection = 0
         mode = .browse
@@ -2219,11 +2262,11 @@ final class PanelViewModel {
         }
     }
 
-    /// Show Secret / QR: always asks for Touch ID first.
+    /// Show Secret / QR: inside an open Auth nothing more is asked (it asked on the way in).
     func revealSecret(of authenticator: Authenticator) {
         Task {
             let title = AuthenticatorItem.owned(authenticator).title
-            guard await env.secrets.authenticateNow(reason: "show the secret of “\(title)”") else { return }
+            guard await env.secrets.authenticate(reason: "show the secret of “\(title)”") else { return }
             selectedID = PanelEntry.authenticator(.owned(authenticator)).id
             if mode == .actions { mode = .browse }
             revealedSecretID = authenticator.id
@@ -2603,26 +2646,41 @@ final class PanelViewModel {
         mode = .editSecret
     }
 
+    /// The share pane for a draft (PanelViewModel+ShareLink.swift).
+    func showShareLink(_ draft: ShareLinkDraft) {
+        shareLinkDraft = draft
+        mode = .shareLink
+    }
+
+    /// Auth's + menu: New Wi-Fi Network….
+    func beginNewWiFi() {
+        editSecretForm = EditSecretState(new: .wifi)
+        mode = .editSecret
+    }
+
     func submitEditSecret() {
         guard let form = editSecretForm else { return }
         let name = form.resolvedName
         guard form.canSave else {
-            form.error = !form.value.isEmpty ? "Enter a name." : form.kind == .password ? "Enter a password." : "Enter a value."
+            form.error = form.problem
             return
         }
         let username = SecretExtras.cleanUsername(form.username)
         let notes = form.notes.isEmpty ? nil : form.notes
+        // An open network has no password.
+        let value = form.kind == .wifi && !form.security.needsPassword ? "" : form.value
         let savedID: String
         if let ref = form.ref {
             let notesChanged = form.notes != form.originalNotes
             env.secrets.update(ref, name: name != ref.name ? name : nil,
-                               value: form.value != form.originalValue ? form.value : nil,
+                               value: value != form.originalValue ? value : nil,
                                username: .some(username), urls: form.cleanSites,
-                               notes: notesChanged ? .some(notes) : nil)
+                               notes: notesChanged ? .some(notes) : nil,
+                               wifi: form.kind == .wifi ? .some(form.wifi) : nil)
             savedID = ref.id
         } else {
-            guard let added = env.secrets.add(name: name, value: form.value, username: username, urls: form.cleanSites,
-                                              notes: notes) else {
+            guard let added = env.secrets.add(name: name, value: value, username: username, urls: form.cleanSites,
+                                              notes: notes, wifi: form.wifi) else {
                 form.error = "Couldn't save to the Keychain."
                 return
             }
@@ -3249,6 +3307,7 @@ final class PanelViewModel {
             if canShareToGroup { actions.append(.shareToGroup) }
             actions += PanelAction.sendToDeviceActions(for: item, multiSelecting: false, targets: DeviceTarget.others(in: env.sync))
             if canSendToContact(item) { actions += contactSendActions(excludingSpace: item.spaceID) }
+            if canShareLink(entry) { actions.append(.shareLink) }
             actions += [.saveToFolder, .saveToChosenFolder]
         case .snippet, .folder, .authenticator, .authenticatorSuggestion, .emailCode:
             break
@@ -3258,6 +3317,7 @@ final class PanelViewModel {
             actions += savedActions(for: [], secrets: [ref])
             if canShareToGroup && !shareGroups(for: ref).isEmpty { actions.append(.shareToGroup) }
             if canSendToContact(ref) { actions += contactSendActions(excludingSpace: ref.spaceID) }
+            if canShareLink(entry) { actions.append(.shareLink) }
             if isAuthView { actions.append(.editSite) }
         }
         if let target = entry.slotTarget, let slot = env.slots.slot(for: target) {
@@ -3398,6 +3458,8 @@ final class PanelViewModel {
         switch action {
         case .editSite:
             openOriginPage(for: entry)
+        case .shareLink:
+            beginShareLink(entry)
         case .paste:
             activate(entry)
         case .pastePlain:
@@ -3994,6 +4056,7 @@ final class PanelViewModel {
         case .contactPicker: handleContactPickerKey(event)
         case .addContact: handleAddContactKey(event)
         case .save: handleSaveKey(event)
+        case .shareLink: handleShareLinkKey(event)
         }
     }
 
@@ -4203,6 +4266,20 @@ final class PanelViewModel {
             return true
         }
         closeOriginPage()
+        return true
+    }
+
+    /// Return makes the link (then copies it), esc goes back.
+    private func handleShareLinkKey(_ event: NSEvent) -> Bool {
+        guard let draft = shareLinkDraft else { return false }
+        switch event.keyCode {
+        case KeyCode.escape:
+            resetMode()
+        case KeyCode.returnKey, KeyCode.keypadEnter:
+            if draft.made == nil { createShareLink() } else { copyShareLink() }
+        default:
+            return false
+        }
         return true
     }
 

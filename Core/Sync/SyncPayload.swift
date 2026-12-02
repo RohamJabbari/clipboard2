@@ -52,6 +52,10 @@ nonisolated struct ClipPayload: Codable, Equatable, Sendable {
     var toDevice: String?
     /// The sending device's name, for that notice (an extension; readers ignore unknown fields).
     var fromDevice: String?
+    /// The device it was last copied on: its name, and its `DeviceIdentity.id`, so each device can
+    /// tell its own copies from another's ("on Roham's iPhone"). Extensions; nil from older apps.
+    var copiedOn: String?
+    var copiedOnId: String?
 
     init(kind: String, text: String? = nil, preview: String? = nil, isPinned: Bool = false, copyCount: Int = 1,
          createdAt: Int64, lastCopiedAt: Int64, contentHash: String) {
@@ -94,6 +98,21 @@ nonisolated struct ClipPayload: Codable, Equatable, Sendable {
         rev = try c.decodeIfPresent(Int64.self, forKey: .rev)
         toDevice = try c.decodeIfPresent(String.self, forKey: .toDevice)
         fromDevice = try c.decodeIfPresent(String.self, forKey: .fromDevice)
+        copiedOn = try c.decodeIfPresent(String.self, forKey: .copiedOn)
+        copiedOnId = try c.decodeIfPresent(String.self, forKey: .copiedOnId)
+    }
+
+    /// Marks it as copied on this device.
+    mutating func stampCopied(on device: DeviceIdentity) {
+        copiedOn = device.name
+        copiedOnId = device.id
+    }
+
+    /// The other device it was last copied on, for "on Roham's iPhone"; nil when that was this
+    /// device, or when an older app wrote it.
+    func copiedElsewhere(than device: DeviceIdentity) -> String? {
+        guard let copiedOn, !copiedOn.isEmpty, copiedOnId != device.id else { return nil }
+        return copiedOn
     }
 
     var category: SyncCategory { isPinned ? .pinned : .history }
@@ -165,10 +184,12 @@ nonisolated struct SecretPayload: Codable, Equatable, Sendable {
     /// The origin (Auth's site edited by hand, an `origin` item) it's filed under (1.13+). Omitted
     /// when unset: then it's grouped by its sites.
     var origin: String?
+    /// A Wi-Fi network (1.14, docs/features/sharing.md): its value is the password. Omitted otherwise.
+    var wifi: WiFiInfo?
     var rev: Int64?
 
     init(name: String, value: String, createdAt: Int64, folder: String? = nil, username: String? = nil,
-         urls: [String]? = nil, notes: String? = nil, origin: String? = nil) {
+         urls: [String]? = nil, notes: String? = nil, origin: String? = nil, wifi: WiFiInfo? = nil) {
         self.name = name
         self.value = value
         self.createdAt = createdAt
@@ -178,6 +199,7 @@ nonisolated struct SecretPayload: Codable, Equatable, Sendable {
         self.urls = sites.isEmpty ? nil : sites
         self.notes = notes?.isEmpty == true ? nil : notes
         self.origin = origin?.isEmpty == true ? nil : origin?.lowercased()
+        self.wifi = wifi
     }
 
     init(from decoder: any Decoder) throws {
@@ -192,6 +214,7 @@ nonisolated struct SecretPayload: Codable, Equatable, Sendable {
         urls = try? c.decodeIfPresent([String].self, forKey: .urls)
         notes = try? c.decodeIfPresent(String.self, forKey: .notes)
         origin = try? c.decodeIfPresent(String.self, forKey: .origin)
+        wifi = try? c.decodeIfPresent(WiFiInfo.self, forKey: .wifi)
         rev = try c.decodeIfPresent(Int64.self, forKey: .rev)
     }
 }

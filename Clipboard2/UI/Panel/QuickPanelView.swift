@@ -597,6 +597,10 @@ struct QuickPanelView: View {
             if let form = model.contactPicker {
                 ContactPickerView(form: form, model: model)
             }
+        case .shareLink:
+            if let draft = model.shareLinkDraft {
+                ShareLinkPane(draft: draft, model: model)
+            }
         case .addContact:
             if let form = model.addContactForm {
                 AddContactView(form: form, model: model)
@@ -1177,7 +1181,7 @@ struct PanelRow: View {
                 return item.preview.isEmpty ? item.kind.displayName : item.preview
             }
             if sharing != nil { return item.lastCopiedAt.shortRelative }
-            return [item.sourceAppName, item.lastCopiedAt.shortRelative].compactMap { $0 }.joined(separator: " · ")
+            return [item.origin(), item.lastCopiedAt.shortRelative].compactMap { $0 }.joined(separator: " · ")
         case .snippet(let snippet):
             return snippet.keyword.isEmpty ? "Snippet" : "Snippet · \(snippet.keyword)"
         case .secret(let ref):
@@ -1319,6 +1323,9 @@ struct HintBar: View {
                 hint("⌘⏎", "Send to Several")
             case .addContact:
                 hint("⏎", "Add")
+            case .shareLink:
+                hint("⏎", "Make or Copy Link")
+                hint("esc", "Back")
             case .save:
                 hint("↑↓", "Choose")
                 hint("⏎", "Save")

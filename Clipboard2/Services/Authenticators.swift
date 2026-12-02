@@ -2,8 +2,6 @@ import AppKit
 import Security
 import Observation
 import Vision
-import CoreImage
-import CoreImage.CIFilterBuiltins
 
 // Authenticators (docs/features/authenticator.md): your own, with the seed, and ones shared with
 // you, which only ever hold pre-computed codes.
@@ -478,14 +476,8 @@ nonisolated enum OTPQRCode {
         }
     }
 
-    /// A crisp QR code of `text` (CoreImage), `size` points square.
+    /// A crisp QR code of `text`, `size` points square.
     static func image(for text: String, size: CGFloat = 220) -> CGImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage, output.extent.width > 0 else { return nil }
-        let scale = max(1, (size * 2 / output.extent.width).rounded(.down))
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(scaled, from: scaled.extent)
+        QRCode.image(for: text, size: size)
     }
 }

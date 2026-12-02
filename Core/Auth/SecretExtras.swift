@@ -13,10 +13,12 @@ nonisolated struct SecretExtras: Codable, Equatable, Sendable {
     var created: Int64?
     /// The origin it's filed under (`SecretRef.originID`).
     var origin: String?
+    /// A Wi-Fi network's name and security (its value is the password).
+    var wifi: WiFiInfo?
 
     static let plainDescription = "Clipboard2 secret"
 
-    var isEmpty: Bool { username == nil && urls == nil && notes == nil && created == nil && origin == nil }
+    var isEmpty: Bool { username == nil && urls == nil && notes == nil && created == nil && origin == nil && wifi == nil }
 
     /// The description attribute for these extras.
     var descriptionValue: String {
@@ -32,16 +34,18 @@ nonisolated struct SecretExtras: Codable, Equatable, Sendable {
               let decoded = try? JSONDecoder().decode(SecretExtras.self, from: Data(descriptionValue.utf8))
         else { self.init(); return }
         self.init(username: decoded.username, urls: decoded.urls, notes: decoded.notes, created: decoded.created,
-                  origin: decoded.origin)
+                  origin: decoded.origin, wifi: decoded.wifi)
     }
 
-    init(username: String? = nil, urls: [String]? = nil, notes: String? = nil, created: Int64? = nil, origin: String? = nil) {
+    init(username: String? = nil, urls: [String]? = nil, notes: String? = nil, created: Int64? = nil, origin: String? = nil,
+         wifi: WiFiInfo? = nil) {
         self.username = Self.cleanUsername(username)
         let sites = Self.cleanURLs(urls ?? [])
         self.urls = sites.isEmpty ? nil : sites
         self.notes = notes?.isEmpty == true ? nil : notes
         self.created = created
         self.origin = origin?.isEmpty == true ? nil : origin?.lowercased()
+        self.wifi = wifi
     }
 
     /// A secret's description on its way to the shared Keychain: its creation date joins it.

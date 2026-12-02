@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSignIn: Bool
     @State private var showSMSSetup = false
+    @State private var showQuickSaveSetup = false
     @State private var confirmSignOut = false
 
     var body: some View {
@@ -59,6 +60,19 @@ struct SettingsView: View {
 
                 Section {
                     Button {
+                        showQuickSaveSetup = true
+                    } label: {
+                        TileLabel("Save copies without opening the app", symbol: "doc.on.clipboard.fill", tint: Theme.Tint.saved)
+                    }
+                    .foregroundStyle(.primary)
+                } header: {
+                    Text("Copies from this iPhone")
+                } footer: {
+                    Text("iOS doesn't let apps watch the clipboard. Save what you copied from Control Center, the Lock Screen, the Action Button, Back Tap or Siri, and it syncs at once.")
+                }
+
+                Section {
+                    Button {
                         showSMSSetup = true
                     } label: {
                         TileLabel("Set up SMS codes", symbol: "message.badge.filled.fill", tint: Theme.Tint.message)
@@ -88,6 +102,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .refreshable { await model.security.refresh() }
             .sheet(isPresented: $showSMSSetup) { SMSSetupView() }
+            .sheet(isPresented: $showQuickSaveSetup) { QuickSaveSetupView() }
             .confirmationDialog("Sign out of Clipboard2 Sync?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
             } message: {

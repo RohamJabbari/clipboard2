@@ -197,6 +197,9 @@ nonisolated struct BackupClip: Codable, Equatable, Sendable {
     var contentHash: String
     /// The `id` of its entry in `folders`; saved clips only.
     var folder: String?
+    /// The device it was last copied on, as in ClipPayload; omitted when not known.
+    var copiedOn: String?
+    var copiedOnId: String?
 
     init(id: String, kind: String, isPinned: Bool = false, copyCount: Int = 1, createdAt: Int64,
          lastCopiedAt: Int64, contentHash: String) {
@@ -235,6 +238,8 @@ nonisolated struct BackupClip: Codable, Equatable, Sendable {
         lastCopiedAt = try c.decodeIfPresent(Int64.self, forKey: .lastCopiedAt) ?? createdAt
         contentHash = try c.decodeIfPresent(String.self, forKey: .contentHash) ?? ""
         folder = try c.decodeIfPresent(String.self, forKey: .folder)
+        copiedOn = try c.decodeIfPresent(String.self, forKey: .copiedOn)
+        copiedOnId = try c.decodeIfPresent(String.self, forKey: .copiedOnId)
     }
 }
 
@@ -429,6 +434,8 @@ extension BackupClip {
         pinnedAt = item.isPinned ? item.pinnedAt?.backupMillis : nil
         label = item.label
         folder = item.isPinned ? item.folderID?.uuidString.lowercased() : nil
+        copiedOn = item.copiedOn
+        copiedOnId = item.copiedOnId
     }
 }
 
@@ -813,7 +820,7 @@ enum BackupImporter {
         item.label = clip.label?.isEmpty == true ? nil : clip.label
         item.copyCount = max(1, clip.copyCount)
         item.createdAt = Date(backupMillis: clip.createdAt)
-        item.lastCopiedAt = Date(backupMillis: clip.lastCopiedAt)
+        item.lastCopy = .init(at: Date(backupMillis: clip.lastCopiedAt), device: clip.copiedOn, deviceId: clip.copiedOnId)
         return item
     }
 

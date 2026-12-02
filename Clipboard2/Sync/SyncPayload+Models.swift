@@ -24,6 +24,8 @@ extension ClipPayload {
         pinnedAt = item.isPinned ? item.pinnedAt?.syncMillis : nil
         label = item.label
         folder = item.isPinned ? item.folderID?.uuidString.lowercased() : nil
+        copiedOn = item.copiedOn
+        copiedOnId = item.copiedOnId
     }
 
     /// Without rich text, for items whose RTF/HTML would push the ciphertext past the limit.
@@ -71,7 +73,7 @@ extension ClipPayload {
         item.copyCount = max(1, copyCount)
         let arrived = arrivedAt.syncMillis
         item.createdAt = Date(syncMillis: min(createdAt, arrived))
-        item.lastCopiedAt = Date(syncMillis: min(lastCopiedAt, arrived))
+        item.lastCopy = .init(at: Date(syncMillis: min(lastCopiedAt, arrived)), device: copiedOn, deviceId: copiedOnId)
     }
 }
 
@@ -138,6 +140,6 @@ extension SecretPayload {
     init(ref: SecretRef, value: String, notes: String? = nil, now: Date = .now) {
         self.init(name: ref.name, value: value, createdAt: (ref.createdAt ?? now).syncMillis,
                   folder: ref.folderID?.uuidString.lowercased(), username: ref.username, urls: ref.urls, notes: notes,
-                  origin: ref.originID)
+                  origin: ref.originID, wifi: ref.wifi)
     }
 }

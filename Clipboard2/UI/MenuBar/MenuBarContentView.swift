@@ -510,7 +510,7 @@ private struct MenuBarRow: View {
         if let sharedBy {
             return Text(sharedBy).fontWeight(.semibold).foregroundStyle(.purple) + Text(" · \(when)")
         }
-        let place = [item.sourceAppName, when].compactMap { $0 }.joined(separator: " · ")
+        let place = [item.origin(), when].compactMap { $0 }.joined(separator: " · ")
         if let hiddenKind {
             return Text("Hidden \(hiddenKind.inlineName)").fontWeight(.semibold).foregroundStyle(.orange) + Text(" · \(place)")
         }

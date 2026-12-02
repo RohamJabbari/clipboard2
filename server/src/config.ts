@@ -56,6 +56,14 @@ export interface Limits {
   recoveryPickupDays: number;
   emailCodeMinutes: number;
   emailCodesPerHour: number;
+  /** Share links (docs/features/sharing.md): plaintext caps; the sealed bytes may add the AEAD overhead. */
+  shareTextBytes: number;
+  shareFileBytes: number;
+  /** Live (unexpired, unopened) shares per user, and their ciphertext in bytes. */
+  shareLinksPerUser: number;
+  shareBytesPerUser: number;
+  /** GET /v1/shares/:id needs no session, so it is limited per IP. */
+  shareOpensPerMinute: number;
 }
 
 export const limits = (): Limits => ({
@@ -100,6 +108,11 @@ export const limits = (): Limits => ({
   recoveryPickupDays: int("RECOVERY_PICKUP_DAYS", 7),
   emailCodeMinutes: int("EMAIL_CODE_MINUTES", 15),
   emailCodesPerHour: int("RATE_EMAIL_CODES_PER_HOUR", 5),
+  shareTextBytes: int("LIMIT_SHARE_TEXT_BYTES", 64 * 1024),
+  shareFileBytes: int("LIMIT_SHARE_FILE_BYTES", 10 * 1024 * 1024),
+  shareLinksPerUser: int("LIMIT_SHARE_LINKS_PER_USER", 100),
+  shareBytesPerUser: int("LIMIT_SHARE_BYTES_PER_USER", 50 * 1000 * 1000),
+  shareOpensPerMinute: int("RATE_SHARE_OPENS_PER_MINUTE", 30),
 });
 
 /** The Mac app's Google OAuth client ("Clipboard2 Mac", Desktop app): the `aud` of its ID tokens. */
@@ -124,6 +137,18 @@ export function serverSecret(): Buffer {
   if (secret.length < 32) throw new Error("SERVER_SECRET must decode to at least 32 bytes");
   return secret;
 }
+
+/**
+ * TRUST_PROXY: how many proxies in front of the server append to X-Forwarded-For (default 1).
+ * Cloud Run: 1. Origin: 1, because the gateway (Caddy) replaces X-Forwarded-For with the real client
+ * it got from Tailscale Funnel; were it to append instead, Funnel -> Caddy -> Node would need 2.
+ * Too high lets clients choose their own IP; too low makes every client look like the proxy.
+ */
+export const trustProxyHops = () => {
+  const hops = int("TRUST_PROXY", 1);
+  if (hops < 0 || hops > 5) throw new Error("TRUST_PROXY must be 0 to 5");
+  return hops;
+};
 
 export const googleClientIds = () =>
   (process.env.GOOGLE_CLIENT_IDS ?? MAC_GOOGLE_CLIENT_ID)

@@ -42,7 +42,7 @@ const storage: BlobStorage = {
   },
 };
 
-function rebuild(overrides: Partial<Limits> = {}, extra: { push?: PushSender; pushWindowMs?: number } = {}) {
+function rebuild(overrides: Partial<Limits> = {}, extra: { push?: PushSender; pushWindowMs?: number; trustProxyHops?: number } = {}) {
   currentLimits = { ...defaultLimits(), ...overrides };
   app = buildApp({ pool, storage, limits: currentLimits, keys: testKeys, ...extra });
 }
@@ -55,7 +55,7 @@ beforeAll(async () => {
   await embedded.start();
   await embedded.createDatabase("c2test");
   pool = new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${port}/c2test`, max: 4 });
-  expect(await migrate(pool)).toEqual(["001_init.sql", "002_usernames.sql", "003_hardening.sql", "004_contacts.sql", "005_folders.sql", "006_authenticators.sql", "007_member_access.sql", "008_origins.sql", "009_passwordless.sql", "010_push.sql", "011_push_sources.sql"]);
+  expect(await migrate(pool)).toEqual(["001_init.sql", "002_usernames.sql", "003_hardening.sql", "004_contacts.sql", "005_folders.sql", "006_authenticators.sql", "007_member_access.sql", "008_origins.sql", "009_passwordless.sql", "010_push.sql", "011_push_sources.sql", "012_shares.sql"]);
   expect(await migrate(pool)).toEqual([]);
 }, 120_000);
 
@@ -1227,6 +1227,20 @@ describe("client IPs, auth limits and logs", () => {
     }
     expect((await call(null, "POST", "/v1/auth/prelogin", { email: "s3@example.com" }, "3.3.3.3, 10.0.0.7")).status).toBe(429);
     expect((await call(null, "POST", "/v1/auth/prelogin", { email: "s4@example.com" }, "10.0.0.7, 10.0.0.8")).status).toBe(200);
+  });
+
+  it("trusts as many X-Forwarded-For hops as TRUST_PROXY says", async () => {
+    await freshAuthWindow();
+    // Two proxies that both append (Funnel -> Caddy -> Node): the client is second from the right.
+    rebuild({ authPerMinutePerIp: 1 }, { trustProxyHops: 2 });
+    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h1@example.com" }, "9.9.9.9, 4.4.4.4, 127.0.0.1")).status).toBe(200);
+    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h2@example.com" }, "8.8.8.8, 5.5.5.5, 127.0.0.1")).status).toBe(200);
+    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h3@example.com" }, "4.4.4.4, 127.0.0.1")).status).toBe(429);
+    // 0: the socket peer, whatever the header says, so every injected request is one client.
+    await freshAuthWindow();
+    rebuild({ authPerMinutePerIp: 1 }, { trustProxyHops: 0 });
+    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h4@example.com" }, "6.6.6.6")).status).toBe(200);
+    expect((await call(null, "POST", "/v1/auth/prelogin", { email: "h5@example.com" }, "7.7.7.7")).status).toBe(429);
   });
 
   it("counts auth attempts across instances, keyed by HMAC", async () => {
