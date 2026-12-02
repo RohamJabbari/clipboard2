@@ -272,8 +272,9 @@ account took this account's unverified address; it should change its email.
   New servers get their first code from `npm run signup-code` (an operator code that belongs to nobody).
 - **Rate limits:** prelogin, signup and login (and the password checks of password change and account
   deletion) share one limit per IP and one per email, counted in Postgres in fixed one-minute windows,
-  so they hold across instances. The client IP is the last `X-Forwarded-For` hop (Cloud Run's front
-  end); earlier entries are ignored. Password hashing runs at most 2 at a time per instance with a
+  so they hold across instances. The client IP is the `X-Forwarded-For` entry `TRUST_PROXY`
+  hops from the right (default 1: Cloud Run's front end, or origin's gateway, which sets the header
+  to the real client); earlier entries are ignored. `TRUST_PROXY=0` uses the socket peer. Password hashing runs at most 2 at a time per instance with a
   short queue; beyond it the answer is `429 rate_limited` with `retryAfter`.
 
 ### Spaces and groups

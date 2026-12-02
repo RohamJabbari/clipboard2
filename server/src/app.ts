@@ -62,6 +62,8 @@ export interface Deps {
   push?: PushSender;
   /** Push grouping, for tests: alerts to one device within this many ms are summed up. */
   pushWindowMs?: number;
+  /** Proxies in front of the server whose X-Forwarded-For entries are believed (TRUST_PROXY). Default 1. */
+  trustProxyHops?: number;
 }
 
 declare module "fastify" {
@@ -392,11 +394,13 @@ export function buildApp(deps: Deps): FastifyInstance {
         ...(deps.logStream ? { stream: deps.logStream } : {}),
       }
     : false;
-  // Base64 adds a third; leave room for the JSON envelope. Cloud Run's front end is exactly one hop:
-  // trust the socket peer only, so the client IP is the last X-Forwarded-For entry and anything a
-  // client put before it is ignored. (A function, because Fastify 5.12 treats `trustProxy: 1` as
-  // "trust nothing".)
-  const app = Fastify({ logger, bodyLimit: Math.ceil(limits.itemBytes * 1.4) + 64 * 1024, trustProxy: (_address: string, hop: number) => hop < 1 });
+  // Base64 adds a third; leave room for the JSON envelope. Behind N trusted proxies (TRUST_PROXY,
+  // default 1: Cloud Run's front end, or origin's gateway, which sets X-Forwarded-For to the real
+  // client), the client IP is the N-th X-Forwarded-For entry from the right and anything a client
+  // put before it is ignored. 0 trusts nothing: the socket peer is the client. (A function, because
+  // Fastify 5.12 treats `trustProxy: 1` as "trust nothing".)
+  const hops = deps.trustProxyHops ?? 1;
+  const app = Fastify({ logger, bodyLimit: Math.ceil(limits.itemBytes * 1.4) + 64 * 1024, trustProxy: (_address: string, hop: number) => hop < hops });
   const requests = new RateLimiter(limits.requestsPerMinute);
   // Devices poll /v1/heads every few seconds; it has its own per-session bucket so polling never
   // eats into the budget of the syncs it triggers (and several devices don't add up).

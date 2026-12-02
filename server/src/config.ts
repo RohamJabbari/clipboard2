@@ -136,6 +136,18 @@ export function serverSecret(): Buffer {
   return secret;
 }
 
+/**
+ * TRUST_PROXY: how many proxies in front of the server append to X-Forwarded-For (default 1).
+ * Cloud Run: 1. Origin: 1, because the gateway (Caddy) replaces X-Forwarded-For with the real client
+ * it got from Tailscale Funnel; were it to append instead, Funnel -> Caddy -> Node would need 2.
+ * Too high lets clients choose their own IP; too low makes every client look like the proxy.
+ */
+export const trustProxyHops = () => {
+  const hops = int("TRUST_PROXY", 1);
+  if (hops < 0 || hops > 5) throw new Error("TRUST_PROXY must be 0 to 5");
+  return hops;
+};
+
 export const googleClientIds = () =>
   (process.env.GOOGLE_CLIENT_IDS ?? MAC_GOOGLE_CLIENT_ID)
     .split(",")
