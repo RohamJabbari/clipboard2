@@ -1016,9 +1016,10 @@ describe("sign in with Origin", () => {
     expect(results[5]).toBe(429);
   });
 
-  it("links a signed-in device's account, and unlinks it", async () => {
+  it("links a signed-in device's account that has no Origin account yet", async () => {
     const alice = await signUpPasswordless("alice");
-    expect((await call(alice.device.token, "DELETE", "/v1/account/origin")).status).toBe(204);
+    // As an account from before Origin is: not linked.
+    await pool.query("UPDATE users SET identity_sub = NULL WHERE uid = $1", [alice.uid]);
     expect((await call(alice.device.token, "GET", "/v1/account")).body.originLinked).toBe(false);
     expect((await originSignIn(originToken(alice.sub), { ip: "10.0.1.3" })).res.body.status).toBe("no_account");
     const sub = newSub();

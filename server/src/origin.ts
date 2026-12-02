@@ -191,10 +191,4 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
       throw error;
     });
   });
-
-  /** Unlinks. Signing in with Origin then finds the account only through an operator's link, if any. */
-  app.delete("/v1/account/origin", async (request, reply) => {
-    await pool.query("UPDATE users SET identity_sub = NULL WHERE uid = $1", [request.caller.uid]);
-    return reply.status(204).send();
-  });
 }
