@@ -969,23 +969,33 @@ describe("sign in with Origin", () => {
     expect(signup.res.body.error).toBe("origin_account_exists");
   });
 
-  it("gives an already enrolled device a session only its own key can open", async () => {
+  it("gives a device that kept the account key a session only the account's identity key can open", async () => {
     const sub = newSub();
-    const { user } = await trySignUpPasswordless("enrolled", { email: undefined, originAccessToken: originToken(sub) });
-    const { res } = await originSignIn(originToken(sub), { key: user.device.key, windowMs: null });
+    const { user } = await trySignUpPasswordless("kept", { originAccessToken: originToken(sub) });
+    const device = cc.keyPair();
+    const res = await call(null, "POST", "/v1/auth/origin", {
+      accessToken: originToken(sub),
+      holdsAccountKey: true,
+      device: { publicKey: b64(device.pub), name: "Kept Mac", platform: "macos" },
+      windowMs: null,
+      acknowledgement: ACKNOWLEDGEMENT,
+    });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("signed_in");
     expect(res.body).not.toHaveProperty("token");
-    const token = cc
-      .unwrapFrom(user.device.key, unb64(res.body.sealedToken), sealedSessionInfo(res.body.sessionId), sealedSessionAAD(user.uid, res.body.sessionId))
-      .toString("utf8");
+    const info = sealedSessionInfo(res.body.sessionId);
+    const aad = sealedSessionAAD(user.uid, res.body.sessionId);
+    const token = cc.unwrapFrom(user.id, unb64(res.body.sealedToken), info, aad).toString("utf8");
     expect((await call(token, "GET", "/v1/account")).body.uid).toBe(user.uid);
-    // Nobody else's key opens it.
-    expect(() => cc.unwrapFrom(cc.keyPair(), unb64(res.body.sealedToken), sealedSessionInfo(res.body.sessionId), sealedSessionAAD(user.uid, res.body.sessionId))).toThrow();
+    const sessions = (await call(token, "GET", "/v1/sessions")).body.sessions;
+    expect(sessions.find((s: { current: boolean }) => s.current)).toMatchObject({ kind: "device", deviceName: "Kept Mac", expiresAt: null });
+    // A device without the account key (a device key isn't enough) can't open it.
+    expect(() => cc.unwrapFrom(device, unb64(res.body.sealedToken), info, aad)).toThrow();
     // Indefinitely still needs the typed acknowledgement.
     const unacknowledged = await call(null, "POST", "/v1/auth/origin", {
       accessToken: originToken(sub),
-      device: { publicKey: b64(user.device.key.pub) },
+      holdsAccountKey: true,
+      device: { publicKey: b64(device.pub) },
       windowMs: null,
     });
     expect(unacknowledged.status).toBe(400);

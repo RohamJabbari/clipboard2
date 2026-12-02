@@ -77,7 +77,7 @@ export interface OriginContext {
   passwordless: PasswordlessHelpers;
 }
 
-/** The session token for a device that is already enrolled, sealed to that device's key. */
+/** The session token for a device that says it holds the account key, sealed to the account's identity key. */
 export const sealedSessionInfo = (sessionId: string) => `c2/origin-session/v1/${sessionId}`;
 export const sealedSessionAAD = (uid: string, sessionId: string) => `c2/origin-session/v1/${uid}/${sessionId}`;
 
@@ -103,7 +103,7 @@ export async function findOriginAccount(db: Queryable, who: OriginUser, err: Err
 export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
   const { pool, passwordless } = ctx;
   const err = ctx.error;
-  const signInBody = passwordless.windowed({ accessToken: originToken });
+  const signInBody = passwordless.windowed({ accessToken: originToken, holdsAccountKey: z.boolean().optional() });
   const linkBody = z.object({
     accessToken: originToken,
     /** Needed from a password session, which becomes this device's passwordless session. */
@@ -115,8 +115,10 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
 
   /**
    * A device signing in with Origin. The answer depends on what the server knows:
-   * - `signed_in`: this device's key already has a live device session on the account; a new session
-   *   token comes back sealed to that key, so only the device holding the private key can use it.
+   * - `signed_in` (with `holdsAccountKey`): a device that kept the account key (a signed-in device, or
+   *   one whose session ended) gets a new device session whose token is sealed to the account's
+   *   identity key: only a device that can open the identity key, which takes the account key, can
+   *   use it. No approval is needed for what the device already has.
    * - `pending`: a known account and a new device; the account's devices approve it with number
    *   matching and wrap the account key to it (poll `/v1/auth/device-requests/:id/poll`).
    * - `no_account`: no Clipboard2 account belongs to this Origin account yet; create one with
@@ -133,15 +135,11 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
     if (!uid) return { status: "no_account", username: who.username };
 
     const pub = body.device.publicKey;
-    const { rows } = await pool.query("SELECT 1 FROM sessions WHERE uid = $1 AND kind = 'device' AND device_public_key = $2 AND expires_at > now() LIMIT 1", [
-      uid,
-      pub,
-    ]);
-    if (!rows.length) {
+    if (!body.holdsAccountKey) {
       const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs);
       return reply.status(201).send({ status: "pending", ...ticket });
     }
-    // Already enrolled: the same limits, pauses and blocks as a request, then a session only that key can open.
+    // The same limits, pauses and blocks as a request, then a session only the account key can open.
     await passwordless.guardDeviceRequest(request, uid, pub);
     return tx(pool, async (db) => {
       const session = await ctx.startSession(db, uid, body.device.name, {
@@ -151,9 +149,9 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
         windowMs: body.windowMs,
         geo: ctx.geoOf(request),
       });
-      const user = (await db.query("SELECT * FROM users WHERE uid = $1", [uid])).rows[0] as never;
-      const sealed = wrapTo(pub, Buffer.from(session.token, "utf8"), sealedSessionInfo(session.sessionId), sealedSessionAAD(uid, session.sessionId));
-      return { status: "signed_in", sessionId: session.sessionId, sealedToken: sealed.toString("base64"), expiresAt: session.expiresAt, account: ctx.accountJson(user) };
+      const user = (await db.query("SELECT * FROM users WHERE uid = $1", [uid])).rows[0] as { public_key: Buffer };
+      const sealed = wrapTo(user.public_key, Buffer.from(session.token, "utf8"), sealedSessionInfo(session.sessionId), sealedSessionAAD(uid, session.sessionId));
+      return { status: "signed_in", sessionId: session.sessionId, sealedToken: sealed.toString("base64"), expiresAt: session.expiresAt, account: ctx.accountJson(user as never) };
     });
   });
 
