@@ -1,5 +1,6 @@
-// Passwordless accounts (docs/features/passwordless.md): real Postgres (embedded), a mock Google JWKS,
-// a fake mailer, and the reference client crypto acting as the devices.
+// Passwordless accounts (docs/features/passwordless.md) and Sign in with Origin
+// (docs/features/origin-identity.md): real Postgres (embedded), a mock Google JWKS, a fake Origin
+// introspection, a fake mailer, and the reference client crypto acting as the devices.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,6 +17,8 @@ import { issueSignupCode } from "../src/auth.js";
 import { emailIndex, migrateEmails, serverKeys } from "../src/keys.js";
 import { googleVerifier, IdTokenError } from "../src/google.js";
 import { ACKNOWLEDGEMENT } from "../src/passwordless.js";
+import { originVerifier, sealedSessionAAD, sealedSessionInfo, type OriginVerifier } from "../src/origin.js";
+import type { Identity } from "../vendor/origin-identity.js";
 import * as cc from "../src/clientCrypto.js";
 
 let embedded: EmbeddedPostgres;
@@ -36,8 +39,20 @@ const storage: BlobStorage = {
   delete: async () => {},
 };
 
-function rebuild(features: Partial<Features> = {}) {
+/** Origin's introspection, faked: tokens map to identities; "down" makes it unreachable. */
+const originTokens = new Map<string, Identity | "down">();
+const fakeOrigin: OriginVerifier = originVerifier({
+  introspect: async (token) => {
+    const who = originTokens.get(token);
+    if (who === "down") throw new Error("connection refused");
+    return who ?? null;
+  },
+});
+
+/** `origin` null: a server without Origin's client secret. */
+function rebuild(features: Partial<Features> = {}, origin: OriginVerifier | null = fakeOrigin) {
   app = buildApp({
+    origin: origin ?? undefined,
     pool,
     storage,
     limits: defaultLimits(),
@@ -79,6 +94,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query("TRUNCATE users, sessions, spaces, signup_codes, auth_attempts, rate_buckets, used_id_tokens CASCADE");
   mail.length = 0;
+  originTokens.clear();
   rebuild();
 });
 
@@ -831,3 +847,186 @@ describe("recovery", () => {
 
 // Keeps the unused-variable linter quiet about the fetch counter (it's checked by the cache test above).
 void jwksFetches;
+
+// MARK: Sign in with Origin
+
+describe("sign in with Origin", () => {
+  let next = 0;
+  /** A fresh Origin access token for `sub`, as introspection would describe it. */
+  function originToken(sub: number, extra: Partial<Identity> = {}) {
+    const token = randomBytes(32).toString("base64url");
+    originTokens.set(token, { userId: sub, username: `person${sub}`, displayName: null, canWrite: true, apiKey: null, email: null, appUserId: null, ...extra });
+    return token;
+  }
+  const newSub = () => 1000 + ++next;
+
+  async function originSignIn(accessToken: string, options: { key?: cc.KeyPair; ip?: string; windowMs?: number | null } = {}) {
+    const key = options.key ?? cc.keyPair();
+    const res = await call(
+      null,
+      "POST",
+      "/v1/auth/origin",
+      {
+        accessToken,
+        device: { publicKey: b64(key.pub), name: "Origin Mac", platform: "macos" },
+        windowMs: options.windowMs === undefined ? 60 * 60 * 1000 : options.windowMs,
+        ...(options.windowMs === null ? { acknowledgement: ACKNOWLEDGEMENT } : {}),
+      },
+      { ip: options.ip ?? "10.0.1.1" },
+    );
+    return { res, key };
+  }
+
+  it("is refused when the server has no Origin client secret", async () => {
+    rebuild({}, null);
+    const { res } = await originSignIn(originToken(newSub()));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe("feature_disabled");
+  });
+
+  it("refuses tokens introspection doesn't vouch for: unknown, API keys, read-only; 503 when Origin is down", async () => {
+    const bad = [randomBytes(32).toString("base64url"), originToken(newSub(), { apiKey: "agent" }), originToken(newSub(), { canWrite: false })];
+    for (const token of bad) {
+      const { res } = await originSignIn(token);
+      expect(res.status).toBe(401);
+      expect(res.body.error).toBe("invalid_token");
+    }
+    const down = randomBytes(32).toString("base64url");
+    originTokens.set(down, "down");
+    expect((await originSignIn(down)).res.status).toBe(503);
+    expect((await originSignIn("short")).res.status).toBe(400);
+  });
+
+  it("creates a passwordless account for a new Origin account, then new devices need an existing device's approval", async () => {
+    const sub = newSub();
+    const first = await originSignIn(originToken(sub, { email: "Origin.Person@Example.com" }));
+    expect(first.res.status).toBe(200);
+    expect(first.res.body).toEqual({ status: "no_account", username: `person${sub}` });
+
+    // The first device makes every key itself, as passwordless sign-up does.
+    const signupToken = originToken(sub, { email: "origin.person@example.com" });
+    const { res, user } = await trySignUpPasswordless("orig", { email: undefined, originAccessToken: signupToken });
+    expect(res.status).toBe(201);
+    expect(res.body.account).toMatchObject({ uid: user.uid, originLinked: true, hasPassword: false, email: "origin.person@example.com", emailVerified: true });
+    expect(res.body.expiresAt).toBeNull();
+    // One Clipboard2 account per Origin account.
+    const again = await trySignUpPasswordless("orig2", { email: undefined, originAccessToken: originToken(sub) });
+    expect(again.res.status).toBe(409);
+    expect(again.res.body.error).toBe("origin_account_exists");
+    // Exactly one of email, Google or Origin.
+    expect((await trySignUpPasswordless("orig3", { originAccessToken: originToken(newSub()) })).res.status).toBe(400);
+
+    // A new device: Origin says who it is, but only an existing device can hand it the account key.
+    const next = await originSignIn(originToken(sub));
+    expect(next.res.status).toBe(201);
+    expect(Object.keys(next.res.body).sort()).toEqual(["expiresAt", "requestId", "secret", "status"]);
+    expect(next.res.body.status).toBe("pending");
+    const { requestId, secret } = next.res.body;
+    expect((await poll(requestId, secret)).body).toEqual({ status: "pending" });
+    const listed = (await call(user.device.token, "GET", "/v1/device-requests")).body.requests;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ id: requestId, viaOrigin: true, deviceName: "Origin Mac" });
+
+    expect((await approve(user, requestId)).status).toBe(200);
+    const done = await poll(requestId, secret);
+    expect(done.body.status).toBe("approved");
+    const ak = cc.unwrapFrom(next.key, unb64(done.body.wrappedAccountKey), cc.deviceWrap.info(requestId), cc.deviceWrap.aad(user.uid, requestId));
+    expect(ak.equals(user.ak)).toBe(true);
+    const sessions = (await call(done.body.token, "GET", "/v1/sessions")).body.sessions;
+    expect(sessions.find((s: { current: boolean }) => s.current)).toMatchObject({ kind: "device", windowMs: 3_600_000 });
+  });
+
+  it("kills an Origin device request when the approver picks the wrong number", async () => {
+    const sub = newSub();
+    const { user } = await trySignUpPasswordless("wrong", { email: undefined, originAccessToken: originToken(sub) });
+    const req = await originSignIn(originToken(sub));
+    const listed = (await call(user.device.token, "GET", "/v1/device-requests")).body.requests[0];
+    const wrongNumber = (cc.matchNumber(req.res.body.requestId, unb64(listed.devicePublicKey)) % 89) + 10 + 1;
+    expect((await approve(user, req.res.body.requestId, wrongNumber > 99 ? 10 : wrongNumber)).status).toBe(409);
+    expect((await poll(req.res.body.requestId, req.res.body.secret)).body).toEqual({ status: "mismatch" });
+  });
+
+  it("finds an existing account through the operator's link (app_user_id) and remembers it", async () => {
+    const alice = await signUpWithPassword("alice");
+    const sub = newSub();
+    const first = await originSignIn(originToken(sub, { appUserId: alice.uid }));
+    expect(first.res.status).toBe(201);
+    expect(first.res.body.status).toBe("pending");
+    // Approved by her password Mac, which has the account key.
+    const listed = (await call(alice.token, "GET", "/v1/device-requests")).body.requests;
+    expect(listed.map((r: { id: string }) => r.id)).toEqual([first.res.body.requestId]);
+    // Linked now: later tokens need no app_user_id.
+    expect((await call(alice.token, "GET", "/v1/account")).body.originLinked).toBe(true);
+    expect((await originSignIn(originToken(sub), { ip: "10.0.1.2" })).res.body.status).toBe("pending");
+    // Another Origin account pointing at the same Clipboard2 account is refused, not moved.
+    const other = await originSignIn(originToken(newSub(), { appUserId: alice.uid }));
+    expect(other.res.status).toBe(409);
+    expect(other.res.body.error).toBe("origin_conflict");
+    // Signing up again instead is refused too.
+    const signup = await trySignUpPasswordless("dup", { email: undefined, originAccessToken: originToken(newSub(), { appUserId: alice.uid }) });
+    expect(signup.res.body.error).toBe("origin_account_exists");
+  });
+
+  it("gives an already enrolled device a session only its own key can open", async () => {
+    const sub = newSub();
+    const { user } = await trySignUpPasswordless("enrolled", { email: undefined, originAccessToken: originToken(sub) });
+    const { res } = await originSignIn(originToken(sub), { key: user.device.key, windowMs: null });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("signed_in");
+    expect(res.body).not.toHaveProperty("token");
+    const token = cc
+      .unwrapFrom(user.device.key, unb64(res.body.sealedToken), sealedSessionInfo(res.body.sessionId), sealedSessionAAD(user.uid, res.body.sessionId))
+      .toString("utf8");
+    expect((await call(token, "GET", "/v1/account")).body.uid).toBe(user.uid);
+    // Nobody else's key opens it.
+    expect(() => cc.unwrapFrom(cc.keyPair(), unb64(res.body.sealedToken), sealedSessionInfo(res.body.sessionId), sealedSessionAAD(user.uid, res.body.sessionId))).toThrow();
+    // Indefinitely still needs the typed acknowledgement.
+    const unacknowledged = await call(null, "POST", "/v1/auth/origin", {
+      accessToken: originToken(sub),
+      device: { publicKey: b64(user.device.key.pub) },
+      windowMs: null,
+    });
+    expect(unacknowledged.status).toBe(400);
+  });
+
+  it("rate-limits per token before asking Origin, and per account like other device requests", async () => {
+    const token = randomBytes(32).toString("base64url");
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await originSignIn(token, { ip: `10.0.2.${i}` })).res.status);
+    expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
+    expect(statuses[10]).toBe(429);
+
+    const sub = newSub();
+    await trySignUpPasswordless("limited", { email: undefined, originAccessToken: originToken(sub) });
+    const results: number[] = [];
+    for (let i = 0; i < 6; i++) results.push((await originSignIn(originToken(sub), { ip: `10.0.3.${i}` })).res.status);
+    expect(results.slice(0, 5)).toEqual([201, 201, 201, 201, 201]);
+    expect(results[5]).toBe(429);
+  });
+
+  it("links a signed-in account from a device session only, and unlinks it", async () => {
+    const alice = await signUpWithPassword("alice");
+    const sub = newSub();
+    const refused = await call(alice.token, "POST", "/v1/account/origin", { accessToken: originToken(sub) });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("password_session");
+    // The password proves the account once, as switching to passwordless does.
+    const device = cc.keyPair();
+    expect((await call(alice.token, "POST", "/v1/account/passwordless", { authKey: b64(alice.authKey), devicePublicKey: b64(device.pub) })).status).toBe(200);
+    expect((await call(alice.token, "POST", "/v1/account/origin", { accessToken: randomBytes(32).toString("base64url") })).status).toBe(401);
+    const linked = await call(alice.token, "POST", "/v1/account/origin", { accessToken: originToken(sub) });
+    expect(linked.status).toBe(200);
+    expect(linked.body.originLinked).toBe(true);
+    expect((await originSignIn(originToken(sub))).res.body.status).toBe("pending");
+
+    // The same Origin account can't take a second Clipboard2 account, nor this one a second Origin account.
+    const bob = await signUpPasswordless("bob");
+    const taken = await call(bob.device.token, "POST", "/v1/account/origin", { accessToken: originToken(sub) });
+    expect(taken.status).toBe(409);
+    expect((await call(alice.token, "POST", "/v1/account/origin", { accessToken: originToken(newSub()) })).body.error).toBe("origin_conflict");
+
+    expect((await call(alice.token, "DELETE", "/v1/account/origin")).status).toBe(204);
+    expect((await call(alice.token, "GET", "/v1/account")).body.originLinked).toBe(false);
+    expect((await originSignIn(originToken(sub), { ip: "10.0.1.3" })).res.body.status).toBe("no_account");
+  });
+});

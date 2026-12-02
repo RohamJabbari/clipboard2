@@ -6,6 +6,8 @@ import { gcsStorage } from "./services.js";
 import { migrateEmails, serverKeys } from "./keys.js";
 import { googleVerifier } from "./google.js";
 import { apnsConfig, apnsSender } from "./apns.js";
+import { originVerifier } from "./origin.js";
+import { OriginIdentity } from "../vendor/origin-identity.js";
 
 const c = config();
 // Fails before anything listens: emails and recovery escrow shares are encrypted with it.
@@ -16,6 +18,12 @@ const emails = await migrateEmails(pool, keys);
 const changes = await postgresChanges(pool, (error) => console.error("change feed:", error));
 // Push to iOS devices only with an APNs key (PROTOCOL.md → Push); without one, nothing is sent.
 const apns = apnsConfig();
+// Sign in with Origin only with the client secret (IDENTITY_CLIENT_SECRET from identity-client.sh);
+// IDENTITY_URL is where this server reaches identity (default http://127.0.0.1:7120).
+const identitySecret = process.env.IDENTITY_CLIENT_SECRET;
+const origin = identitySecret
+  ? originVerifier(new OriginIdentity({ clientId: process.env.IDENTITY_CLIENT_ID ?? "clipboard2", clientSecret: identitySecret }))
+  : undefined;
 const app = buildApp({
   pool,
   storage: gcsStorage(c.bucket),
@@ -24,11 +32,13 @@ const app = buildApp({
   keys,
   features: features(),
   google: googleVerifier({ clientIds: googleClientIds() }),
+  origin,
   changes,
   push: apns && apnsSender(apns),
   trustProxyHops: trustProxyHops(),
 });
 app.log.info(apns ? { push: "apns", environment: apns.environment } : { push: "off" }, "push notifications");
+app.log.info({ origin: origin ? "on" : "off" }, "sign in with Origin");
 if (applied.length) app.log.info({ applied }, "migrations applied");
 if (emails) app.log.info({ emails }, "emails encrypted");
 

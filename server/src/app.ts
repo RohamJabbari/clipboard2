@@ -15,6 +15,7 @@ import { localChanges, type ChangeFeed } from "./changes.js";
 import type { PushSender } from "./apns.js";
 import { PUSH_SOURCES, pushNotifier } from "./push.js";
 import { isPublicShareOpen, registerShares } from "./shares.js";
+import { registerOrigin, type OriginVerifier } from "./origin.js";
 import {
   burnScrypt,
   FAKE_KDF_ITERATIONS,
@@ -52,6 +53,8 @@ export interface Deps {
   features?: Partial<Features>;
   /** Continue with Google; without it Google ID tokens are refused. */
   google?: GoogleVerifier;
+  /** Sign in with Origin (introspection with the client secret); without it Origin tokens are refused. */
+  origin?: OriginVerifier;
   /** Sends email (codes). None yet: the email features stay off without it. */
   mailer?: Mailer;
   /** Approximate location of a request; null when unknown. Defaults to trusted LB headers when `features.geoHeaders`. */
@@ -185,6 +188,7 @@ interface UserRow {
   public_key: Buffer;
   wrapped_private_key: Buffer;
   personal_space_id: string;
+  identity_sub: string | null;
 }
 
 interface SessionOptions {
@@ -461,7 +465,7 @@ export function buildApp(deps: Deps): FastifyInstance {
   // Not /healthz: Cloud Run's front end reserves that path and answers it with its own 404.
   app.get("/health", async () => ({ ok: true }));
 
-  const PUBLIC_ROUTES = new Set(["/v1/auth/prelogin", "/v1/auth/signup", "/v1/auth/login", "/v1/auth/passwordless/signup"]);
+  const PUBLIC_ROUTES = new Set(["/v1/auth/prelogin", "/v1/auth/signup", "/v1/auth/login", "/v1/auth/passwordless/signup", "/v1/auth/origin"]);
   /** The new device's side of device requests and recoveries authenticates with the request secret instead. */
   const PUBLIC_PREFIXES = ["/v1/auth/device-requests", "/v1/auth/recovery"];
   const isPublic = (path: string) => PUBLIC_ROUTES.has(path) || PUBLIC_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));
@@ -606,6 +610,8 @@ export function buildApp(deps: Deps): FastifyInstance {
     publicKey: r.public_key.toString("base64"),
     wrappedPrivateKey: r.wrapped_private_key.toString("base64"),
     personalSpaceId: r.personal_space_id,
+    /** Signed in with Origin, or linked to it (docs/features/origin-identity.md). */
+    originLinked: r.identity_sub !== null,
   });
 
   app.post("/v1/auth/prelogin", async (request) => {
@@ -1900,15 +1906,17 @@ export function buildApp(deps: Deps): FastifyInstance {
     return storage.signedGetUrl(blobPath(spaceId, blobId));
   });
 
-  registerPasswordless(app, {
+  const error = (status: number, code: string, message: string, extra?: Record<string, unknown>) => new ApiError(status, code, message, extra);
+  const passwordless = registerPasswordless(app, {
     pool,
     limits,
     keys,
     feature,
     google: deps.google,
+    origin: deps.origin,
     mailer: deps.mailer,
     serverKey,
-    error: (status, code, message, extra) => new ApiError(status, code, message, extra),
+    error,
     geoOf,
     throttleAuth,
     signupInvite,
@@ -1917,8 +1925,18 @@ export function buildApp(deps: Deps): FastifyInstance {
     checkPassword: async (uid, key) => (await checkAuthKey(pool, { uid }, key)) !== null,
     schemas: { uuid, email, username, sealed, publicKey, authKey, inviteId },
   });
+  registerOrigin(app, {
+    pool,
+    origin: deps.origin,
+    error,
+    throttleAuth,
+    startSession,
+    geoOf,
+    accountJson: accountJson as (row: never) => unknown,
+    passwordless,
+  });
 
-  registerShares(app, { pool, limits, error: (status, code, message, extra) => new ApiError(status, code, message, extra), b64 });
+  registerShares(app, { pool, limits, error, b64 });
 
   return app;
 }
