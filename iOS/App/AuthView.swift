@@ -504,7 +504,7 @@ struct AuthRow: View {
     /// Share link, Send to group, Edit and Delete: the same on every kind of secret.
     @ViewBuilder private func sharedMenuItems(_ secret: MobileSecret, editable: Bool) -> some View {
         if model.isSignedIn {
-            Button("Share link…", systemImage: "link") { sharing = model.shareDraft(for: secret) }
+            Button("Share link…", systemImage: "link") { Task { sharing = await model.shareDraft(for: secret) } }
         }
         if !model.secretTargets.isEmpty {
             Button("Send to group…", systemImage: "paperplane") { sending = true }

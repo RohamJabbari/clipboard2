@@ -85,15 +85,25 @@ struct SecretStoreAccessTests {
         #expect(prompt.count == 1)
     }
 
-    @Test func insideAuthShowingSharingAndEditingAskNothingMore() async {
+    @Test func insideAuthShowingAndEditingAskNothingMore() async {
         #expect(await secrets.openAuth())
-        // Show Secret / QR on an authenticator, Share Link, Edit: all inside the open Auth.
+        // Show Secret / QR on an authenticator, Edit: all inside the open Auth.
         #expect(await secrets.authenticate(reason: "show the secret"))
-        #expect(await secrets.authenticate(reason: "share"))
+        #expect(await secrets.authenticate(reason: "edit"))
         #expect(prompt.count == 1)
         secrets.leaveAuth()
-        #expect(await secrets.authenticate(reason: "share"))
+        #expect(await secrets.authenticate(reason: "edit"))
         #expect(prompt.count == 2)
+    }
+
+    @Test func aShareLinkAlwaysAsksEvenInsideAuth() async {
+        #expect(await secrets.openAuth())
+        #expect(await secrets.confirmShare(reason: "share"))
+        #expect(await secrets.confirmShare(reason: "share"))
+        #expect(prompt.count == 3)
+        prompt.answer = false
+        #expect(!(await secrets.confirmShare(reason: "share")))
+        #expect(secrets.access.authOpen, "a cancelled share leaves Auth open")
     }
 
     @Test func leavingAuthAsksAgainOnTheWayBack() async {

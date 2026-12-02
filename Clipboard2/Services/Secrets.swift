@@ -383,6 +383,18 @@ final class SecretStore {
         await evaluate(reason: reason)
     }
 
+    /// Before a share link: always asks, even inside an open Auth or the unlock window. A link hands
+    /// the value to someone else, so it needs the person at the Mac now, not one who opened Auth earlier.
+    func confirmShare(reason: String) async -> Bool {
+        await authenticateNow(reason: reason)
+    }
+
+    /// The value for a share link, after a fresh authentication (`confirmShare`), or nil.
+    func revealForSharing(_ ref: SecretRef, reason: String) async -> String? {
+        guard await confirmShare(reason: reason) else { return nil }
+        return SecretVault.value(id: ref.id)
+    }
+
     /// Touch ID (or the login password) unless still inside the unlock window, or Auth is open (it
     /// asked on the way in).
     func authenticate(reason: String) async -> Bool {

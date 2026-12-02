@@ -36,6 +36,12 @@ final class AuthLock {
         state = granted ? .unlocked : .locked
     }
 
+    /// Asks now, whatever the state: for a step that hands a secret to someone else (a share link),
+    /// which needs the person holding the phone now, not one who opened Auth earlier.
+    func confirm(reason: String) async -> Bool {
+        await authenticate(reason)
+    }
+
     func lock() {
         generation += 1
         state = .locked

@@ -25,6 +25,15 @@ struct AuthLockTests {
         }
     }
 
+    @Test func aShareLinkAsksEvenWhenUnlocked() async {
+        await lock.show()
+        #expect(await lock.confirm(reason: "Share"))
+        #expect(prompt.count == 2)
+        prompt.answer = false
+        #expect(!(await lock.confirm(reason: "Share")))
+        #expect(lock.isUnlocked, "a cancelled share leaves Auth unlocked")
+    }
+
     @Test func startsLocked() {
         #expect(lock.state == .locked)
         #expect(!lock.isUnlocked)

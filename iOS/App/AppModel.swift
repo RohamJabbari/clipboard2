@@ -988,9 +988,11 @@ final class AppModel {
         }
     }
 
-    /// Share link on a login, secret or Wi-Fi network (Auth is unlocked: nothing more is asked).
-    func shareDraft(for secret: MobileSecret) -> ShareLinkDraft {
+    /// Share link on a login, secret or Wi-Fi network. Asks for Face ID, Touch ID or the passcode
+    /// every time, even with Auth unlocked; nil if the person cancels.
+    func shareDraft(for secret: MobileSecret) async -> ShareLinkDraft? {
         let p = secret.payload
+        guard await authLock.confirm(reason: "Share “\(p.name)”") else { return nil }
         let item: ShareItem = if let wifi = p.wifi {
             .wifi(name: p.name, network: wifi, password: p.value)
         } else if p.username != nil || !(p.urls ?? []).isEmpty {

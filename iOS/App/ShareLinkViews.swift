@@ -136,7 +136,7 @@ struct WiFiSheet: View {
                 }
                 if model.isSignedIn {
                     Section {
-                        Button("Share link…", systemImage: "link") { sharing = model.shareDraft(for: secret) }
+                        Button("Share link…", systemImage: "link") { Task { sharing = await model.shareDraft(for: secret) } }
                     }
                 }
             }

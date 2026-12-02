@@ -15,7 +15,8 @@ extension PanelViewModel {
         }
     }
 
-    /// Opens the share pane for the entry. A secret's value is read first (inside Auth, without asking).
+    /// Opens the share pane for the entry. A secret's value is read first, after Touch ID (or the login
+    /// password) every time, even inside an open Auth.
     func beginShareLink(_ entry: PanelEntry) {
         Task {
             guard let draft = await shareDraft(for: entry) else { return }
@@ -54,7 +55,7 @@ extension PanelViewModel {
         case .clip(let item):
             return ShareLinkDraft(item: .text(item.text), title: item.label ?? "Text")
         case .secret(let ref):
-            guard let value = await env.secrets.reveal(ref, reason: "share “\(ref.name)”") else { return nil }
+            guard let value = await env.secrets.revealForSharing(ref, reason: "share “\(ref.name)”") else { return nil }
             return ShareLinkDraft(item: Self.shareItem(for: ref, value: value, notes: env.secrets.notes(of: ref)), title: ref.name)
         default:
             return nil
