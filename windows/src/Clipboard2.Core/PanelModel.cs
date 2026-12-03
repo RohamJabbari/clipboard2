@@ -66,7 +66,11 @@ public abstract record PanelEntry
     };
 }
 
-public enum PanelMode { Browse, Actions, SnippetForm, SaveSecret, Label, EditSecret, AI, FolderName, AuthenticatorForm, AuthenticatorSecret, AuthenticatorPeople, ConfirmDelete, AddItems, SendToContact }
+public enum PanelMode
+{
+    Browse, Actions, SnippetForm, SaveSecret, Label, EditSecret, AI, FolderName, AuthenticatorForm, AuthenticatorSecret, AuthenticatorPeople,
+    ConfirmDelete, AddItems, SendToContact, ShareLink, WiFiForm, WiFiQr,
+}
 
 public abstract record PanelAction
 {
@@ -134,6 +138,13 @@ public abstract record PanelAction
     public sealed record ShowAuthenticatorSecret : PanelAction;
     public sealed record DeleteAuthenticator : PanelAction;
     public sealed record LeaveAuthenticator : PanelAction;
+    // Sharing (docs/features/sharing.md)
+    /// <summary>A one-time link to a secret, password or Wi-Fi network, after Windows Hello.</summary>
+    public sealed record ShareLink : PanelAction;
+    /// <summary>A link and its QR code for copied text or an image.</summary>
+    public sealed record ShareAsQr : PanelAction;
+    public sealed record ShowWiFiQr : PanelAction;
+    public sealed record EditWiFi : PanelAction;
 
     /// <summary>The key that does it, shown next to its title.</summary>
     public string? Shortcut => this switch
@@ -161,6 +172,8 @@ public abstract record PanelAction
         TransferAuthenticatorTo => "Transfer to",
         AddAuthenticator or RenameAuthenticator or ShareAuthenticator or AuthenticatorPeople or TransferAuthenticator
             or ShowAuthenticatorSecret or DeleteAuthenticator or LeaveAuthenticator => "Authenticator",
+        ShareLink or ShareAsQr => "Share",
+        ShowWiFiQr or EditWiFi => "Wi-Fi",
         _ => "Item",
     };
 
@@ -210,6 +223,10 @@ public abstract record PanelAction
         ShowAuthenticatorSecret => "Show Secret / QR",
         DeleteAuthenticator => "Delete",
         LeaveAuthenticator => "Leave",
+        ShareLink => "Share Link…",
+        ShareAsQr => "Share as QR…",
+        ShowWiFiQr => "Show QR Code",
+        EditWiFi => "Edit Network…",
         _ => "Delete",
     };
 }
@@ -261,8 +278,11 @@ public interface IPanelHost
     void PasteTransient(string text) => PasteText(text);
     /// <summary>Copies text that must never be recorded (an authenticator code): transient, cleared after 30 s.</summary>
     void CopyTransient(string text) => CopyText(text);
-    /// <summary>Windows Hello before showing a seed; false when cancelled or unavailable.</summary>
+    /// <summary>Windows Hello before showing a seed or making a share link of a secret, every time; false when
+    /// cancelled or unavailable.</summary>
     Task<bool> VerifyUserAsync(string reason) => Task.FromResult(true);
+    /// <summary>Windows Hello like pasting a secret: not again while secrets are unlocked. False when cancelled.</summary>
+    Task<bool> UnlockSecretsAsync(string reason) => Task.FromResult(true);
 }
 
 /// <summary>Secret values live outside the database (Credential Manager); this is the panel's view.</summary>
@@ -276,8 +296,9 @@ public interface ISecretVault
     void Delete(SecretRef secret);
     /// <summary>The value without asking the user — for sync only, never for pasting.</summary>
     string? ReadValue(SecretRef secret);
-    /// <summary>Creates or replaces a secret with a known id (a synced secret). <paramref name="extras"/>: its payload
-    /// fields this client doesn't manage (username, urls, notes, …), kept protected like the value; null removes them.</summary>
+    /// <summary>Creates or replaces a secret with a known id (a synced secret, or a Wi-Fi network made here).
+    /// <paramref name="extras"/>: its payload fields this client doesn't manage (username, urls, notes, wifi, …), kept
+    /// protected like the value; null removes them.</summary>
     void Put(Guid id, string name, string value, string? spaceId, string? extras);
     /// <summary>A synced secret's kept payload fields (<see cref="Put"/>), for sync only; null when it has none.</summary>
     string? ReadExtras(SecretRef secret);
@@ -488,6 +509,7 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
         IsPickingFolder = false;
         PickingShareFolder = null;
         ResetAuthenticatorMode();
+        ResetSharingMode();
         AddItemsForm = null;
         ContactPicker = null;
         Mode = PanelMode.Browse;
@@ -1093,6 +1115,7 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
 
     public void Refresh(bool resetSelection = false)
     {
+        _networks.Clear();   // a secret may have become (or stopped being) a Wi-Fi network
         if (SelectionItem is not null)
         {
             Entries = [new PanelEntry.Clip(SelectionItem)];
@@ -1800,6 +1823,7 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
                         actions.AddRange(AIActions);
                     }
                     if (CanPreview) actions.Add(new PanelAction.Preview());
+                    actions.AddRange(SharingActions(entry));
                     if (c.Item.Kind.IsTextual()) actions.Add(new PanelAction.SaveAsSecret());
                     actions.Add(new PanelAction.SetLabel());
                     actions.AddRange(SavedActions([entry]));
@@ -1807,6 +1831,7 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
                     break;
                 case PanelEntry.SecretEntry:
                     actions.Add(new PanelAction.Copy());
+                    actions.AddRange(SharingActions(entry));
                     actions.Add(new PanelAction.SetLabel());
                     actions.AddRange(SavedActions([entry]));
                     break;
@@ -1929,7 +1954,7 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
                 return;
         }
         if (IsMultiSelecting) { PerformOnSelection(action); return; }
-        if (SelectedEntry is not { } entry) return;
+        if (SelectedEntry is not { } entry || PerformSharingAction(action, entry)) return;
         var item = entry.ClipItem;
         switch (action)
         {
@@ -2309,8 +2334,9 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
         PanelMode.Browse => HandleBrowseKey(key),
         PanelMode.Actions => HandleActionKey(key),
         PanelMode.SnippetForm or PanelMode.SaveSecret or PanelMode.Label or PanelMode.EditSecret or PanelMode.FolderName
-            or PanelMode.AuthenticatorForm => HandleFormKey(key),
-        PanelMode.AuthenticatorSecret or PanelMode.AuthenticatorPeople or PanelMode.ConfirmDelete => HandleAuthenticatorKey(key),
+            or PanelMode.AuthenticatorForm or PanelMode.WiFiForm => HandleFormKey(key),
+        PanelMode.AuthenticatorSecret or PanelMode.AuthenticatorPeople or PanelMode.ConfirmDelete or PanelMode.WiFiQr => HandleAuthenticatorKey(key),
+        PanelMode.ShareLink => HandleShareKey(key),
         PanelMode.AddItems => HandleAddItemsKey(key),
         PanelMode.SendToContact => HandleContactPickerKey(key),
         _ => HandleAIKey(key),
@@ -2416,6 +2442,7 @@ public sealed partial class PanelModel(ClipStore store, Settings settings, Quick
                     case PanelMode.EditSecret: SubmitEditSecret(); break;
                     case PanelMode.FolderName: SubmitFolderName(); break;
                     case PanelMode.AuthenticatorForm: SubmitAuthenticatorForm(); break;
+                    case PanelMode.WiFiForm: SubmitWiFiForm(); break;
                     default: SubmitSnippetForm(); break;
                 }
                 return true;

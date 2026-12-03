@@ -148,7 +148,7 @@ public sealed partial class QuickPanelWindow
             row.Children.Add(check);
             var texts = new StackPanel();
             texts.Children.Add(Fluent.Label(item.DisplayTitle, 13, fg));
-            texts.Children.Add(Fluent.Label(string.Join(" · ", new[] { item.SourceName, Fluent.Relative(item.LastCopiedAt) }.Where(s => !string.IsNullOrEmpty(s))),
+            texts.Children.Add(Fluent.Label(string.Join(" · ", new[] { item.Origin(_services.Store.ThisDevice), Fluent.Relative(item.LastCopiedAt) }.Where(s => !string.IsNullOrEmpty(s))),
                 11, isCurrent ? Fluent.AccentText : Fluent.Secondary));
             row.Children.Add(texts);
             var border = new Border

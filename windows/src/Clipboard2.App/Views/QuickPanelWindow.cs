@@ -13,6 +13,7 @@ using System.Windows.Shell;
 using Clipboard2.App.Platform;
 using Clipboard2.Core;
 using Clipboard2.Core.AI;
+using Clipboard2.Core.Sharing;
 using Clipboard2.Core.Sync;
 using Transform = Clipboard2.Core.Transform;
 
@@ -433,47 +434,13 @@ public sealed partial class QuickPanelWindow : Window
         if (!Model.IsSavedView) return;
 
         var bar = new DockPanel { Margin = new Thickness(14, 6, 10, 2) };
-        var newFolder = new Border { Padding = new Thickness(6, 2, 6, 2), CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand, Background = Brushes.Transparent, ToolTip = "New Folder" };
-        var newContent = new StackPanel { Orientation = Orientation.Horizontal };
-        var newIcon = Glyphs.Icon(Glyphs.NewFolder, 13, Fluent.Accent);
-        newIcon.Margin = new Thickness(0, 0, 5, 0);
-        newContent.Children.Add(newIcon);
-        newContent.Children.Add(Fluent.Label("New Folder", 12, Fluent.Accent));
-        newFolder.Child = newContent;
-        newFolder.MouseLeftButtonUp += (_, _) => Model.CreateFolder();
-        AutomationName(newFolder, "New Folder");
-        DockPanel.SetDock(newFolder, Dock.Right);
         // A group this user can't send to is only read: no New Folder (nor Add Items).
-        if (Model.CanCreateFolder) bar.Children.Add(newFolder);
-        if (Model.CanAddItems)
-        {
-            var addItems = new Border { Padding = new Thickness(6, 2, 6, 2), CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand, Background = Brushes.Transparent, ToolTip = "Add from clipboard history" };
-            var addContent = new StackPanel { Orientation = Orientation.Horizontal };
-            var addIcon = Glyphs.Icon(PlusGlyph, 13, Fluent.Accent);
-            addIcon.Margin = new Thickness(0, 0, 5, 0);
-            addContent.Children.Add(addIcon);
-            addContent.Children.Add(Fluent.Label("Add Items", 12, Fluent.Accent));
-            addItems.Child = addContent;
-            addItems.MouseLeftButtonUp += (_, _) => Model.BeginAddItems();
-            AutomationName(addItems, "Add Items");
-            DockPanel.SetDock(addItems, Dock.Right);
-            bar.Children.Add(addItems);
-        }
+        if (Model.CanCreateFolder) bar.Children.Add(BarButton(Glyphs.NewFolder, "New Folder", "New Folder", Model.CreateFolder));
+        if (Model.CanAddItems) bar.Children.Add(BarButton(PlusGlyph, "Add Items", "Add from clipboard history", Model.BeginAddItems));
+        // Authenticators are personal tools: only in the personal Saved, never in folders.
         if (Model.SavedSpace is null && Model.OpenFolderId is null && Model.Authenticators is not null)
-        {
-            // Authenticators are personal tools: only in the personal Saved, never in folders.
-            var newOtp = new Border { Padding = new Thickness(6, 2, 6, 2), CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand, Background = Brushes.Transparent, ToolTip = "New Authenticator…" };
-            var otpContent = new StackPanel { Orientation = Orientation.Horizontal };
-            var otpIcon = Glyphs.Icon(Glyphs.Lock, 13, Fluent.Accent);
-            otpIcon.Margin = new Thickness(0, 0, 5, 0);
-            otpContent.Children.Add(otpIcon);
-            otpContent.Children.Add(Fluent.Label("New Authenticator…", 12, Fluent.Accent));
-            newOtp.Child = otpContent;
-            newOtp.MouseLeftButtonUp += (_, _) => Model.BeginAddAuthenticator();
-            AutomationName(newOtp, "New Authenticator");
-            DockPanel.SetDock(newOtp, Dock.Right);
-            bar.Children.Add(newOtp);
-        }
+            bar.Children.Add(BarButton(Glyphs.Lock, "New Authenticator…", "New Authenticator…", () => Model.BeginAddAuthenticator()));
+        if (Model.CanAddWiFi) bar.Children.Add(BarButton(Glyphs.WiFi, "New Wi-Fi…", "New Wi-Fi Network: join it from a QR code, share it with a link", Model.BeginNewWiFi));
 
         var crumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var open = Model.OpenFolder;
@@ -973,12 +940,12 @@ public sealed partial class QuickPanelWindow : Window
         static FrameworkElement Box(TextBlock icon) => new Border { Width = 28, Height = 28, Child = icon, HorizontalAlignment = HorizontalAlignment.Center };
     }
 
-    private static (string Title, string Subtitle) Describe(PanelEntry entry) => entry switch
+    private (string Title, string Subtitle) Describe(PanelEntry entry) => entry switch
     {
         PanelEntry.Clip c when c.Item.Label is not null => (c.Item.Label, c.Item.Preview.Length == 0 ? c.Item.Kind.DisplayName() : c.Item.Preview),
-        PanelEntry.Clip c => (c.Item.DisplayTitle, string.Join(" · ", new[] { c.Item.SourceName, Fluent.Relative(c.Item.LastCopiedAt) }.Where(s => !string.IsNullOrEmpty(s)))),
+        PanelEntry.Clip c => (c.Item.DisplayTitle, string.Join(" · ", new[] { c.Item.Origin(_services.Store.ThisDevice), Fluent.Relative(c.Item.LastCopiedAt) }.Where(s => !string.IsNullOrEmpty(s)))),
         PanelEntry.SnippetEntry s => (s.Snippet.Name.Length == 0 ? "Untitled Snippet" : s.Snippet.Name, s.Snippet.Keyword.Length == 0 ? "Snippet" : $"Snippet · {s.Snippet.Keyword}"),
-        PanelEntry.SecretEntry k => (k.Secret.Name, "••••••••"),
+        PanelEntry.SecretEntry k => (k.Secret.Name, Model.NetworkOf(k.Secret) is { } network ? $"Wi-Fi · {network.Ssid}" : "••••••••"),
         PanelEntry.FolderEntry f => (f.Folder.Name, FolderCount(f.Folders, f.Count)),
         PanelEntry.OtpSuggestion o => ("Add to Authenticator", string.Join(" · ", new[] { o.Draft.Issuer, o.Draft.Account }.Where(s => s.Length > 0))),
         _ => ("", ""),
@@ -1201,6 +1168,8 @@ public sealed partial class QuickPanelWindow : Window
             PanelMode.AuthenticatorForm => "form:" + Model.AuthenticatorForm?.GetHashCode() + "|" + Model.AuthenticatorForm?.Error,
             PanelMode.AddItems => "additems:" + Model.AddItemsForm?.GetHashCode(),
             PanelMode.SendToContact => "picker:" + Model.ContactPicker?.GetHashCode(),
+            PanelMode.ShareLink => ShareKey(Model.ShareDraft),
+            PanelMode.WiFiForm => "wifi:" + Model.WiFiForm?.GetHashCode() + "|" + Model.WiFiForm?.Error,
             PanelMode.Browse when Model.ShowsPeople => "person:" + Model.SelectedPerson?.Id,
             PanelMode.Browse => Model.SelectedId,
             PanelMode.AI => Model.AIRun?.GetHashCode().ToString(),
@@ -1224,6 +1193,9 @@ public sealed partial class QuickPanelWindow : Window
                 PanelMode.AddItems => BuildAddItems(),
                 PanelMode.SendToContact => BuildContactPicker(),
                 PanelMode.AuthenticatorSecret => BuildAuthenticatorSecret(),
+                PanelMode.ShareLink => BuildShareLink(),
+                PanelMode.WiFiForm => BuildWiFiForm(),
+                PanelMode.WiFiQr => BuildWiFiQr(),
                 PanelMode.AuthenticatorPeople => BuildAuthenticatorPeople(),
                 PanelMode.ConfirmDelete => BuildConfirmDelete(),
                 PanelMode.Actions => BuildActions(),
@@ -1428,6 +1400,15 @@ public sealed partial class QuickPanelWindow : Window
         show.Margin = new Thickness(0);
         buttons.Children.Add(show);
         buttons.Children.Add(edit);
+        if (Model.NetworkOf(secret) is { } network)
+        {
+            var subtitle = Fluent.Label($"Wi-Fi · {network.Ssid}", 13, Fluent.Secondary);
+            subtitle.HorizontalAlignment = HorizontalAlignment.Center;
+            stack.Children.Insert(stack.Children.IndexOf(name) + 1, subtitle);
+            var qr = new Button { Content = "QR Code", Margin = new Thickness(8, 0, 0, 0) };
+            qr.Click += (_, _) => _ = Model.ShowWiFiQrAsync(secret);
+            buttons.Children.Add(qr);
+        }
         stack.Children.Add(buttons);
         var clear = _services.Settings.SecretClearSeconds > 0 ? $" The clipboard clears after {_services.Settings.SecretClearSeconds} seconds." : "";
         var hint = Fluent.Label((_services.Secrets.IsUnlocked ? "Unlocked — press Enter to paste." : "Press Enter to paste. You'll confirm with Windows Hello.") + clear,
@@ -1487,6 +1468,7 @@ public sealed partial class QuickPanelWindow : Window
                 var item = c.Item;
                 if (item.SourceName is not null) Line("From", item.SourceName);
                 Line("Copied", item.LastCopiedAt.ToLocalTime().ToString("g"));
+                if (item.CopiedElsewhere(_services.Store.ThisDevice) is { } device) Line("Copied on", device);
                 if (item.CopyCount > 1) Line("Times copied", item.CopyCount.ToString());
                 Line("Type", item.Kind switch
                 {
@@ -1513,6 +1495,11 @@ public sealed partial class QuickPanelWindow : Window
                 AuthenticatorMetadata(entry, Line);
                 break;
             case PanelEntry.SecretEntry k:
+                if (Model.NetworkOf(k.Secret) is { } wifi)
+                {
+                    Line("Network", wifi.Ssid);
+                    Line("Security", wifi.Security.Title() + (wifi.Hidden ? " · hidden" : ""));
+                }
                 Line("Stored in", "Credential Manager");
                 if (k.Secret.CreatedAt is { } created) Line("Added", created.ToLocalTime().ToString("g"));
                 if (Model.FolderOf(k.Secret) is not null && !Model.CanMoveSelection) Line("Folder", Model.FolderLocation(entry)!);
@@ -1710,6 +1697,11 @@ public sealed partial class QuickPanelWindow : Window
 
     private async void EditSecret(SecretRef secret)
     {
+        if (Model.NetworkOf(secret) is not null)
+        {
+            await Model.BeginEditWiFiAsync(secret);
+            return;
+        }
         if (await _services.Secrets.RevealAsync(secret, $"edit “{secret.Name}”") is { } value)
             Model.ShowEditSecret(secret, value);
     }
@@ -1860,7 +1852,9 @@ public sealed partial class QuickPanelWindow : Window
             PanelMode.AddItems when Model.AddItemsForm?.SendTo is not null => "↑↓ Choose    Space Check    Enter Send    Esc Cancel",
             PanelMode.AddItems => "↑↓ Choose    Space Check    Enter Add    Esc Cancel",
             PanelMode.SendToContact => "↑↓ Choose    Space Tick    Enter Send    Ctrl+Enter Send to Several    Esc Cancel",
-            PanelMode.AuthenticatorSecret or PanelMode.AuthenticatorPeople => "Esc Back",
+            PanelMode.AuthenticatorSecret or PanelMode.AuthenticatorPeople or PanelMode.WiFiQr => "Esc Back",
+            PanelMode.ShareLink when Model.ShareDraft?.Made is not null => "Enter Copy Link    Esc Back",
+            PanelMode.ShareLink => "Enter Make Link    Space One-Time    ←→ Expires    Esc Back",
             PanelMode.Actions when Model.IsPickingGroup => "↑↓ Choose Group    Enter Share    Esc Back",
             PanelMode.Actions when Model.PickingShareFolder is not null => "↑↓ Choose Folder    Enter Share    Esc Back",
             PanelMode.Actions when Model.IsPickingFolder => "↑↓ Choose Folder    Enter Move    Esc Back",

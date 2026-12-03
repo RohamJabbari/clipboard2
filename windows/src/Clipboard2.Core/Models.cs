@@ -69,6 +69,36 @@ public sealed class ClipItem
     /// <summary>Payload fields synced by other clients that this one doesn't manage (a compact JSON object, or null),
     /// written back unchanged on every push (<see cref="Sync.SyncPayload.ExtrasOf"/>).</summary>
     public string? Extras { get; set; }
+    /// <summary>The device it was last copied on: its name, and its <see cref="DeviceIdentity.Id"/>, so a copy from
+    /// another device can say "on Roham's iPhone". Synced; null for copies made before it was recorded.</summary>
+    public string? CopiedOn { get; set; }
+    public string? CopiedOnId { get; set; }
+
+    /// <summary>Records a copy made on <paramref name="device"/> (none: unknown, as in tests): it goes to the top of
+    /// history and reads as copied there.</summary>
+    public void MarkCopied(DateTime at, DeviceIdentity? device)
+    {
+        LastCopiedAt = at;
+        CopiedOn = device?.Name;
+        CopiedOnId = device?.Id;
+    }
+
+    /// <summary>Takes another copy's time and device together, so a merge never pairs one copy's time with another's device.</summary>
+    public void TakeLastCopy(ClipItem from)
+    {
+        LastCopiedAt = from.LastCopiedAt;
+        CopiedOn = from.CopiedOn;
+        CopiedOnId = from.CopiedOnId;
+    }
+
+    /// <summary>The other device it was last copied on, for "on Roham's iPhone"; null when that was this PC or isn't known.</summary>
+    public string? CopiedElsewhere(DeviceIdentity? thisDevice) =>
+        string.IsNullOrEmpty(CopiedOn) || CopiedOnId == thisDevice?.Id ? null : CopiedOn;
+
+    /// <summary>Where it came from, for row subtitles: "Safari on Roham's iPhone", "On Roham's iPhone", "chrome", or
+    /// null. Copies made on this PC name only the app, as they always did.</summary>
+    public string? Origin(DeviceIdentity? thisDevice) => CopiedElsewhere(thisDevice) is not { } elsewhere ? SourceName
+        : SourceName is { } app ? $"{app} on {elsewhere}" : $"On {elsewhere}";
 
     public AppRef? Source => SourceId is null ? null : new AppRef(SourceId, SourceName ?? SourceId);
 

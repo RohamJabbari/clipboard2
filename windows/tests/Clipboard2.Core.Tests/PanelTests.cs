@@ -60,6 +60,11 @@ internal sealed class FakeHost : IPanelHost
     public string AIProviderTitle => "Test";
     public bool IsAIReady => AIReady;
     public string AIShortName => "Claude";
+    /// <summary>Windows Hello's answer, and every reason it was asked for (fresh asks, then unlocks).</summary>
+    public bool Verifies { get; set; } = true;
+    public List<string> Verified { get; } = [];
+    public Task<bool> VerifyUserAsync(string reason) { Verified.Add("verify:" + reason); return Task.FromResult(Verifies); }
+    public Task<bool> UnlockSecretsAsync(string reason) { Verified.Add("unlock:" + reason); return Task.FromResult(Verifies); }
 }
 
 public sealed class PanelTests : IDisposable

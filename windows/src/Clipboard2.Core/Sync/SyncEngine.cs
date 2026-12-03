@@ -660,7 +660,7 @@ public sealed partial class SyncEngine
     {
         if (payload is ItemPayload.Clip { Item: var remote } && local is LocalItem.Clip { Item: var mine })
         {
-            if (mine.LastCopiedAt > remote.LastCopiedAt) remote.LastCopiedAt = mine.LastCopiedAt;
+            if (mine.LastCopiedAt > remote.LastCopiedAt) remote.TakeLastCopy(mine);   // the copy's device with its time
             remote.CopyCount = Math.Max(remote.CopyCount, mine.CopyCount);
         }
         return payload;
