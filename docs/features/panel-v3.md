@@ -78,6 +78,7 @@ Replace All · Saved · ‹This App› · Contacts · ‹group chips›.
 ### Where ⇧⌘V opens
 - If something was copied into Copies since the panel last opened (a new item, or an older one copied again), it opens on **Copies**, search cleared, with that newest item selected and the list at the top. The first open after launch does the same.
 - Otherwise it opens exactly where you left it: chip, group (and its Copies | Saved), search text, expanded folders, selected row and scroll position.
+- Never on **Auth**: left there, it opens on Copies as after a new copy (search cleared, newest item selected). Switching to Auth inside the panel asks for Touch ID as usual.
   - Deleting the newest copy doesn't count as a new copy.
   - "Only from ‹App›" stays on only if the panel pastes into the same app as last time.
 - Modes (⌘K, forms) never carry over: the panel always opens on the list.

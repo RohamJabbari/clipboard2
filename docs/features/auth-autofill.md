@@ -19,7 +19,7 @@ Build in phases; each phase ships on its own:
 
 ### Touch ID (1.13.x)
 `SecretAccess` (Clipboard2/Services/SecretAccess.swift) decides when secrets ask:
-- **Opening Auth** (the chip, or reopening the panel on it) asks once. Until it's answered the list
+- **Opening Auth** (the chip) asks once. The panel never opens on Auth: left there, it opens on Copies. Until it's answered the list
   shows only "Auth Is Locked" with Unlock; cancelling keeps it locked. While Auth stays open,
   showing and copying passwords, secrets and codes ask nothing more. Leaving it (another chip, or
   closing the panel) locks it; coming back asks again.
