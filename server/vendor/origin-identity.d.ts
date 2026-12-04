@@ -4,6 +4,10 @@
 /** Who a token belongs to, from introspection. */
 export interface Identity {
   userId: number;
+  /** The id this app knows the person by; differs from userId after a merge. Key app data on it. */
+  appSub?: string;
+  /** Origin accounts merged into this one. */
+  mergedFrom?: string[];
   username: string;
   displayName: string | null;
   canWrite: boolean;

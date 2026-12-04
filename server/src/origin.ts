@@ -40,7 +40,8 @@ export function originVerifier(identity: { introspect(token: string): Promise<Id
     async verify(accessToken) {
       const who = await identity.introspect(accessToken);
       if (!who || who.apiKey !== null || !who.canWrite || !Number.isSafeInteger(who.userId)) return null;
-      return { sub: String(who.userId), username: who.username, email: who.email, appUserId: who.appUserId };
+      // appSub: the id Clipboard2 knows the person by, which stays the same when they merge two Origin accounts.
+      return { sub: who.appSub ?? String(who.userId), username: who.username, email: who.email, appUserId: who.appUserId };
     },
   };
 }

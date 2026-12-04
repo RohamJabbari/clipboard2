@@ -1,5 +1,5 @@
 // Vendored from the origin repository, packages/identity-node (@origin/identity, zero dependencies), branch main,
-// commit 4e78928. The server's Docker build only sees this repository, so the file is copied rather than installed.
+// commit d56d0fa. The server's Docker build only sees this repository, so the file is copied rather than installed.
 // Update it by copying index.js again; do not edit it here.
 // @ts-check
 // Origin Identity for Node servers (Node 20+, no dependencies).
@@ -29,6 +29,10 @@ const CACHE_PRUNE_AT = 1024;
  * @property {string | null} apiKey  Name of the API key in use, or null for a signed-in person.
  * @property {string | null} email  Only once the person verified it; null otherwise.
  * @property {string | null} appUserId  This app's own user id for the account, when an admin linked one.
+ * @property {string} appSub  The account id this app knows the person by: `String(userId)`, unless another
+ *   account of theirs was merged into this one and its account here is the one that stays. Key app data on
+ *   this, never on `userId`.
+ * @property {string[]} mergedFrom  Accounts merged into this one (closed); their ids may be in the app's records.
  */
 
 /**
@@ -48,6 +52,7 @@ const CACHE_PRUNE_AT = 1024;
  * @property {string} verification_uri_complete  Show it as a QR code.
  * @property {number} expires_in
  * @property {number} interval
+ * @property {number} match_number  Show it big: the person picks it on a signed-in device.
  */
 
 /** An error from an identity OAuth endpoint, with its RFC 6749 code. */
@@ -69,6 +74,17 @@ export function pkce() {
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   return { verifier, challenge };
 }
+
+/**
+ * A new id for one device, to send as `deviceId` with every sign-in from it
+ * so My account groups its sessions. Make it once per device and keep it.
+ */
+export function newDeviceId() {
+  return base64url(randomBytes(24));
+}
+
+/** The `device_id` form field, when there is one. @param {string | undefined} deviceId */
+const deviceField = (deviceId) => (deviceId ? { device_id: deviceId } : {});
 
 /** @param {string | undefined} header */
 export function bearerOf(header) {
@@ -164,6 +180,8 @@ export class OriginIdentity {
       apiKey: reply.api_key ?? null,
       email: reply.email ?? null,
       appUserId: reply.app_user_id ?? null,
+      appSub: reply.app_sub ?? String(reply.sub),
+      mergedFrom: reply.merged_from ?? [],
     };
     if (this.cache.size >= CACHE_PRUNE_AT) {
       for (const [k, v] of this.cache) if (Date.now() - v.at >= this.ttl) this.cache.delete(k);
@@ -242,9 +260,10 @@ export class OriginIdentity {
 
   /**
    * Where to send a person to sign in. Keep `verifier` and `state` until they come back.
-   * @param {{ redirectUri: string, scope?: string, deviceName?: string, screen?: "signup" }} options
+   * `deviceId` (see `newDeviceId`) groups the sign-in with others from the same device.
+   * @param {{ redirectUri: string, scope?: string, deviceName?: string, deviceId?: string, screen?: "signup" }} options
    */
-  authorizeUrl({ redirectUri, scope, deviceName, screen }) {
+  authorizeUrl({ redirectUri, scope, deviceName, deviceId, screen }) {
     const { verifier, challenge } = pkce();
     const state = base64url(randomBytes(16));
     const params = new URLSearchParams({
@@ -256,6 +275,7 @@ export class OriginIdentity {
       state,
       ...(scope && { scope }),
       ...(deviceName && { device_name: deviceName }),
+      ...deviceField(deviceId),
       ...(screen && { screen }),
     });
     return { url: `${this.publicUrl}/authorize?${params}`, verifier, state };
@@ -263,11 +283,17 @@ export class OriginIdentity {
 
   /**
    * Exchange the code from the return address for tokens.
-   * @param {{ code: string, verifier: string, redirectUri: string }} options
+   * @param {{ code: string, verifier: string, redirectUri: string, deviceId?: string }} options
    * @returns {Promise<Tokens>}
    */
-  exchangeCode({ code, verifier, redirectUri }) {
-    return this.post("token", { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri });
+  exchangeCode({ code, verifier, redirectUri, deviceId }) {
+    return this.post("token", {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri,
+      ...deviceField(deviceId),
+    });
   }
 
   /**
@@ -296,27 +322,35 @@ export class OriginIdentity {
   }
 
   /**
-   * Start the device flow (TVs): show `user_code` and a QR code of `verification_uri_complete`.
-   * @param {{ scope?: string, deviceName?: string }} [options]
+   * Start the device flow (TVs): show `user_code`, a QR code of
+   * `verification_uri_complete` and `match_number`. With `loginHint` (the
+   * username or email the person typed) their signed-in devices are asked;
+   * without, signed-in devices on the same network are.
+   * @param {{ scope?: string, deviceName?: string, loginHint?: string, deviceId?: string }} [options]
    * @returns {Promise<DeviceAuthorization>}
    */
-  startDeviceFlow({ scope, deviceName } = {}) {
-    return this.post("device", { ...(scope && { scope }), ...(deviceName && { device_name: deviceName }) });
+  startDeviceFlow({ scope, deviceName, loginHint, deviceId } = {}) {
+    return this.post("device", {
+      ...(scope && { scope }),
+      ...(deviceName && { device_name: deviceName }),
+      ...(loginHint && { login_hint: loginHint }),
+      ...deviceField(deviceId),
+    });
   }
 
   /**
    * Poll until the person approves (tokens), denies (IdentityError access_denied)
    * or the code expires (expired_token). Honours `interval` and `slow_down`.
    * @param {DeviceAuthorization} device
-   * @param {{ signal?: AbortSignal }} [options]
+   * @param {{ signal?: AbortSignal, deviceId?: string }} [options]
    * @returns {Promise<Tokens>}
    */
-  async pollDeviceFlow(device, { signal } = {}) {
+  async pollDeviceFlow(device, { signal, deviceId } = {}) {
     let interval = device.interval * 1000;
     for (;;) {
       await sleep(interval, signal);
       try {
-        return await this.post("token", { grant_type: DEVICE_GRANT, device_code: device.device_code });
+        return await this.post("token", { grant_type: DEVICE_GRANT, device_code: device.device_code, ...deviceField(deviceId) });
       } catch (e) {
         if (!(e instanceof IdentityError)) throw e;
         if (e.code === "slow_down") interval += 5000;
