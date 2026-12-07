@@ -45,7 +45,7 @@ struct WiFiSharingTests {
         let header = try ShareCrypto.open(sealed, kind: .text, key: key).header
         #expect(header.ssid == "Home" && header.password == "pw" && header.qr != nil)
         let link = ShareCrypto.link(base: SyncConfig.defaultAPIBase, id: "AAECAwQFBgcICQoLDA0ODw", key: key, oneTime: true)
-        #expect(link.absoluteString.hasPrefix("https://origin.tail9bf9d6.ts.net/clipboard2/s/AAECAwQFBgcICQoLDA0ODw#k="))
+        #expect(link.absoluteString.hasPrefix("https://originkit.net/clipboard2/s/AAECAwQFBgcICQoLDA0ODw#k="))
         #expect(try ShareCrypto.parse(link).key == key)
     }
 }
