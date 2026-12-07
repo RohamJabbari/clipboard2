@@ -601,7 +601,11 @@ struct DeviceWindowRow: View {
 extension NotificationHub {
     /// New devices and recoveries always notify (they aren't one of the per-kind switches).
     func postSecurityAlert(_ text: String) {
-        let notification = AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: text, target: nil, threadID: "security")
+        postAlways(AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: text, target: nil, threadID: "security"))
+    }
+
+    /// Asks for permission the first time; never held back by the per-kind switches.
+    func postAlways(_ notification: AppNotification) {
         let poster = self.poster
         Task {
             var permission = await poster.permission()

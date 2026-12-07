@@ -279,7 +279,7 @@ struct PasswordlessAccountTests {
         await mac1.settle()
 
         // Wrong number: refused, and the new Mac is told.
-        await mac2.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .hour, end: {})
+        await mac2.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .hour)
         let first = try #require(mac2.account.deviceLogin)
         await mac1.account.refreshSecurity()
         let request = try #require(mac1.account.deviceRequests.first)
@@ -291,7 +291,7 @@ struct PasswordlessAccountTests {
         mac2.account.dismissDeviceLogin()
 
         // Right number: in, with the same account key and a one-hour window.
-        await mac2.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .hour, end: {})
+        await mac2.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .hour)
         let second = try #require(mac2.account.deviceLogin)
         await mac1.account.refreshSecurity()
         let next = try #require(mac1.account.deviceRequests.first)
@@ -311,11 +311,11 @@ struct PasswordlessAccountTests {
         let server = FakeSyncServer()
         let first = try AccountHarness(server), mac = try AccountHarness(server)
         await first.account.signUp(email: "a@b.at", username: "alice")
-        await mac.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .indefinitely, acknowledgement: "yes", end: {})
+        await mac.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .indefinitely, acknowledgement: "yes")
         #expect(mac.account.deviceLogin == nil)
         #expect(mac.account.errorMessage == SyncAccountError.acknowledgementNeeded.errorDescription)
-        await mac.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .indefinitely,
-                                           acknowledgement: SessionWindow.acknowledgement, end: {})
+        await mac.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .indefinitely,
+                                           acknowledgement: SessionWindow.acknowledgement)
         #expect(mac.account.deviceLogin != nil)
         mac.account.cancelDeviceLogin()
     }
@@ -326,7 +326,7 @@ struct PasswordlessAccountTests {
         await mac1.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
         mac1.store.ingest(.text("secret plans"))
         await mac1.settle()
-        await mac2.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .hour, end: {})
+        await mac2.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .hour)
         let progress = try #require(mac2.account.deviceLogin)
         await mac1.account.refreshSecurity()
         try await mac1.account.approve(try #require(mac1.account.deviceRequests.first), picked: progress.number)

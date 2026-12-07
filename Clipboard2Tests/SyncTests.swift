@@ -2149,7 +2149,7 @@ struct SyncAccountTests {
         old.store.ingest(.text("before Origin"))
         await old.settle()
 
-        #expect(await old.account.linkOrigin(accessToken: FakeSyncServer.originToken("a@b.at")))
+        #expect(await old.account.linkOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at"))))
         #expect(old.account.isPasswordlessDevice)
         #expect(old.credentials.saved?.devicePrivateKey?.count == 32)
         let account = try #require(await server.accounts["a@b.at"])
@@ -2171,7 +2171,7 @@ struct SyncAccountTests {
         await old.account.runTick()
         #expect(old.account.state == .needsSignIn(email: "a@b.at"))
 
-        await old.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@b.at"), window: .day, end: {})
+        await old.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .day)
         #expect(old.account.isSignedIn)
         #expect(old.account.deviceLogin == nil)
         #expect(old.credentials.saved?.accountKey == ak)
@@ -2434,7 +2434,7 @@ struct SyncHardeningTests {
         mac.store.enforceRetention(maxItems: 0, maxAge: 30 * 86_400)
         #expect(mac.store.count() == 0)
 
-        await mac.account.signInWithOrigin(accessToken: FakeSyncServer.originToken("a@x.at"), window: .day, end: {})
+        await mac.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@x.at")), window: .day)
         await mac.settle()
         #expect(await server.deleteRequests.isEmpty)
         #expect(await server.live(space: personal).count == 1)

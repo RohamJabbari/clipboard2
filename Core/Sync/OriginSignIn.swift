@@ -76,12 +76,20 @@ nonisolated extension PasswordlessCrypto {
     static func originSessionAAD(uid: String, sessionId: String) -> String { "c2/origin-session/v1/\(uid)/\(sessionId)" }
 }
 
-/// An Origin sign-in waiting for the person to create their Clipboard2 account. `end` signs the
-/// Origin sign-in out (it's only needed until the server has seen it).
-nonisolated struct OriginSignup: Sendable {
+/// One Origin sign-in for one Clipboard2 step. Once the step succeeds, `keep` stores it on this
+/// device, which then approves the person's Origin sign-ins elsewhere (OriginApprovals); when the
+/// step fails or is cancelled, `end` signs it out.
+nonisolated struct OriginGrant: Sendable {
     var accessToken: String
+    var end: @Sendable () async -> Void = {}
+    var keep: @Sendable () async -> Void = {}
+}
+
+/// An Origin sign-in waiting for the person to create their Clipboard2 account.
+nonisolated struct OriginSignup: Sendable {
+    var grant: OriginGrant
     var username: String
-    var end: @Sendable () async -> Void
+    var accessToken: String { grant.accessToken }
 }
 
 /// A new passwordless account, every key made on this device (docs/features/passwordless.md → Sign up).

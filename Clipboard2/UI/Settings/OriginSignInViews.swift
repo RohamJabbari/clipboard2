@@ -48,7 +48,7 @@ struct OriginSignInRows: View {
             defer { busy = false }
             do {
                 let grant = try await OriginWebSignIn.run(from: anchor, deviceName: DeviceIdentity.current.name)
-                await sync.signInWithOrigin(accessToken: grant.accessToken, window: window, acknowledgement: acknowledgement, end: grant.end)
+                await sync.signInWithOrigin(grant, window: window, acknowledgement: acknowledgement)
             } catch where OriginWebSignIn.isCancel(error) {
             } catch {
                 self.error = error.localizedDescription
@@ -143,8 +143,7 @@ struct MoveToOriginSection: View {
             defer { busy = false }
             do {
                 let grant = try await OriginWebSignIn.run(from: anchor, deviceName: DeviceIdentity.current.name)
-                _ = await sync.linkOrigin(accessToken: grant.accessToken)
-                await grant.end()
+                _ = await sync.linkOrigin(grant)
             } catch where OriginWebSignIn.isCancel(error) {
             } catch {
                 self.error = error.localizedDescription
@@ -187,6 +186,53 @@ struct OriginRecoveryRows: View {
                 let grant = try await OriginWebSignIn.run(from: anchor, deviceName: DeviceIdentity.current.name)
                 await sync.startRecovery(accessToken: grant.accessToken, username: "your account", window: window, acknowledgement: acknowledgement)
                 await grant.end()
+            } catch where OriginWebSignIn.isCancel(error) {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Approving Origin sign-ins here: on after any sign-in with Origin on this Mac; a Mac signed in
+/// before this version turns it on with one more Origin sign-in.
+struct OriginApprovalsSection: View {
+    let approvals: OriginApprovals
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            HStack {
+                Label(approvals.isOn ? "On" : "Off", systemImage: approvals.isOn ? "checkmark.shield.fill" : "shield.slash")
+                    .foregroundStyle(approvals.isOn ? Color.green : Color.secondary)
+                Spacer()
+                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                if approvals.isOn {
+                    Button("Turn Off") { Task { await approvals.forget() } }
+                } else {
+                    Button("Turn On…") { turnOn() }
+                        .disabled(busy)
+                }
+            }
+        } header: {
+            Text("Origin Sign-in Requests")
+        } footer: {
+            Text("When you sign in to an Origin app on another device, this Mac asks for Touch ID and shows three numbers: pick the one on that device.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func turnOn() {
+        guard let anchor = OriginWebSignIn.anchor else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let grant = try await OriginWebSignIn.run(from: anchor, deviceName: DeviceIdentity.current.name)
+                await grant.keep()
             } catch where OriginWebSignIn.isCancel(error) {
             } catch {
                 self.error = error.localizedDescription

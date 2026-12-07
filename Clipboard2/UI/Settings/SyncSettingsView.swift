@@ -36,6 +36,7 @@ struct SyncSettingsView: View {
                 }
                 SecurityAlertsSection(sync: sync)
                 SyncStatusSection(sync: sync, email: email)
+                OriginApprovalsSection(approvals: env.originApprovals)
                 SyncGroupsSection(sync: sync)
                 GroupSafetySection()
                 SyncContactsSection(sync: sync)

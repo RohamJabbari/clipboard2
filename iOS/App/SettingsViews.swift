@@ -19,6 +19,9 @@ struct SettingsView: View {
                 if let session = model.session, !session.isDeviceSession, !session.expired {
                     MoveToOriginSection()
                 }
+                if model.session?.isDeviceSession == true {
+                    OriginApprovalsSection(approvals: model.originApprovals)
+                }
 
                 if let session = model.session {
                     NotificationsSection()
@@ -344,7 +347,7 @@ struct SignInView: View {
                 defer { Task { await grant.end() } }
                 try await model.startRecovery(accessToken: grant.accessToken, window: window, acknowledgement: acknowledgement)
             } else {
-                try await model.signInWithOrigin(accessToken: grant.accessToken, window: window, acknowledgement: acknowledgement, end: grant.end)
+                try await model.signInWithOrigin(grant, window: window, acknowledgement: acknowledgement)
             }
         } catch where OriginWebSignIn.isCancel(error) {
         } catch {
@@ -396,8 +399,51 @@ struct MoveToOriginSection: View {
         defer { working = false }
         do {
             let grant = try await OriginWebSignIn.run(from: anchor, deviceName: UIDevice.current.name)
-            defer { Task { await grant.end() } }
-            try await model.moveToOrigin(accessToken: grant.accessToken)
+            try await model.moveToOrigin(grant)
+        } catch where OriginWebSignIn.isCancel(error) {
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+}
+
+/// Approving Origin sign-ins here: on after any sign-in with Origin on this iPhone; one signed in
+/// before this version turns it on with one more Origin sign-in.
+struct OriginApprovalsSection: View {
+    let approvals: OriginApprovals
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            if approvals.isOn {
+                Button("Turn Off", role: .destructive) { Task { await approvals.forget() } }
+            } else {
+                Button {
+                    Task { await turnOn() }
+                } label: {
+                    Label("Turn On", systemImage: "person.badge.key.fill")
+                }
+                .disabled(working)
+            }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning)
+            }
+        } header: {
+            Text("Origin Sign-in Requests")
+        } footer: {
+            Text("While Clipboard2 is open, signing in to an Origin app on another device asks here: Face ID, then pick the number shown on that device.")
+        }
+    }
+
+    private func turnOn() async {
+        guard let anchor = OriginWebSignIn.anchor else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            let grant = try await OriginWebSignIn.run(from: anchor, deviceName: UIDevice.current.name)
+            await grant.keep()
         } catch where OriginWebSignIn.isCancel(error) {
         } catch {
             self.error = OriginText.message(error)

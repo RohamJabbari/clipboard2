@@ -9,14 +9,14 @@ import Testing
 extension SyncAccount {
     /// A new account: Origin finds none, so this Mac makes every key.
     func signUp(email: String, username: String, inviteCode: String = "AAAA-BBBB-CCCC-DDDD") async {
-        await signInWithOrigin(accessToken: FakeSyncServer.originToken(email), window: .day, end: {})
+        await signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken(email)), window: .day)
         guard originSignup != nil else { return }
         await createOriginAccount(username: username, inviteCode: inviteCode)
     }
 
     /// Another Mac of the account: Origin says who, `approver` picks the number this Mac shows.
     func signIn(email: String, approvedBy approver: SyncAccount, window: SessionWindow = .day) async throws {
-        await signInWithOrigin(accessToken: FakeSyncServer.originToken(email), window: window, end: {})
+        await signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken(email)), window: window)
         let progress = try #require(deviceLogin)
         await approver.refreshSecurity()
         let request = try #require(approver.deviceRequests.first { $0.id == progress.requestId })

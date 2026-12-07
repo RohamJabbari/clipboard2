@@ -211,6 +211,9 @@ targets:
       # Sign in with Origin's web part, shared with the Mac app (needs the OriginIdentity package,
       # so not in Core, which the extensions compile too).
       - path: Clipboard2/Sync/OriginWebSignIn.swift
+      # Approving Origin sign-ins: the poll and prompt state, and the prompt itself.
+      - path: Clipboard2/Sync/OriginApprovals.swift
+      - path: Clipboard2/UI/Components/OriginApprovalView.swift
     info:
       path: iOS/App/Info.plist
       properties:

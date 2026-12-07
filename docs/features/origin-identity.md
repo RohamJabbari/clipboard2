@@ -52,12 +52,28 @@ account on the first Origin sign-in (`server/scripts/identity-export.ts`, below)
 | Who someone is | Origin's `sub` (stable across username changes), stored as `users.identity_sub`, unique. Never the Origin username. |
 | Token check | Introspection with the client secret (`IDENTITY_CLIENT_SECRET`), never the client's word. Only a person's access token issued to Clipboard2 with write scope: API keys and read-only tokens are refused. |
 | Existing accounts | Found through `app_user_id` (an operator's `link-user`), then remembered. A link to an account tied to another Origin account is refused, not moved. |
-| Origin tokens on devices | None kept. One sign-in per step, revoked when the server has seen it. Clipboard2's own session (opaque token, SHA-256 stored) does the rest. |
+| Origin tokens on devices | One kept, for approving Origin sign-ins (below): the sign-in of the last successful Origin step, in the Keychain (this device only), refreshed by `OriginIdentity`. A failed or cancelled step is revoked. Signing out of Clipboard2 revokes it. The Clipboard2 server never keeps an Origin token; Clipboard2's own session (opaque token, SHA-256 stored) does the rest. |
 | Email | Origin's verified email, unless another account holds it. |
 | Invites | Sign-up stays invite-only (Origin's `open` client lets anyone reach the form, not in). |
 | Unlinking | Not offered: with Origin the only way in, it would only lock the account out. |
 | Passwords | Gone. The old routes answer `410 origin_required` so old app versions say "update". |
 | Windows | See below. |
+
+## Approving Origin sign-ins
+
+Clipboard2 also answers "sign in from another device" for every Origin app (a TV, a browser on
+Origin's sign-in page). While it runs (Mac: always, paused while asleep or offline; iPhone: in front)
+it holds one long poll, `GET /api/device/requests/next?wait=25`, with the kept Origin token; errors
+back off from 2 s to 5 minutes. A request shows a prompt ("“device” wants to sign in to app") and is
+marked seen at once (`POST …/{id}/seen`, else Origin moves it on after 15 s). Touch ID / Face ID / the
+passcode comes first, then the three numbers (keys 1 to 3; Esc or Deny says no without
+authenticating, Deny has the focus). `POST …/{id}/answer` once; a wrong pick reads "Denied: that was
+not the number on the other device". Expiry or a `404` closes the prompt; `401` after a refresh or
+`403` turns approvals off until the next Origin sign-in. The Mac also posts a notification that opens
+the prompt. Settings (Mac: Sync; iPhone: Settings) shows Origin Sign-in Requests, with Turn On for
+devices signed in before this (one more Origin sign-in) and Turn Off. Code: `OriginApprovals.swift`,
+`OriginApprovalView.swift`, `OriginApprovalWindow.swift` (Mac). Windows has no Origin sign-in yet, so
+no approvals either.
 
 ## Threat model
 

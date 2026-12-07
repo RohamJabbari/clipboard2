@@ -1847,16 +1847,16 @@ extension SyncAccount {
 
     // MARK: Sign in with Origin
 
-    /// Origin said who this is (`accessToken`); now the server says what that means for this Mac:
+    /// Origin said who this is (`grant`); now the server says what that means for this Mac:
     /// wait for another device's approval, or create the account (`originSignup`). A Mac that kept
-    /// the account key (its session from before Origin ended) signs straight back in. `end` signs
-    /// the Origin sign-in out once it isn't needed any more.
-    func signInWithOrigin(accessToken: String, window: SessionWindow, acknowledgement: String = "",
-                          end: @escaping @Sendable () async -> Void) async {
+    /// the account key (its session from before Origin ended) signs straight back in. The grant is
+    /// kept once the step succeeds (this Mac then approves Origin sign-ins), else ended.
+    func signInWithOrigin(_ grant: OriginGrant, window: SessionWindow, acknowledgement: String = "") async {
         clearMessages()
+        let accessToken = grant.accessToken
         guard window.isValid, window.canStart(acknowledgement: acknowledgement) else {
             errorMessage = (window.isValid ? SyncAccountError.acknowledgementNeeded : SyncAccountError.invalidWindow).errorDescription
-            await end()
+            await grant.end()
             return
         }
         deviceLoginTask?.cancel()
@@ -1869,21 +1869,22 @@ extension SyncAccount {
                                                                        holdsAccountKey: kept != nil))
             switch try OriginSignInOutcome.from(reply, identityPrivateKey: kept?.privateKey) {
             case .pending(let ticket):
-                await end()
+                await grant.keep()
                 waitForApproval(ticket, identifier: "Origin", devicePrivateKey: devicePriv, window: window, api: api)
             case .noAccount(let username):
-                originSignup = OriginSignup(accessToken: accessToken, username: username, end: end)
+                originSignup = OriginSignup(grant: grant, username: username)
             case .signedIn(let remote):
-                await end()
                 guard let kept, kept.uid == remote.account.uid else {
+                    await grant.end()
                     errorMessage = "That Origin account belongs to another Clipboard2 account than this Mac's."
                     return
                 }
                 try adopt(remote, accountKey: kept.accountKey, device: devicePriv)
+                await grant.keep()
                 notice = "This Mac signs in with Origin now."
             }
         } catch {
-            await end()
+            await grant.end()
             errorMessage = OriginText.message(error)
         }
     }
@@ -1893,22 +1894,26 @@ extension SyncAccount {
         guard let signup = originSignup else { return }
         if await createAccount(originAccessToken: signup.accessToken, username: username, inviteCode: inviteCode) {
             originSignup = nil
-            await signup.end()
+            await signup.grant.keep()
         }
     }
 
     func cancelOriginSignup() {
         guard let signup = originSignup else { return }
         originSignup = nil
-        Task { await signup.end() }
+        Task { await signup.grant.end() }
     }
 
     /// Moves this account to Origin. A Mac still signed in with a password (from before Origin)
     /// holds the account key, so it needs no password: it makes its device key, the server turns its
     /// session into a device session and retires the password. Other devices then sign in with Origin.
-    func linkOrigin(accessToken: String) async -> Bool {
+    func linkOrigin(_ grant: OriginGrant) async -> Bool {
         clearMessages()
-        guard var stored = session, let api = engine?.api else { return false }
+        guard var stored = session, let api = engine?.api else {
+            await grant.end()
+            return false
+        }
+        let accessToken = grant.accessToken
         do {
             let devicePriv = stored.devicePrivateKey ?? SyncCrypto.newPrivateKey()
             let moving = stored.isDeviceSession != true
@@ -1924,9 +1929,11 @@ extension SyncAccount {
             notice = moving
                 ? "This Mac signs in with Origin now, and your password was retired. Other devices sign in with Origin; this Mac approves them."
                 : "Linked to Origin. Sign in with Origin on your other devices; this Mac approves them."
+            await grant.keep()
             await refreshDevices()
             return true
         } catch {
+            await grant.end()
             errorMessage = OriginText.message(error)
             return false
         }

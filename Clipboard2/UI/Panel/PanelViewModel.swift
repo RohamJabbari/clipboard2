@@ -4437,6 +4437,8 @@ extension PanelViewModel {
         case .copy(let entryID):
             select(.chip(.copies))
             focus(entryID)
+        case .originRequest:
+            break
         }
     }
 
