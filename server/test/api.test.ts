@@ -731,7 +731,7 @@ describe("items", () => {
     const doc = randomUUID();
     expect((await call(alice, "POST", `/v1/spaces/${space}/blobs`, { id: doc, size: 64 })).status).toBe(200);
     const payload = {
-      v: 1, type: "origin", name: "PJ Logistik", domains: ["pj-logistik.at"], createdAt: 1, updatedAt: 1,
+      v: 1, type: "origin", name: "Acme Logistik", domains: ["acme-logistik.at"], createdAt: 1, updatedAt: 1,
       documents: [{ id: doc, name: "Contract.pdf", size: 10, addedAt: 1 }],
     };
     const origin = await putItem(alice, space, alice.personalKey, { category: "origin", payload, blobIds: [doc], updatedAt: 1000 });
@@ -739,7 +739,7 @@ describe("items", () => {
     const [item] = (await call(alice, "GET", `/v1/spaces/${space}/changes`)).body.items;
     expect(item).toMatchObject({ id: origin.id, category: "origin", blobIds: [doc], deleted: null });
     const plain = cc.aeadOpen(cc.itemKey(alice.personalKey), Buffer.from(item.ciphertext, "base64"), cc.aad.item(space, origin.id, "origin"));
-    expect(JSON.parse(plain.toString()).name).toBe("PJ Logistik");
+    expect(JSON.parse(plain.toString()).name).toBe("Acme Logistik");
     // Rewritten without the document: its blob goes.
     const again = await putItem(alice, space, alice.personalKey, {
       id: origin.id, category: "origin", payload: { ...payload, documents: [] }, updatedAt: 2000,

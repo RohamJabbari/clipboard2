@@ -149,7 +149,7 @@ struct OriginPageView: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     Text("Name").foregroundStyle(.secondary)
-                    TextField("Name", text: $page.name, prompt: Text("e.g. Google, PJ Logistik"))
+                    TextField("Name", text: $page.name, prompt: Text("e.g. Google, Acme Logistik"))
                         .textFieldStyle(.roundedBorder)
                         .focused($focus, equals: .name)
                         .onSubmit { model.saveOriginDetails() }

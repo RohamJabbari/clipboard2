@@ -136,10 +136,10 @@ struct VaultEditTests {
 
     @Test func notesGoIntoTheSitesOrigin() {
         var vault = VaultState()
-        let site = AuthSource.domain("pjlogistik.at")
+        let site = AuthSource.domain("acmelogistik.at")
         vault.saveNote("Gate code 1234", for: site, personalSpaceId: "me")
         #expect(vault.origins.count == 1)
-        #expect(vault.origins[0].payload.domains == ["pjlogistik.at"])
+        #expect(vault.origins[0].payload.domains == ["acmelogistik.at"])
         #expect(vault.origins[0].record.needsPush)
         vault.saveNote("Ask for Maria", for: site, personalSpaceId: "me")
         #expect(vault.origins.count == 1)
@@ -150,26 +150,26 @@ struct VaultEditTests {
         vault.deleteNote(notes[1].id, of: vault.origins[0].id)
         #expect(vault.origins[0].payload.notes?.count == 1)
         // A site named by issuer finds the origin by name.
-        #expect(vault.origin(for: .issuer("PJLOGISTIK.AT")) != nil)
+        #expect(vault.origin(for: .issuer("ACMELOGISTIK.AT")) != nil)
     }
 }
 
 struct DraftTests {
     @Test func aLoginNeedsAUsernameAndPassword() {
-        var draft = SecretDraft(isLogin: true, site: "pjlogistik.at")
+        var draft = SecretDraft(isLogin: true, site: "acmelogistik.at")
         #expect(draft.problem == "Enter the password.")
         draft.value = "s3cret"
         #expect(draft.problem == "Enter the username.")
-        draft.username = " office@pj.at "
+        draft.username = " office@acme.at "
         #expect(draft.problem == nil)
         let payload = draft.payload(updating: nil, now: Date(syncMillis: 42))
-        #expect(payload.username == "office@pj.at")
-        #expect(payload.urls == ["pjlogistik.at"])
+        #expect(payload.username == "office@acme.at")
+        #expect(payload.urls == ["acmelogistik.at"])
         #expect(payload.createdAt == 42)
     }
 
     @Test func editingKeepsWhatTheFormDoesntShow() {
-        var existing = SecretPayload(name: "PJ", value: "old", createdAt: 7, folder: "f1", username: "a", urls: ["pjlogistik.at"],
+        var existing = SecretPayload(name: "Acme", value: "old", createdAt: 7, folder: "f1", username: "a", urls: ["acmelogistik.at"],
                                      notes: "n", origin: "o1")
         existing.rev = 99
         var draft = SecretDraft(existing)
@@ -190,14 +190,14 @@ struct DraftTests {
     }
 
     @Test func anAuthenticatorNeedsAValidKey() throws {
-        var draft = AuthenticatorDraft(site: "pjlogistik.at")
-        draft.issuer = "PJ Logistik"
+        var draft = AuthenticatorDraft(site: "acmelogistik.at")
+        draft.issuer = "Acme Logistik"
         draft.key = "not base32!"
         #expect(throws: DraftError.self) { try draft.payload(updating: nil).get() }
         draft.key = "jbsw y3dp ehpk 3pxp"
         let payload = try draft.payload(updating: nil, now: Date(syncMillis: 5)).get()
         #expect(payload.secret == "JBSWY3DPEHPK3PXP")
-        #expect(payload.urls == ["pjlogistik.at"] && payload.digits == 6 && payload.period == 30 && payload.createdAt == 5)
+        #expect(payload.urls == ["acmelogistik.at"] && payload.digits == 6 && payload.period == 30 && payload.createdAt == 5)
     }
 
     @Test func aPastedLinkFillsTheForm() throws {
