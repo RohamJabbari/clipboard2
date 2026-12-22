@@ -1,9 +1,9 @@
 import Foundation
 
-/// Signing in without a password (docs/features/passwordless.md → Sign in on a new device,
-/// Recovery): this iPhone makes its own P-256 key, asks the account's signed-in devices (or its
-/// recovery contacts) and shows the number they must pick. The account key comes back wrapped to
-/// that key, so it never leaves a trusted device in the clear.
+/// Signing in with Origin (docs/features/origin-identity.md, passwordless.md → Sign in on a new
+/// device, Recovery): Origin says whose account it is; this iPhone makes its own P-256 key, asks the
+/// account's signed-in devices (or its recovery contacts) and shows the number they must pick. The
+/// account key comes back wrapped to that key, so it never leaves a trusted device in the clear.
 nonisolated struct PasswordlessSignIn: Sendable {
     let api: any SyncService
     let deviceName: String?
@@ -13,6 +13,14 @@ nonisolated struct PasswordlessSignIn: Sendable {
         var ticket: DeviceLoginTicket
         var deviceKey: Data
         var progress: DeviceLoginProgress
+    }
+
+    /// What Origin's sign-in led to.
+    enum OriginAnswer: Sendable {
+        case waiting(Request)
+        case noAccount(username: String)
+        /// This iPhone kept the account key: it's signed in again, no other device needed.
+        case signedIn(MobileSession)
     }
 
     enum Answer: Sendable, Equatable {
@@ -36,19 +44,49 @@ nonisolated struct PasswordlessSignIn: Sendable {
         guard window.canStart(acknowledgement: acknowledgement) else { throw SignInError.acknowledgementNeeded }
     }
 
-    // MARK: Approval from another device
+    // MARK: Sign in with Origin
 
-    func requestAccess(identifier raw: String, window: SessionWindow, acknowledgement: String) async throws -> Request {
+    /// `kept`: a session from before Origin that ended; its keys still open the account here.
+    func signIn(accessToken: String, window: SessionWindow, acknowledgement: String, kept: MobileSession? = nil) async throws -> OriginAnswer {
         try Self.check(window, acknowledgement: acknowledgement)
-        let identifier = PasswordlessText.identifier(raw)
         let key = SyncCrypto.newPrivateKey()
         let device = try device(key)
-        let ticket = try await api.requestDeviceLogin(WindowedRequest(identifier: identifier, method: nil, device: device,
-                                                                      window: window, acknowledgement: SessionWindow.acknowledgement))
-        let progress = DeviceLoginProgress(requestId: ticket.requestId, identifier: identifier,
-                                           number: PasswordlessCrypto.matchNumber(requestId: ticket.requestId, devicePublicKey: device.publicKey),
-                                           expiresAt: Date(syncMillis: ticket.expiresAt), window: window)
-        return Request(ticket: ticket, deviceKey: key, progress: progress)
+        let reply = try await api.originSignIn(OriginSignInRequest(accessToken: accessToken, device: device, window: window,
+                                                                   holdsAccountKey: kept != nil))
+        switch try OriginSignInOutcome.from(reply, identityPrivateKey: kept?.privateKey) {
+        case .pending(let ticket):
+            let progress = DeviceLoginProgress(requestId: ticket.requestId, identifier: "Origin",
+                                               number: PasswordlessCrypto.matchNumber(requestId: ticket.requestId, devicePublicKey: device.publicKey),
+                                               expiresAt: Date(syncMillis: ticket.expiresAt), window: window)
+            return .waiting(Request(ticket: ticket, deviceKey: key, progress: progress))
+        case .noAccount(let username):
+            return .noAccount(username: username)
+        case .signedIn(let remote):
+            guard let kept, kept.uid == remote.account.uid else { throw SyncAPIError.server(status: 409, code: "origin_conflict", message: "", retryAfter: nil) }
+            return .signedIn(try MobileSession.make(remote, accountKey: kept.accountKey, deviceKey: key, previous: kept))
+        }
+    }
+
+    /// A new account for an Origin account: every key is made on this iPhone, which is trusted indefinitely.
+    func createAccount(accessToken: String, username: String, inviteCode: String) async throws -> MobileSession {
+        guard let invite = NewPasswordlessAccount.invite(inviteCode) else { throw SignInError.invalidInvite }
+        let new = try NewPasswordlessAccount.make(username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                  signupCode: invite.signupCode, groupCode: invite.groupCode,
+                                                  originAccessToken: accessToken, deviceName: deviceName)
+        let remote = try await api.passwordlessSignup(new.request)
+        return try MobileSession.make(remote, accountKey: new.accountKey, deviceKey: new.devicePrivateKey)
+    }
+
+    /// Moves a session from before Origin: this iPhone holds the account key, so no password is
+    /// needed. Its session becomes a device session and the password is retired.
+    func moveToOrigin(_ session: MobileSession, accessToken: String) async throws -> MobileSession {
+        let key = session.deviceKey ?? SyncCrypto.newPrivateKey()
+        let link = try await api.linkOrigin(accessToken: accessToken,
+                                            devicePublicKey: session.isDeviceSession ? nil : try SyncCrypto.publicKey(of: key))
+        var moved = session
+        moved.deviceKey = key
+        moved.expiresAt = link.session.expiresAt.map(Date.init(syncMillis:))
+        return moved
     }
 
     func poll(_ request: Request) async throws -> Answer {
@@ -75,13 +113,12 @@ nonisolated struct PasswordlessSignIn: Sendable {
 
     // MARK: Recovery with contacts
 
-    func startRecovery(identifier raw: String, window: SessionWindow, acknowledgement: String) async throws -> PendingRecovery {
+    func startRecovery(accessToken: String, window: SessionWindow, acknowledgement: String) async throws -> PendingRecovery {
         try Self.check(window, acknowledgement: acknowledgement)
-        let identifier = PasswordlessText.identifier(raw)
         let key = SyncCrypto.newPrivateKey()
-        let ticket = try await api.startRecovery(WindowedRequest(identifier: identifier, method: "contacts", device: try device(key),
+        let ticket = try await api.startRecovery(WindowedRequest(originAccessToken: accessToken, method: "contacts", device: try device(key),
                                                                  window: window, acknowledgement: SessionWindow.acknowledgement))
-        return PendingRecovery(recoveryId: ticket.recoveryId, secret: ticket.secret, devicePrivateKey: key, identifier: identifier,
+        return PendingRecovery(recoveryId: ticket.recoveryId, secret: ticket.secret, devicePrivateKey: key, identifier: "your account",
                                releaseAt: Date(syncMillis: ticket.releaseAt), expiresAt: Date(syncMillis: ticket.expiresAt),
                                windowMs: window.milliseconds)
     }

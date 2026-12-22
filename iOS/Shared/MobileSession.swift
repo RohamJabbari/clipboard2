@@ -13,14 +13,14 @@ nonisolated struct MobileSession: Codable, Equatable, Sendable {
     /// Space id → SHA-256 of the space key first seen for it. A server that later hands out a
     /// different key for the same space is refused (docs/sync/HARDENING-2026-10.md).
     var spaceKeyPins: [String: String] = [:]
-    /// The server ended the session (401): sign in again before syncing.
+    /// The server ended a session from before Origin (401): Continue with Origin before syncing.
     var expired = false
-    /// This device's own P-256 key when it signed in without a password (approval or recovery).
+    /// This device's own P-256 key; nil only on a password session from before Origin.
     var deviceKey: Data? = nil
     /// When a passwordless sign-in ends (its window); nil for indefinitely and password sessions.
     var expiresAt: Date? = nil
 
-    /// Signed in by approval or recovery: it ends at its window, and a 401 can't be fixed with a password.
+    /// Signed in with Origin (or approved, or recovered): it ends at its window, and a 401 wipes it.
     var isDeviceSession: Bool { deviceKey != nil }
 
     /// A passwordless sign-in whose window has ended: everything of the account leaves the device.
@@ -51,46 +51,15 @@ nonisolated enum SessionKeychain {
 // MARK: - Signing in
 
 nonisolated enum SignInError: LocalizedError, Equatable {
-    case unsafePasswordSettings
-    case passwordless
     case acknowledgementNeeded
     case invalidWindow
+    case invalidInvite
 
     var errorDescription: String? {
         switch self {
-        case .unsafePasswordSettings: "The sync service asked for unsafe password settings. Sign-in was stopped."
-        case .passwordless: "This account signs in without a password. Use “Ask My Other Device”."
         case .acknowledgementNeeded: "To stay signed in indefinitely, type the sentence exactly as shown."
         case .invalidWindow: "Pick how long this iPhone stays signed in."
+        case .invalidInvite: "Enter the invite code you were sent: a sign-up code or a group's invite code."
         }
-    }
-}
-
-/// Email and password (PROTOCOL.md → Password-derived keys): the password never leaves the device.
-nonisolated struct PasswordSignIn: Sendable {
-    let api: any SyncService
-
-    static func normalize(email: String) -> String {
-        email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    func signIn(email rawEmail: String, password: String, deviceName: String?) async throws -> MobileSession {
-        let email = Self.normalize(email: rawEmail)
-        let kdf = try await api.prelogin(email: email)
-        guard kdf.alg == nil || kdf.alg == "pbkdf2-sha256", SyncConfig.kdfIterationRange.contains(kdf.iterations),
-              kdf.salt.count >= 16
-        else { throw SignInError.unsafePasswordSettings }
-        let keys = try await SyncCrypto.derivePasswordKeys(password: password, salt: kdf.salt, iterations: kdf.iterations)
-        let remote = try await api.login(email: email, authKey: keys.authKey, deviceName: deviceName)
-        return try Self.unlock(remote, wrapKey: keys.wrapKey)
-    }
-
-    /// Opens the account key and identity key of a fresh `Account`.
-    static func unlock(_ remote: RemoteSession, wrapKey: Data, previous: MobileSession? = nil) throws -> MobileSession {
-        let account = remote.account
-        // A passwordless account has no password-wrapped key: it signs in by approval from another device.
-        guard let wrappedAccountKey = account.wrappedAccountKey else { throw SignInError.passwordless }
-        let ak = try SyncCrypto.open(wrappedAccountKey, key: wrapKey, aad: SyncCrypto.AAD.accountKey(uid: account.uid))
-        return try MobileSession.make(remote, accountKey: ak, previous: previous)
     }
 }

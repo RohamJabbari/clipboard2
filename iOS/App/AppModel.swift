@@ -93,7 +93,8 @@ final class AppModel {
     }
 
     var isSignedIn: Bool { session != nil }
-    var needsPassword: Bool { session?.expired == true }
+    /// A session from before Origin ended; the keys are still here, so Continue with Origin brings it back.
+    var needsSignIn: Bool { session?.expired == true }
     /// Where new clips go: the personal space, or (signed out) a local-only placeholder that's
     /// moved into the personal space at sign-in.
     var personalSpaceId: String { session?.personalSpaceId ?? Self.localSpace }
@@ -118,13 +119,7 @@ final class AppModel {
         Task { await updatePush() }
     }
 
-    func signIn(email: String, password: String) async throws {
-        let api = MobileSync.liveAPI(token: "")
-        let fresh = try await PasswordSignIn(api: api).signIn(email: email, password: password, deviceName: UIDevice.current.name)
-        finishSignIn(fresh)
-    }
-
-    // MARK: Signing in without a password
+    // MARK: Signing in with Origin
 
     /// This iPhone asking a signed-in device to let it in (the number to show, and how it went).
     private(set) var deviceLogin: PasswordlessSignIn.Request?
@@ -137,11 +132,72 @@ final class AppModel {
         PasswordlessSignIn(api: MobileSync.liveAPI(token: ""), deviceName: UIDevice.current.name)
     }
 
-    /// Asks the account's signed-in devices; polls every 2 s until one answers or it expires.
-    func startDeviceLogin(identifier: String, window: SessionWindow, acknowledgement: String) async throws {
+    /// Approving Origin sign-ins on other devices while the app is in front (docs/features/origin-identity.md).
+    let originApprovals = OriginApprovals.shared
+
+    /// An Origin sign-in found no Clipboard2 account: the person creates one here.
+    private(set) var originSignup: OriginSignup?
+
+    /// Origin said who this is: a session that ended comes straight back (its keys are here); else
+    /// the account's signed-in devices are asked, or a new account is offered. The grant is kept
+    /// once the step succeeds (this iPhone then approves Origin sign-ins), else ended.
+    func signInWithOrigin(_ grant: OriginGrant, window: SessionWindow, acknowledgement: String) async throws {
         cancelDeviceLogin()
+        let kept = session?.expired == true ? session : nil
+        let answer: PasswordlessSignIn.OriginAnswer
+        do {
+            answer = try await passwordless.signIn(accessToken: grant.accessToken, window: window, acknowledgement: acknowledgement, kept: kept)
+        } catch {
+            await grant.end()
+            throw error
+        }
+        switch answer {
+        case .waiting(let request):
+            await grant.keep()
+            waitForApproval(request)
+        case .noAccount(let username):
+            originSignup = OriginSignup(grant: grant, username: username)
+        case .signedIn(let fresh):
+            await grant.keep()
+            finishSignIn(fresh)
+            show("This iPhone signs in with Origin now")
+        }
+    }
+
+    /// Makes the account Origin found missing: every key is made on this iPhone.
+    func createOriginAccount(username: String, inviteCode: String) async throws {
+        guard let signup = originSignup else { return }
+        let fresh = try await passwordless.createAccount(accessToken: signup.accessToken, username: username, inviteCode: inviteCode)
+        originSignup = nil
+        await signup.grant.keep()
+        finishSignIn(fresh)
+    }
+
+    func cancelOriginSignup() {
+        guard let signup = originSignup else { return }
+        originSignup = nil
+        Task { await signup.grant.end() }
+    }
+
+    /// A session from before Origin moves without its password: this iPhone holds the account key.
+    func moveToOrigin(_ grant: OriginGrant) async throws {
+        guard let current = session, let sync else { return await grant.end() }
+        let moved: MobileSession
+        do {
+            moved = try await PasswordlessSignIn(api: sync.api, deviceName: UIDevice.current.name).moveToOrigin(current, accessToken: grant.accessToken)
+        } catch {
+            await grant.end()
+            throw error
+        }
+        await grant.keep()
+        SessionKeychain.save(moved)
+        adopt(moved)
+        show("This iPhone signs in with Origin now")
+    }
+
+    /// Shows the number for a request and polls every 2 s until a device answers or it expires.
+    private func waitForApproval(_ request: PasswordlessSignIn.Request) {
         let flow = passwordless
-        let request = try await flow.requestAccess(identifier: identifier, window: window, acknowledgement: acknowledgement)
         deviceLogin = request
         deviceLoginTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -185,9 +241,9 @@ final class AppModel {
         deviceLogin = nil
     }
 
-    /// Starts recovering with contacts. The wait survives quitting the app.
-    func startRecovery(identifier: String, window: SessionWindow, acknowledgement: String) async throws {
-        let pending = try await passwordless.startRecovery(identifier: identifier, window: window, acknowledgement: acknowledgement)
+    /// Starts recovering with contacts, for the account Origin says is yours. The wait survives quitting the app.
+    func startRecovery(accessToken: String, window: SessionWindow, acknowledgement: String) async throws {
+        let pending = try await passwordless.startRecovery(accessToken: accessToken, window: window, acknowledgement: acknowledgement)
         RecoveryKeychain.save(pending)
         resume(pending)
     }
@@ -254,6 +310,7 @@ final class AppModel {
     func windowEnded(message: String = "This iPhone's sign-in window ended, so it signed out and removed its synced data. Sign in again to continue.") {
         let sync = sync
         Task { await sync?.signOut() }
+        Task { await originApprovals.forget() }
         vault.clear()
         store.update { state in
             for clip in state.clips { MobileStore.deleteFiles(of: clip) }
@@ -316,6 +373,7 @@ final class AppModel {
         try? await sync?.removePushToken()
         registeredPush = nil
         await sync?.signOut()
+        await originApprovals.forget()
         wipeAccountData()
         SessionKeychain.clear()
         security.reset()
@@ -511,6 +569,7 @@ final class AppModel {
     /// In front (also at launch): sync now and stay in step (LiveSync) until the app leaves.
     func becameActive() {
         Task { await authLock.becameActive() }
+        originApprovals.setAwake(true)
         codes.reload()
         store.reload()
         endIfOver()
@@ -528,6 +587,7 @@ final class AppModel {
 
     func resignedActive() {
         authLock.enteredBackground()
+        originApprovals.setAwake(false)
         isActive = false
         liveTask?.cancel()
         liveTask = nil
@@ -751,7 +811,7 @@ final class AppModel {
 
     // MARK: Upload state
 
-    var canSend: Bool { isSignedIn && !needsPassword }
+    var canSend: Bool { isSignedIn && !needsSignIn }
 
     func uploadState(of clip: MobileClip) -> UploadState {
         UploadState.of(waiting: clip.needsPush, refusal: clip.spaceId == personalSpaceId ? clip.pushError : nil,

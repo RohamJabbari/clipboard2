@@ -53,6 +53,9 @@ final class AppEnvironment {
 
     @ObservationIgnored private(set) lazy var panel = QuickPanelController(env: self)
     @ObservationIgnored private let permissionsWindow = PermissionsWindowController()
+    /// Approving Origin sign-ins on other devices (docs/features/origin-identity.md).
+    let originApprovals = OriginApprovals.shared
+    @ObservationIgnored private var originApprovalWindow: OriginApprovalWindowController?
 
     @ObservationIgnored private var maintenanceTimer: Timer?
     @ObservationIgnored private lazy var serviceProvider = ServiceProvider(env: self)
@@ -184,6 +187,8 @@ final class AppEnvironment {
         sync.onSessionChange = { [weak self] active in
             self?.setSendToGroupShortcut(active: active)
             self?.syncLiveness.setSignedIn(active)
+            // Signing out of Clipboard2 ends its Origin sign-in too.
+            if !active { Task { await self?.originApprovals.forget() } }
         }
         syncLiveness.start()
         sync.onItemSentHere = { device in HUD.show("Sent from \(device)", symbol: "arrow.down.circle.fill") }
@@ -196,6 +201,10 @@ final class AppEnvironment {
             return self.panel.model.arrivalPlaceShown
         }
         Task { await notifications.refreshPermission() }
+        if !Self.isRunningTests {
+            originApprovalWindow = OriginApprovalWindowController(approvals: originApprovals, notifications: notifications)
+            originApprovals.start()
+        }
         emailCodes.onNewCode = { [weak self] code in
             guard let self else { return }
             self.notifications.deliver([NotificationDiff.codeEvent(code, detail: self.emailCodes.detail(of: code),
@@ -756,6 +765,10 @@ final class AppEnvironment {
 
     /// A notification was clicked: the panel, at what it was about.
     func open(_ target: NotificationTarget) {
+        if target == .originRequest {
+            originApprovalWindow?.open()
+            return
+        }
         panel.show { [weak self] in self?.panel.model.reveal(target) }
     }
 
