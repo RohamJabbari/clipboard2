@@ -371,8 +371,11 @@ actor FakeSyncServer {
     struct Account {
         var uid: String
         var email: String
-        /// Set on accounts from before Origin until they move; never used to sign in.
+        /// Set on accounts from before Origin until the password is retired.
         var wrappedAccountKey: Data?
+        /// The password verifier and its parameters, on accounts made with one (`legacyAccount(password:)`).
+        var authKey: Data?
+        var kdf: KDFParams?
         var publicKey: Data
         var wrappedPrivateKey: Data
         var personalSpaceId: String
@@ -651,11 +654,15 @@ actor FakeSyncServer {
 
     /// An account from before Origin, signed in with its password on one device (which holds AK).
     func legacyAccount(email: String, username: String, accountKey: Data, privateKey priv: Data, linked: Bool = false,
-                       deviceName: String = "Old Mac") throws -> RemoteSession {
+                       password: String? = nil, deviceName: String = "Old Mac") throws -> RemoteSession {
         let uid = SyncCrypto.newID()
+        let kdf = KDFParams(salt: SyncCrypto.randomBytes(16), iterations: SyncConfig.kdfIterations)
+        let keys = try password.map { try SyncCrypto.passwordKeys(password: $0, salt: kdf.salt, iterations: kdf.iterations) }
+        let wrapped = try keys.map { try SyncCrypto.seal(accountKey, key: $0.wrapKey, aad: SyncCrypto.AAD.accountKey(uid: uid)) }
         let pub = try SyncCrypto.publicKey(of: priv)
         let personalId = SyncCrypto.newID()
-        let account = Account(uid: uid, email: email, wrappedAccountKey: Data(repeating: 7, count: 60), publicKey: pub,
+        let account = Account(uid: uid, email: email, wrappedAccountKey: wrapped ?? Data(repeating: 7, count: 60),
+                              authKey: keys?.authKey, kdf: keys == nil ? nil : kdf, publicKey: pub,
                               wrappedPrivateKey: try SyncCrypto.seal(priv, key: accountKey, aad: SyncCrypto.AAD.privateKey(uid: uid)),
                               personalSpaceId: personalId, username: username, originSub: linked ? email : nil)
         accounts[email] = account
@@ -685,6 +692,10 @@ actor FakeSyncServer {
         return RemoteSession(token: token, expiresAt: nil, account: account.remote)
     }
 
+    /// Usernames at Origin, by account; linking takes them.
+    var originNames: [String: String] = [:]
+    func setOriginName(_ sub: String, _ name: String) { originNames[sub] = name }
+
     func originSignIn(_ body: OriginSignInRequest) throws -> OriginSignInReply {
         let sub = try originAccount(body.accessToken)
         guard let account = accounts.values.first(where: { $0.originSub == sub }) else {
@@ -708,18 +719,37 @@ actor FakeSyncServer {
         return OriginSignInReply(status: "pending", requestId: id, secret: secret, expiresAt: Date.now.addingTimeInterval(300).syncMillis)
     }
 
-    func linkOrigin(uid: String, token: String, accessToken: String, devicePublicKey: Data?) throws -> OriginLink {
+    /// Only for an account with a password; anyone else gets parameters that lead nowhere.
+    func prelogin(email: String) -> KDFParams {
+        accounts[email]?.kdf ?? KDFParams(salt: Data(repeating: 1, count: 16), iterations: SyncConfig.kdfIterations)
+    }
+
+    func login(email: String, authKey: Data, deviceName: String?) throws -> RemoteSession {
+        guard let account = accounts[email], account.wrappedAccountKey != nil, account.authKey == authKey else {
+            throw SyncAPIError.server(status: 401, code: "invalid_credentials", message: "", retryAfter: nil)
+        }
+        return RemoteSession(token: issueToken(for: account.uid, deviceName: deviceName), expiresAt: nil, account: account.remote)
+    }
+
+    func linkOrigin(uid: String, token: String, accessToken: String, devicePublicKey: Data?, replaceUid: String?) throws -> OriginLink {
         let sub = try originAccount(accessToken)
         var account = try account(uid: uid)
-        guard account.originSub == nil || account.originSub == sub,
-              !accounts.values.contains(where: { $0.uid != uid && $0.originSub == sub }) else {
+        guard account.originSub == nil || account.originSub == sub else {
             throw SyncAPIError.server(status: 409, code: "origin_conflict", message: "", retryAfter: nil)
+        }
+        if let other = accounts.values.first(where: { $0.uid != uid && $0.originSub == sub }) {
+            guard other.uid == replaceUid else {
+                throw OriginOtherAccountError(other: OriginOtherAccount(uid: other.uid, username: other.username, items: 0, groups: 0))
+            }
+            accounts[other.email]?.originSub = nil
         }
         if tokens[token]?.isDevice != true {
             guard devicePublicKey != nil else { throw SyncAPIError.server(status: 400, code: "invalid", message: "", retryAfter: nil) }
             tokens[token]?.isDevice = true
-            account.wrappedAccountKey = nil   // the password is retired
         }
+        // The password is retired once nobody is signed in with it.
+        if !tokens.values.contains(where: { $0.uid == uid && $0.isDevice != true }) { account.wrappedAccountKey = nil }
+        if let name = originNames[sub] { account.username = name }
         account.originSub = sub
         accounts[account.email] = account
         let session = try sessions(token: token).first { $0.current }!
@@ -1252,8 +1282,13 @@ nonisolated struct FakeClient: SyncService {
     func logout() async throws { await server.logout(token: try await token()) }
     func passwordlessSignup(_ body: PasswordlessSignupRequest) async throws -> RemoteSession { try await server.passwordlessSignup(body) }
     func originSignIn(_ body: OriginSignInRequest) async throws -> OriginSignInReply { try await server.originSignIn(body) }
-    func linkOrigin(accessToken: String, devicePublicKey: Data?) async throws -> OriginLink {
-        try await server.linkOrigin(uid: try await caller(), token: try await token(), accessToken: accessToken, devicePublicKey: devicePublicKey)
+    func linkOrigin(accessToken: String, devicePublicKey: Data?, replaceUid: String?) async throws -> OriginLink {
+        try await server.linkOrigin(uid: try await caller(), token: try await token(), accessToken: accessToken,
+                                    devicePublicKey: devicePublicKey, replaceUid: replaceUid)
+    }
+    func prelogin(email: String) async throws -> KDFParams { await server.prelogin(email: email) }
+    func login(email: String, authKey: Data, deviceName: String?) async throws -> RemoteSession {
+        try await server.login(email: email, authKey: authKey, deviceName: deviceName)
     }
     func pollDeviceLogin(id: String, secret: String) async throws -> DeviceLoginPoll { try await server.pollDeviceLogin(id: id, secret: secret) }
     func deviceRequests() async throws -> [PendingDeviceRequest] { await server.pendingDeviceRequests(uid: try await caller()) }
@@ -2160,6 +2195,59 @@ struct SyncAccountTests {
         try await mac2.account.signIn(email: "a@b.at", approvedBy: old.account)
         await mac2.settle()
         #expect(mac2.store.allItems().map(\.text) == ["before Origin"])
+    }
+
+    @Test func aSignedOutMacLinksWithTheOldPassword() async throws {
+        let server = FakeSyncServer()
+        let ak = SyncCrypto.randomBytes(32)
+        _ = try await server.legacyAccount(email: "a@b.at", username: "usera", accountKey: ak, privateKey: SyncCrypto.newPrivateKey(), password: "old pass")
+        await server.setOriginName("me@origin.at", "roham")
+        let mac = try AccountHarness(server)
+
+        // Origin finds no Clipboard2 account; the old one's password proves it and brings its key.
+        await mac.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("me@origin.at")), window: .day)
+        #expect(mac.account.originSignup != nil)
+        await mac.account.signInToLink(email: "a@b.at", password: "wrong")
+        #expect(mac.account.errorMessage == PasswordSignInError.wrongPassword.errorDescription)
+        #expect(mac.account.state == .signedOut && mac.account.originSignup != nil)
+
+        await mac.account.signInToLink(email: " A@b.at ", password: "old pass")
+        #expect(mac.account.isSignedIn && mac.account.isPasswordlessDevice)
+        #expect(mac.account.originSignup == nil && mac.account.originLinked == true)
+        #expect(mac.credentials.saved?.accountKey == ak)
+        // Origin's name wins; the first Mac still uses the password, so it isn't retired yet.
+        #expect(mac.account.username == "roham" && mac.credentials.saved?.username == "roham")
+        #expect(await server.accounts["a@b.at"]?.originSub == "me@origin.at")
+        #expect(mac.account.accountHasPassword == true)
+    }
+
+    @Test func linkingAsksWhichAccountToKeep() async throws {
+        let server = FakeSyncServer()
+        let fresh = try AccountHarness(server)
+        await fresh.account.signUp(email: "me@origin.at", username: "freshone")
+        let old = try await legacyMac(server, email: "a@b.at", username: "usera")
+        let ended = Flag()
+        let grant = OriginGrant(accessToken: FakeSyncServer.originToken("me@origin.at"), end: { await ended.set() })
+
+        #expect(await old.account.linkOrigin(grant) == false)
+        #expect(old.account.originConflict?.other.username == "freshone")
+        #expect(await !ended.isSet && old.account.originLinked != true)
+        await old.account.resolveOriginConflict(keepThis: false)
+        #expect(await ended.isSet && old.account.originConflict == nil && old.account.originLinked != true)
+
+        #expect(await old.account.linkOrigin(grant) == false)
+        await old.account.resolveOriginConflict(keepThis: true)
+        #expect(old.account.originLinked == true && old.account.isPasswordlessDevice)
+        #expect(await server.accounts["me@origin.at"]?.originSub == nil)
+        #expect(await server.accounts["a@b.at"]?.originSub == "me@origin.at")
+    }
+
+    @Test func theOtherAccountComesWithTheConflict() async throws {
+        let body = #"{"error":"origin_other_account","message":"x","other":{"uid":"u2","username":"two","items":3,"groups":1,"lastUsedAt":5}}"#
+        let api = SyncAPI(base: URL(string: "https://api.example")!, transport: StubTransport(status: 409, body: body)) { "T" }
+        await #expect(throws: OriginOtherAccountError(other: .init(uid: "u2", username: "two", items: 3, groups: 1, lastUsedAt: 5))) {
+            _ = try await api.linkOrigin(accessToken: "t", devicePublicKey: nil, replaceUid: nil)
+        }
     }
 
     @Test func anEndedPasswordSessionComesBackWithOriginAndNoOtherDevice() async throws {

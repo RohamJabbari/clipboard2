@@ -764,9 +764,9 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.authKey) {
       if (!(await checkAuthKey(pool, { uid }, body.authKey))) throw new ApiError(401, "invalid_credentials", "Wrong password");
     } else {
-      // Passwordless: a device session confirms with the username, typed. Password accounts always need the password.
+      // Passwordless or linked to Origin: a device session confirms with the username, typed. Other accounts need the password.
       const { rows } = await pool.query<{ username: string | null; has_password: boolean }>(
-        "SELECT username, auth_hash IS NOT NULL AS has_password FROM users WHERE uid = $1",
+        "SELECT username, auth_hash IS NOT NULL AND identity_sub IS NULL AS has_password FROM users WHERE uid = $1",
         [uid],
       );
       const user = rows[0];

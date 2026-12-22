@@ -39,3 +39,8 @@ func legacyMac(_ server: FakeSyncServer, email: String, username: String, linked
     mac.account.start()
     return mac
 }
+
+actor Flag {
+    private(set) var isSet = false
+    func set() { isSet = true }
+}

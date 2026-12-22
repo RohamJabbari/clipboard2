@@ -7,12 +7,12 @@ encrypted on the device; the server stores ciphertext plus the metadata listed u
 must pass every vector.
 
 Accounts live in `clipboard2-db` itself. **People sign in with Origin** (Origin Identity, OAuth 2.1):
-Origin says who someone is, and a device they already use unlocks the data. There are no passwords:
+Origin says who someone is, and a device they already use unlocks the data. New accounts have no password:
 a new device gets the account key only from a device that approves it (number matching) or from
 recovery contacts. See [Sign in with Origin](#sign-in-with-origin),
 [`docs/features/origin-identity.md`](../features/origin-identity.md) and
-[`docs/features/passwordless.md`](../features/passwordless.md). Accounts from before Origin had a
-password; their signed-in devices move them to Origin without it, and the password is retired.
+[`docs/features/passwordless.md`](../features/passwordless.md). Accounts from before Origin
+keep their password until they are linked to an Origin account.
 
 ## Conventions
 
@@ -204,7 +204,7 @@ websites, an icon, notes and documents. Mac 1.13+ only; Windows doesn't show the
 ## API
 
 - Bodies are JSON.
-- Every route except `/v1/auth/origin`, `/v1/auth/passwordless/signup`, the new device's side of
+- Every route except `/v1/auth/origin`, `/v1/auth/prelogin`, `/v1/auth/signup`, `/v1/auth/login`, `/v1/auth/passwordless/signup`, the new device's side of
   device requests and recoveries (`/v1/auth/device-requests/:id/…`, `/v1/auth/recovery…`) and opening
   a share link needs `Authorization: Bearer <session token>`.
 
@@ -213,7 +213,7 @@ websites, an icon, notes and documents. Mac 1.13+ only; Windows doesn't show the
 | Code | Status |
 |---|---|
 | `unauthenticated` | 401: missing, unknown, revoked or expired session |
-| `origin_required` | 410: a route from password accounts (prelogin, signup, login, password change, switching with the password, device requests by email or username, sign-up with an email or Google): update the app and sign in with Origin |
+| `origin_other_account` | 409: linking an Origin account that already opens another Clipboard2 account; `other` says which |
 | `forbidden` | 403 |
 | `send_not_allowed` | 403: the caller lacks [Send](#member-access) in this group |
 | `invite_required` | 403: sign-up without `signupCode` or `groupInviteId` |
@@ -242,11 +242,14 @@ websites, an icon, notes and documents. Mac 1.13+ only; Windows doesn't show the
 | Request | Response |
 |---|---|
 | `POST /v1/auth/origin` | See [Sign in with Origin](#sign-in-with-origin). |
-| `POST /v1/auth/prelogin`, `POST /v1/auth/signup`, `POST /v1/auth/login`, `PUT /v1/account/password` | `410 origin_required` (password accounts are gone). |
+| `POST /v1/auth/prelogin` `{email}` | `{kdf: {alg: "pbkdf2-sha256", salt, iterations}}`. Unknown emails get a deterministic fake salt (`HMAC-SHA256(serverKey, email)[0..16]`, 600 000 iterations), so this can't be used to find accounts. |
+| `POST /v1/auth/signup` `{email, authKey, kdf: {salt, iterations}, uid, wrappedAccountKey, publicKey, wrappedPrivateKey, personalSpace: {id, wrappedKey}, deviceName?, username?, signupCode?, groupInviteId?}` | `201 Session`; `403 invite_required` without either invite, `403 invite_invalid` if it's unknown, used or expired; `409 conflict` if the email is taken, `409 username_taken` if the username is |
+| `POST /v1/auth/login` `{email, authKey, deviceName?, platform?}` | `200 Session`; `401 invalid_credentials` (also for accounts without a password) |
+| `PUT /v1/account/password` `{authKey, newAuthKey, kdf: {salt, iterations}, wrappedAccountKey}` | `204`. Checks the current `authKey`, replaces the password verifier and `wrappedAK` (AK itself doesn't change), and revokes every other session. |
 | `POST /v1/auth/logout` | `204`, revokes the calling session |
 | `GET /v1/account` | `Account` |
 | `PUT /v1/account/username` `{username}` | `200 {username}`; `409 username_taken` |
-| `DELETE /v1/account` `{confirm: "<username>"}`, from a device session (`410 origin_required` from a password session: move it to Origin first) | `204`. Deletes sessions, sign-up codes, the personal space, owned groups (items, blobs, invites), memberships, and every [direct space](#contacts) they are in or were asked into (pending requests both ways), for both people. Every live item the user wrote in other people's groups becomes a `user` tombstone (its `updatedAt` raised to the deletion time, `authorUid` then `null`), and their blobs there are deleted. |
+| `DELETE /v1/account` `{authKey}` (password accounts) or `{confirm: "<username>"}` (from a device session of a passwordless or linked account) | `204`. Deletes sessions, sign-up codes, the personal space, owned groups (items, blobs, invites), memberships, and every [direct space](#contacts) they are in or were asked into (pending requests both ways), for both people. Every live item the user wrote in other people's groups becomes a `user` tombstone (its `updatedAt` raised to the deletion time, `authorUid` then `null`), and their blobs there are deleted. |
 | `GET /v1/sessions` | `{sessions: [DeviceSession]}`, the caller's unexpired sessions, most recently used first. `id` is a UUID; `current` marks the calling session. |
 | `PATCH /v1/sessions/:id` `{windowMs, acknowledgement?}` | `200 DeviceSession`. Device sessions only (`400 invalid` otherwise). The new expiry is now + `windowMs`, or indefinitely (`windowMs: null`, needs the [acknowledgement](#session-windows)). Another device may only shorten it (`403 forbidden`). |
 | `DELETE /v1/sessions/:id` | `204`, signs that device out (it may be the calling session); `404` if it isn't one of the caller's |
@@ -267,10 +270,11 @@ they move (clients use none of them). `originLinked`: the account belongs to an 
 `emailReleased`: a verified account took this account's unverified address; it should change its email.
 
 - **Tokens:** 32 random bytes as base64url. The server stores only their SHA-256.
-- **Kinds:** every new session is a `device` session: it carries the device's P-256 key and ends hard
-  at its [window](#session-windows), never sliding. `password` sessions are left from before Origin:
+- **Kinds:** a session made with Origin (or an approval, or a recovery) is a `device` session: it carries the device's P-256 key and ends hard
+  at its [window](#session-windows), never sliding. `password` sessions come from
+  signing in with a password:
   they expire 30 days after their last use (every authenticated request slides the expiry, at most
-  once an hour) and become device sessions when their device moves to Origin.
+  once an hour) and become device sessions when their device links the account to Origin.
 - **On the device:** the token, uid, email, AK and idPriv go in the Keychain (Mac, service `<bundle id>.sync`) or Credential Manager (Windows, `Clipboard2/sync/*`), never in settings files.
 - **Session ended:** on `401 unauthenticated` a device session wipes itself (it was signed out or its window ended). A password session from before Origin keeps its keys and signs in again with Origin and `holdsAccountKey` (no other device needed).
 - **Usernames:** required for new accounts; trimmed and NFC-normalized, then 3–24 Unicode letters, digits, `_`, `.` or `-`, starting with a letter or digit (`invalid` otherwise). Stored as typed, unique case-insensitively. Accounts without one have `username: null`.
@@ -672,7 +676,7 @@ apps keep no Origin tokens: they sign the Origin sign-in out once the server has
 | Request | Response |
 |---|---|
 | `POST /v1/auth/origin` `{accessToken, device: {publicKey, name?, platform?}, windowMs, acknowledgement?, holdsAccountKey?}` | `200 {status: "no_account", username}`: no Clipboard2 account belongs to this Origin account (create one with sign-up below; `username` is Origin's, a suggestion). `201 {status: "pending", requestId, secret, expiresAt}`: a [device request](#new-devices) for the account; poll it as usual. With `holdsAccountKey`: `200 {status: "signed_in", sessionId, sealedToken, expiresAt, account}`, a device session whose token is `wrapTo(account.publicKey, token, "c2/origin-session/v1/" + sessionId, "c2/origin-session/v1/" + uid + "/" + sessionId)`, so only a device holding the account key (which opens the identity key) can use it. |
-| `POST /v1/account/origin` `{accessToken, devicePublicKey?, platform?}` | `200 {account, session}`. Links the caller's account to the Origin account. From a password session (a device signed in before Origin, which holds AK) `devicePublicKey` is required: the session becomes a device session (indefinitely) and the password is retired (`auth_*`, `kdf_*`, `wrapped_account_key` cleared). `409 origin_conflict` when either side is linked elsewhere. |
+| `POST /v1/account/origin` `{accessToken, devicePublicKey?, platform?, replaceUid?}` | `200 {account, session}`. Links the caller's account to the Origin account. The data stays; Origin's username (if valid here and free) and verified email (unless another account holds it) replace the account's own. From a password session (which holds AK) `devicePublicKey` is required: the session becomes a device session (indefinitely). The password is retired (`auth_*`, `kdf_*`, `wrapped_account_key` cleared) when no password session of the account is left. `409 origin_conflict` when this account is linked to another Origin account. `409 origin_other_account` `{other: {uid, username, items, groups, lastUsedAt}}` when the Origin account already opens another Clipboard2 account: send `replaceUid` = `other.uid` to link this one instead. The other account loses only its link; a device signed in to it can take it back the same way. |
 
 - **Which account:** `users.identity_sub` = Origin's `sub`. On the first sign-in, an operator's link
   (`link-user clipboard2 <origin username> <uid>`, returned by introspection as `app_user_id`) finds
@@ -705,7 +709,7 @@ as the server returned it. Vectors: `passwordless` in [`test-vectors.json`](test
 
 | Request | Response |
 |---|---|
-| `POST /v1/auth/passwordless/signup` `{originAccessToken, username, signupCode? \| groupInviteId?, uid, publicKey, wrappedPrivateKey, personalSpace: {id, wrappedKey}, device: {publicKey, name?, platform?}}` | `201 Session` (a device session, indefinitely). The account belongs to that Origin account and takes Origin's verified email unless another account holds it. Invite-only: `403 invite_required` without a sign-up code or group invite, `403 invite_invalid` if it's unknown, used or expired. `409 username_taken`, `409 origin_account_exists`; `401 invalid_token`; `410 origin_required` with an email or Google ID token instead. |
+| `POST /v1/auth/passwordless/signup` `{originAccessToken \| email \| googleIdToken, username, signupCode? \| groupInviteId?, uid, publicKey, wrappedPrivateKey, personalSpace: {id, wrappedKey}, device: {publicKey, name?, platform?}}` | `201 Session` (a device session, indefinitely). With `originAccessToken` (what the apps send) the account belongs to that Origin account and takes Origin's verified email unless another account holds it. Invite-only: `403 invite_required` without a sign-up code or group invite, `403 invite_invalid` if it's unknown, used or expired. `409 username_taken`, `409 conflict` (email), `409 origin_account_exists`; `401 invalid_token`. |
 
 ### Emails
 
@@ -727,13 +731,14 @@ as the server returned it. Vectors: `passwordless` in [`test-vectors.json`](test
 
 | Request | Response |
 |---|---|
-| `POST /v1/auth/origin` | Makes the request (5 minutes) once Origin said whose account it is; see [Sign in with Origin](#sign-in-with-origin). `429 rate_limited` over a limit, or while the account is paused or the source blocked. (`POST /v1/auth/device-requests` by email or username: `410 origin_required`.) |
+| `POST /v1/auth/origin` | Makes the request (5 minutes) once Origin said whose account it is; see [Sign in with Origin](#sign-in-with-origin). `429 rate_limited` over a limit, or while the account is paused or the source blocked. |
+| `POST /v1/auth/device-requests` `{identifier, device: {publicKey, name?, platform?}, windowMs, acknowledgement?}` | `201 {requestId, secret, expiresAt}` (5 minutes). `identifier` is an email (has `@`) or a username. Unknown identifiers get the same answer. `429 rate_limited` over a limit, or while the account is paused or the source blocked. |
 | `POST /v1/auth/device-requests/:id/poll` `{secret}` | `{status: "pending" \| "expired" \| "denied" \| "mismatch" \| "cancelled" \| "completed"}`, or once approved (only the first time): `{status: "approved", token, expiresAt, account: Account, wrappedAccountKey}`. 40/min per request. |
 | `POST /v1/auth/device-requests/:id/cancel` `{secret}` | `204` |
 | `GET /v1/device-requests` | `{requests: [{id, deviceName, platform, country, city, newCountry, windowMs, viaOrigin, devicePublicKey, createdAt, expiresAt}]}`, the account's pending requests (`viaOrigin`: Origin vouched for who asked). |
 | `POST /v1/device-requests/:id/approve` `{number, wrappedAccountKey}` | `200 {}`. A wrong `number` closes the request (`409 number_mismatch`); send it without `wrappedAccountKey` when the client already saw the mismatch. `409 request_closed` when answered or expired. |
 | `POST /v1/device-requests/:id/deny` `{block?}` | `204`. `block: true` ("This wasn't me") blocks that IP and device key for the account for 30 days and pauses its requests for 1 hour. |
-| `POST /v1/account/passwordless` | `410 origin_required`; `POST /v1/account/origin` moves a password session without the password. |
+| `POST /v1/account/passwordless` `{authKey, devicePublicKey, platform?, retirePassword?}` | `200 {account, session}`. The calling session becomes a device session, indefinitely. `retirePassword` removes the password (`409 password_devices` while other password sessions exist). |
 
 - **Approvers** check the number themselves: they derive it from `devicePublicKey`, show it among two
   random decoys (10–99, distinct), enable the buttons after 3 s, and wrap `AK` only for the right pick.
@@ -762,7 +767,7 @@ as the server returned it. Vectors: `passwordless` in [`test-vectors.json`](test
 | `GET /v1/recovery/invitations` | `{invitations: [{setupId, uid, name, accepted, createdAt}]}`, setups that name the caller |
 | `POST /v1/recovery/invitations/:setupId/accept` | `204` |
 | `DELETE /v1/recovery/invitations/:setupId` | `204`, declines or steps down; that setup becomes `broken` |
-| `POST /v1/auth/recovery` `{originAccessToken, method, device, windowMs, acknowledgement?}` | `201 {recoveryId, secret, releaseAt, expiresAt}`; `releaseAt` is 72 h ahead. Origin says whose account it is (`404 no_account` when none); a setup that can't recover (none of that method, broken) gets a request that never completes. |
+| `POST /v1/auth/recovery` `{originAccessToken \| identifier, method, device, windowMs, acknowledgement?}` | `201 {recoveryId, secret, releaseAt, expiresAt}`; `releaseAt` is 72 h ahead. Origin says whose account it is (`404 no_account` when none); a setup that can't recover (none of that method, broken) gets a request that never completes. |
 | `POST /v1/auth/recovery/:id/poll` `{secret}` | `{status: "waiting", releaseAt, approvals, needed}`, a closed status as for device requests, or once every contact approved and `releaseAt` passed: `{status: "ready", token, expiresAt, account, method, setupId, shares: [{uid, wrappedShare}], escrowShare, wrappedSecret}` |
 | `POST /v1/auth/recovery/:id/cancel` `{secret}` | `204` |
 | `GET /v1/recovery/requests` | `{requests: [{id, uid, name, setupId, deviceName, platform, country, city, devicePublicKey, wrappedShare, createdAt, releaseAt, expiresAt}]}`, recoveries the caller is asked to approve; `wrappedShare` is the caller's own share |

@@ -93,7 +93,7 @@ final class AppModel {
     }
 
     var isSignedIn: Bool { session != nil }
-    /// A session from before Origin ended; the keys are still here, so Continue with Origin brings it back.
+    /// A session from before Origin ended; the keys are still here, so Sign in with Origin brings it back.
     var needsSignIn: Bool { session?.expired == true }
     /// Where new clips go: the personal space, or (signed out) a local-only placeholder that's
     /// moved into the personal space at sign-in.
@@ -137,6 +137,8 @@ final class AppModel {
 
     /// An Origin sign-in found no Clipboard2 account: the person creates one here.
     private(set) var originSignup: OriginSignup?
+    /// The Origin account to link already opens another Clipboard2 account: the person picks one.
+    private(set) var originConflict: OriginLinkConflict?
 
     /// Origin said who this is: a session that ended comes straight back (its keys are here); else
     /// the account's signed-in devices are asked, or a new account is offered. The grant is kept
@@ -179,12 +181,40 @@ final class AppModel {
         Task { await signup.grant.end() }
     }
 
-    /// A session from before Origin moves without its password: this iPhone holds the account key.
-    func moveToOrigin(_ grant: OriginGrant) async throws {
+    /// Signs in to an account from before Origin with its password. After an Origin sign-in that
+    /// found no account, it is linked to that one right away; else Settings offers the link.
+    func signInToLink(email: String, password: String) async throws {
+        let fresh = try await passwordless.signInWithPassword(email: email, password: password)
+        let signup = originSignup
+        originSignup = nil
+        finishSignIn(fresh)
+        if let signup { try await linkToOrigin(signup.grant) }
+    }
+
+    /// The person's answer to `originConflict`: `keepThis` gives this iPhone's account the other
+    /// one's place at Origin; otherwise nothing changes. The other account loses only its link.
+    func resolveOriginConflict(keepThis: Bool) async throws {
+        guard let conflict = originConflict else { return }
+        originConflict = nil
+        if keepThis {
+            try await linkToOrigin(conflict.grant, replacing: conflict.other.uid)
+        } else {
+            await conflict.grant.end()
+        }
+    }
+
+    /// Links this account to an Origin account, without a password: this iPhone holds the account key.
+    func linkToOrigin(_ grant: OriginGrant, replacing replaceUid: String? = nil) async throws {
+        originConflict = nil
         guard let current = session, let sync else { return await grant.end() }
         let moved: MobileSession
         do {
-            moved = try await PasswordlessSignIn(api: sync.api, deviceName: UIDevice.current.name).moveToOrigin(current, accessToken: grant.accessToken)
+            moved = try await PasswordlessSignIn(api: sync.api, deviceName: UIDevice.current.name)
+                .linkToOrigin(current, accessToken: grant.accessToken, replaceUid: replaceUid)
+        } catch let error as OriginOtherAccountError {
+            // The grant waits for the answer.
+            originConflict = OriginLinkConflict(grant: grant, other: error.other)
+            return
         } catch {
             await grant.end()
             throw error
@@ -192,7 +222,7 @@ final class AppModel {
         await grant.keep()
         SessionKeychain.save(moved)
         adopt(moved)
-        show("This iPhone signs in with Origin now")
+        show("Linked to Origin")
     }
 
     /// Shows the number for a request and polls every 2 s until a device answers or it expires.
@@ -374,6 +404,8 @@ final class AppModel {
         registeredPush = nil
         await sync?.signOut()
         await originApprovals.forget()
+        if let grant = originConflict?.grant { await grant.end() }
+        originConflict = nil
         wipeAccountData()
         SessionKeychain.clear()
         security.reset()

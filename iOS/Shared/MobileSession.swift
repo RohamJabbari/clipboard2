@@ -13,7 +13,7 @@ nonisolated struct MobileSession: Codable, Equatable, Sendable {
     /// Space id → SHA-256 of the space key first seen for it. A server that later hands out a
     /// different key for the same space is refused (docs/sync/HARDENING-2026-10.md).
     var spaceKeyPins: [String: String] = [:]
-    /// The server ended a session from before Origin (401): Continue with Origin before syncing.
+    /// The server ended a session from before Origin (401): Sign in with Origin before syncing.
     var expired = false
     /// This device's own P-256 key; nil only on a password session from before Origin.
     var deviceKey: Data? = nil

@@ -77,15 +77,25 @@ nonisolated struct PasswordlessSignIn: Sendable {
         return try MobileSession.make(remote, accountKey: new.accountKey, deviceKey: new.devicePrivateKey)
     }
 
-    /// Moves a session from before Origin: this iPhone holds the account key, so no password is
-    /// needed. Its session becomes a device session and the password is retired.
-    func moveToOrigin(_ session: MobileSession, accessToken: String) async throws -> MobileSession {
+    /// Signs in to an account from before Origin with its password, so it can be linked.
+    func signInWithPassword(email: String, password: String) async throws -> MobileSession {
+        let (remote, ak) = try await PasswordSignIn.run(api: api, email: email, password: password, deviceName: deviceName)
+        return try MobileSession.make(remote, accountKey: ak)
+    }
+
+    /// Links a session's account to Origin: this iPhone holds the account key, so no password is
+    /// needed, and a password session becomes a device session. The account's data stays; its
+    /// username and email come from Origin. `replaceUid`: the account to keep this one instead of.
+    func linkToOrigin(_ session: MobileSession, accessToken: String, replaceUid: String? = nil) async throws -> MobileSession {
         let key = session.deviceKey ?? SyncCrypto.newPrivateKey()
         let link = try await api.linkOrigin(accessToken: accessToken,
-                                            devicePublicKey: session.isDeviceSession ? nil : try SyncCrypto.publicKey(of: key))
+                                            devicePublicKey: session.isDeviceSession ? nil : try SyncCrypto.publicKey(of: key),
+                                            replaceUid: replaceUid)
         var moved = session
         moved.deviceKey = key
         moved.expiresAt = link.session.expiresAt.map(Date.init(syncMillis:))
+        moved.email = link.account.email
+        moved.username = link.account.username
         return moved
     }
 

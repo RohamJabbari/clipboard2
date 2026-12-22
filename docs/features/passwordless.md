@@ -1,9 +1,9 @@
 # Passwordless accounts (1.13)
 
 Server, Mac and iOS (docs/features/ios.md → Passwordless; recovery setup is Mac only). Since Sign in
-with Origin ([`origin-identity.md`](origin-identity.md)) every account is passwordless: **Origin says
+with Origin ([`origin-identity.md`](origin-identity.md)) every new account is passwordless: **Origin says
 who someone is**, and this design decides how a device gets the account key. Where this file says
-"email or username", Origin's sign-in now names the account. Windows can't sign in yet (see
+"email or username", Origin's sign-in now names the account. Windows keeps using passwords (see
 `origin-identity.md` → Windows). Wire details live in
 [`docs/sync/PROTOCOL.md`](../sync/PROTOCOL.md) → *Passwordless*; this file is the design and the
 reasoning behind it.
@@ -40,7 +40,7 @@ reasoning behind it.
 | Changing a window | Any device can shorten any device's window. Only the device itself can lengthen its own (indefinitely again needs the phrase). |
 | Recovery | Optional, chosen in onboarding or Settings: **1 contact** (`AK = s₁ ⊕ s_server`), **2 contacts** (`AK = s₁ ⊕ s₂ ⊕ s_server`), or **recovery code by email** (behind the same off flag). Waiting period **72 h** from the start of a recovery, during which every device of the account sees it and can cancel. |
 | No recovery, one device | Settings shows a persistent inline warning. |
-| Password accounts | Gone with Sign in with Origin. A device still signed in with a password moves with **Continue with Origin**, without the password; the password is retired (see `origin-identity.md`). |
+| Password accounts | Keep working until they are linked to Origin (see `origin-identity.md`). |
 | UI | Inline only: no sheets, alerts or confirmation dialogs in any new flow. |
 
 ## Cryptography
@@ -155,10 +155,8 @@ the waiting period, and that we will never ask for that code. Off until mail sen
 warning ("If you lose this Mac, your synced data is gone.").
 
 ### Accounts from before Origin
-Password login, prelogin, password change and `POST /v1/account/passwordless` answer
-`410 origin_required`. A device still signed in with a password moves with Continue with Origin
-(`POST /v1/account/origin` with its new device key, no password), which retires the password.
-Details: `origin-identity.md` → Moving accounts from before Origin.
+Password login, prelogin and password change work until the account is linked to Origin and its last
+password device has followed. See `origin-identity.md` → Linking an account from before Origin.
 
 ### Deleting a passwordless account
 `DELETE /v1/account {"confirm": "<username>"}` from a device session. Settings asks for the username

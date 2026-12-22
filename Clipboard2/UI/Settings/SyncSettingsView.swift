@@ -31,7 +31,9 @@ struct SyncSettingsView: View {
             case .needsSignIn(let email):
                 ContinueWithOriginSection(sync: sync, email: email)
             case .signedIn(let email):
-                if sync.originLinked != true || !sync.isPasswordlessDevice {
+                if let conflict = sync.originConflict {
+                    OriginConflictSection(sync: sync, conflict: conflict)
+                } else if sync.originLinked != true || !sync.isPasswordlessDevice {
                     MoveToOriginSection(sync: sync)
                 }
                 SecurityAlertsSection(sync: sync)
@@ -77,15 +79,21 @@ private struct SyncMessages: View {
 private struct SyncSignInSection: View {
     let sync: SyncAccount
     @State private var recovering = false
+    @State private var withPassword = false
 
     var body: some View {
         Section {
-            if recovering {
+            if withPassword {
+                PasswordLinkRows(sync: sync)
+            } else if recovering {
                 OriginRecoveryRows(sync: sync)
             } else {
                 OriginSignInRows(sync: sync)
             }
-            Toggle("I have no signed-in device left (recover with contacts)", isOn: $recovering)
+            if !withPassword {
+                Toggle("I have no signed-in device left (recover with contacts)", isOn: $recovering)
+            }
+            Toggle("I have a Clipboard2 password from before Origin", isOn: $withPassword)
         } header: {
             Text("Sync")
         } footer: {
@@ -97,6 +105,7 @@ private struct SyncSignInSection: View {
             }
         }
         .onChange(of: recovering) { sync.clearMessages() }
+        .onChange(of: withPassword) { sync.clearMessages() }
     }
 }
 
@@ -154,17 +163,23 @@ private struct UsernameRow: View {
 
 // MARK: - Session ended
 
-/// A password session from before Origin ended. This Mac still holds the keys, so Continue with
-/// Origin signs it back in without another device.
+/// A password session from before Origin ended. This Mac still holds the keys, so a linked account
+/// comes back with Origin and no other device; one not linked yet needs its password once more.
 private struct ContinueWithOriginSection: View {
     let sync: SyncAccount
     let email: String
 
     var body: some View {
         Section {
-            Text("Your sync session for **\(email)** ended. Clipboard2 now signs in with Origin; this Mac still has your keys, so no other device is needed.")
-                .fixedSize(horizontal: false, vertical: true)
-            OriginSignInRows(sync: sync)
+            if sync.originSignup != nil {
+                Text("**\(email)** isn't linked to your Origin account yet. Enter its Clipboard2 password once to link them.")
+                    .fixedSize(horizontal: false, vertical: true)
+                PasswordLinkRows(sync: sync, email: email, onCancel: { sync.cancelOriginSignup() })
+            } else {
+                Text("Your sync session for **\(email)** ended. Sign in with Origin to continue; this Mac still has your keys, so no other device is needed.")
+                    .fixedSize(horizontal: false, vertical: true)
+                OriginSignInRows(sync: sync)
+            }
             HStack {
                 Spacer()
                 Button("Sign Out") { sync.signOut() }

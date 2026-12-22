@@ -218,6 +218,9 @@ struct SignInView: View {
     @State private var error: String?
     @State private var inviteCode = ""
     @State private var username = ""
+    @State private var withPassword = false
+    @State private var email = ""
+    @State private var password = ""
 
     var body: some View {
         NavigationStack {
@@ -227,7 +230,13 @@ struct SignInView: View {
                 } else if let recovery = model.recovery {
                     RecoveryWaitingSection(progress: recovery)
                 } else if let signup = model.originSignup {
-                    createAccount(signup)
+                    if withPassword || model.needsSignIn {
+                        passwordForm(linking: signup)
+                    } else {
+                        createAccount(signup)
+                    }
+                } else if withPassword {
+                    passwordForm(linking: nil)
                 } else {
                     welcome
                     form
@@ -303,6 +312,47 @@ struct SignInView: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             .disabled(working || !window.canStart(acknowledgement: acknowledgement))
+            Button("I have a Clipboard2 password from before Origin") { withPassword = true }
+                .frame(maxWidth: .infinity)
+                .disabled(working)
+        }
+    }
+
+    /// The email and password of an account from before Origin: proves it's yours and brings its
+    /// keys here, so it can be linked. The password itself never leaves this iPhone.
+    @ViewBuilder private func passwordForm(linking signup: OriginSignup?) -> some View {
+        Section {
+            TextField("Email", text: $email)
+                .textContentType(.username)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onAppear { if email.isEmpty { email = model.session?.email ?? "" } }
+            SecureField("Clipboard2 password", text: $password)
+                .textContentType(.password)
+        } header: {
+            Text(signup == nil ? "Sign in with your old password" : "Link your Clipboard2 account")
+        } footer: {
+            Text(signup == nil
+                 ? "Then link the account to Origin in Settings."
+                 : "Everything in that account stays. Your username and email come from Origin from then on.")
+        }
+        Section {
+            Button {
+                Task { await signInToLink() }
+            } label: {
+                if working { ProgressView().tint(.white) } else { Text(signup == nil ? "Sign In" : "Sign In and Link") }
+            }
+            .buttonStyle(.prominent)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .disabled(working || !email.contains("@") || password.isEmpty)
+            Button("Cancel", role: .cancel) {
+                withPassword = false
+                password = ""
+                model.cancelOriginSignup()
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -319,7 +369,7 @@ struct SignInView: View {
         } header: {
             Text("Create your Clipboard2 account")
         } footer: {
-            Text("Your Origin account “\(signup.username)” has no Clipboard2 account yet. This iPhone makes and holds your keys; Origin can't read your data. Already have an account from before Origin? Cancel, and on a device that's still signed in choose Continue with Origin first.")
+            Text("Your Origin account “\(signup.username)” has no Clipboard2 account yet. This iPhone makes and holds your keys; Origin can't read your data.")
         }
         Section {
             Button {
@@ -331,6 +381,8 @@ struct SignInView: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             .disabled(working || inviteCode.trimmingCharacters(in: .whitespaces).isEmpty || username.trimmingCharacters(in: .whitespaces).count < 3)
+            Button("Link the Clipboard2 account I have") { withPassword = true }
+                .frame(maxWidth: .infinity)
             Button("Cancel", role: .cancel) { model.cancelOriginSignup() }
                 .frame(maxWidth: .infinity)
         }
@@ -355,6 +407,18 @@ struct SignInView: View {
         }
     }
 
+    private func signInToLink() async {
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            try await model.signInToLink(email: email, password: password)
+        } catch {
+            self.error = error is SyncCryptoError ? "This password can't unlock your synced data." : OriginText.message(error)
+        }
+        password = ""
+    }
+
     private func create() async {
         working = true
         error = nil
@@ -367,8 +431,8 @@ struct SignInView: View {
     }
 }
 
-/// Shown while this iPhone's session dates from before Origin: Continue with Origin moves it, with
-/// no password (this iPhone holds the account key); the password is retired.
+/// Shown while this iPhone's session dates from before Origin: Link to Origin makes the two accounts
+/// one, with no password (this iPhone holds the account key).
 struct MoveToOriginSection: View {
     @Environment(AppModel.self) private var model
     @State private var working = false
@@ -376,30 +440,51 @@ struct MoveToOriginSection: View {
 
     var body: some View {
         Section {
-            Button {
-                Task { await move() }
-            } label: {
-                Label("Continue with Origin", systemImage: "person.badge.key.fill")
+            if let conflict = model.originConflict {
+                Text("Your Origin account already opens another Clipboard2 account: \(conflict.other.summary). Origin can open only one, and the two can't be joined because each is encrypted with its own keys.")
+                Button("Keep This iPhone's Account") { Task { await resolve(keepThis: true) } }
+                    .disabled(working)
+                Button("Keep the Other One", role: .cancel) { Task { await resolve(keepThis: false) } }
+                    .disabled(working)
+            } else {
+                Button {
+                    Task { await link() }
+                } label: {
+                    Label("Link to Origin", systemImage: "person.badge.key.fill")
+                }
+                .disabled(working)
             }
-            .disabled(working)
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning)
             }
         } header: {
-            Text("Move to Origin")
+            Text("Link to Origin")
         } footer: {
-            Text("Clipboard2 now signs in with Origin. Continue once: this iPhone keeps your keys, your password is retired, and your other devices sign in with Origin.")
+            Text(model.originConflict == nil
+                 ? "Makes this account and your Origin account one. Everything here stays; your username and email come from Origin. Your old password stops working once your other devices are linked too."
+                 : "The other account isn't deleted, but once its devices are signed out, nobody can open it. To bring its items along, export a backup on a Mac signed in to it first.")
         }
     }
 
-    private func move() async {
+    private func resolve(keepThis: Bool) async {
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            try await model.resolveOriginConflict(keepThis: keepThis)
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+
+    private func link() async {
         guard let anchor = OriginWebSignIn.anchor else { return }
         working = true
         error = nil
         defer { working = false }
         do {
             let grant = try await OriginWebSignIn.run(from: anchor, deviceName: UIDevice.current.name)
-            try await model.moveToOrigin(grant)
+            try await model.linkToOrigin(grant)
         } catch where OriginWebSignIn.isCancel(error) {
         } catch {
             self.error = OriginText.message(error)

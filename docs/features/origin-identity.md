@@ -3,7 +3,8 @@
 **Origin decides who you are; a device you already use unlocks the data.**
 
 Clipboard2 signs in only through Origin Identity (`https://id.originkit.net/identity`, client
-`clipboard2`). There are no Clipboard2 passwords any more. Origin answers "which account is this";
+`clipboard2`). New accounts have no password; one from before Origin keeps its password until it is
+linked. Origin answers "which account is this";
 the account key (`AK`), which opens everything synced, still never leaves a trusted device in the
 clear and never reaches the server or Origin. Wire details: [`PROTOCOL.md`](../sync/PROTOCOL.md) →
 *Sign in with Origin*; the device side builds on [`passwordless.md`](passwordless.md).
@@ -26,19 +27,28 @@ server introspects the token with its client secret and answers:
 and the 72-hour wait applies, exactly as in `passwordless.md`; Origin replaces the email or
 username that used to name the account.
 
-**Moving accounts from before Origin.** These had a password, from which the device derived the
-key that wrapped `AK`. Every device that is still signed in holds `AK`:
+**Linking an account from before Origin.** The two accounts become one: the Clipboard2 account's
+data stays, Origin's username and verified email replace its own (unless someone else here has
+them). A matching email or name never links anything: the person proves they own the Clipboard2
+account, with a signed-in device or its password.
 
-1. After the update, Settings shows **Move to Origin** (Mac: Settings → Sync; iPhone: Settings).
-2. **Continue with Origin** sends the Origin token and a new device key to `POST /v1/account/origin`
-   from the device's existing session. The session is the proof: no password is asked.
-3. The server links the Origin account (`users.identity_sub`), turns the session into a device
-   session and retires the password (verifier, KDF and password-wrapped `AK` deleted).
-4. The account's other password devices keep their sessions and move the same way. A device whose
-   session already ended keeps `AK` in its Keychain: Continue with Origin brings it back with
-   `holdsAccountKey`, no other device needed, once the account is linked.
-5. A device that is signed out has no `AK`: it signs in with Origin and is approved by a moved
-   device, or recovers with contacts. There is no other way in.
+1. **On a device that's signed in:** Settings shows **Link to Origin**. `POST /v1/account/origin`
+   sends the Origin token and, from a password session, a new device key. The session is the proof
+   (it holds `AK`), so no password is asked.
+2. **On a device that isn't:** Sign in with Origin finds no account; **Link the one I have** asks for
+   the old email and password, signs in with them, and links at once. "I have a Clipboard2 password
+   from before Origin" does the same without the Origin step first.
+3. The password session becomes a device session. The password is retired (verifier, KDF and
+   password-wrapped `AK` deleted) only when no other device is signed in with it: a Windows PC has no
+   Origin sign-in yet and must not be cut off. The account's other devices link the same way.
+4. A device whose password session ended keeps `AK` in its Keychain: Sign in with Origin brings it
+   back with `holdsAccountKey` once the account is linked; before that it needs the password once.
+
+**When the Origin account already has a Clipboard2 account** (say, one made by accident on a new
+Mac), the server answers `origin_other_account` with its username, items and groups, and the person
+picks. Origin opens one Clipboard2 account, and the server can't join two: each is encrypted with its
+own keys. Keeping this device's account unties the other one; nothing in it is deleted, and a device
+still signed in to it can take the link back. To bring items along, export a backup there and import it.
 
 An operator can link existing accounts ahead of time, so a device whose session ended finds its
 account on the first Origin sign-in (`server/scripts/identity-export.ts`, below).
@@ -51,12 +61,13 @@ account on the first Origin sign-in (`server/scripts/identity-export.ts`, below)
 |---|---|
 | Who someone is | Origin's `sub` (stable across username changes), stored as `users.identity_sub`, unique. Never the Origin username. |
 | Token check | Introspection with the client secret (`IDENTITY_CLIENT_SECRET`), never the client's word. Only a person's access token issued to Clipboard2 with write scope: API keys and read-only tokens are refused. |
-| Existing accounts | Found through `app_user_id` (an operator's `link-user`), then remembered. A link to an account tied to another Origin account is refused, not moved. |
+| Existing accounts | Linked by their owner (above), or found through `app_user_id` (an operator's `link-user`), then remembered. |
 | Origin tokens on devices | One kept, for approving Origin sign-ins (below): the sign-in of the last successful Origin step, in the Keychain (this device only), refreshed by `OriginIdentity`. A failed or cancelled step is revoked. Signing out of Clipboard2 revokes it. The Clipboard2 server never keeps an Origin token; Clipboard2's own session (opaque token, SHA-256 stored) does the rest. |
 | Email | Origin's verified email, unless another account holds it. |
 | Invites | Sign-up stays invite-only (Origin's `open` client lets anyone reach the form, not in). |
 | Unlinking | Not offered: with Origin the only way in, it would only lock the account out. |
-| Passwords | Gone. The old routes answer `410 origin_required` so old app versions say "update". |
+| Passwords | Only for accounts not linked yet, and until their last password device is linked. The Mac and iPhone make no new ones; the server still accepts password sign-up for Windows. |
+| Profile | Origin's username and verified email, taken once, on linking. |
 | Windows | See below. |
 
 ## Approving Origin sign-ins
@@ -91,19 +102,20 @@ Adds to the one in `passwordless.md`.
 ## Windows
 
 Windows only ever had password accounts and has no device key, approval or recovery code yet, so it
-can't sign in with Origin. Its password sign-in no longer works (the server answers
-`410 origin_required`). What it needs, using the shared protocol and the `passwordless` test vectors:
+can't sign in with Origin. Its password sign-in keeps working until the account's password is
+retired. What it needs, using the shared protocol and the `passwordless` test vectors:
 
 - Origin's device flow (user code and verification address; Origin's `clients.json` must set
   `device: true` for `clipboard2`), then `POST /v1/auth/origin`.
 - A P-256 device key in Credential Manager, `wrapTo`/unwrap and the number (`c2/device/v1`,
   `c2/number/v1`), polling the device request and opening `AK`.
 - Device sessions: the window, its hard end and the wipe on `401`.
-- Move to Origin for a Windows PC still signed in with a password (`POST /v1/account/origin` with
-  its new device key), and Continue with Origin with `holdsAccountKey` after its session ended.
+- Link to Origin for a Windows PC still signed in with a password (`POST /v1/account/origin` with
+  its new device key), and Sign in with Origin with `holdsAccountKey` after its session ended.
 - The UI for all of it, without the email and password forms.
 
-Until then a Windows PC still signed in with a password keeps syncing until its session ends.
+Until then a signed-in PC keeps its account's password alive; a PC that is signed out when the last
+other device is linked can't sign in again.
 
 ## Operator: linking existing accounts
 
@@ -117,4 +129,4 @@ docker exec clipboard2 node dist/scripts/identity-export.js --as <clipboard2 use
 prints, per account, `docker exec identity origin-identity-server link-user clipboard2 <origin username> <uid>`
 for those named with `--as`, and the rest commented out (a matching name at Origin proves nothing:
 confirm who it is first). `--jsonl` prints `{app_user_id, username, email}` instead. Review, then
-run the lines. Linking is optional for accounts with a signed-in device: Move to Origin links them.
+run the lines. Linking is optional for accounts with a signed-in device: Link to Origin links them.

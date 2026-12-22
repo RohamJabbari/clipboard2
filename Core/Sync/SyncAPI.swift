@@ -399,7 +399,7 @@ nonisolated enum SyncAPIError: LocalizedError, Equatable {
 // MARK: - Service
 
 /// Every server call sync makes. `SyncAPI` talks HTTP; tests use an in-memory server.
-nonisolated protocol SyncService: PasswordlessService, OriginService {
+nonisolated protocol SyncService: PasswordlessService, OriginService, PasswordService {
     // Auth: signing in and up goes through Origin (OriginService, PasswordlessService)
     func logout() async throws
     /// Returns the username as stored. `username_taken` (409) when someone has it.
@@ -532,7 +532,7 @@ nonisolated struct SyncAPI: SyncService {
     nonisolated private struct AccessBody: Codable { var canSend: Bool?; var canSeeSecrets: Bool? }
     nonisolated private struct SavedBody: Codable { var seq: Int64; var trimmed: [String]? }
     nonisolated private struct ConflictBody: Codable { var current: RemoteItem }
-    nonisolated private struct ErrorBody: Codable { var error: String?; var message: String?; var scope: String?; var retryAfter: Int? }
+    nonisolated private struct ErrorBody: Codable { var error: String?; var message: String?; var scope: String?; var retryAfter: Int?; var other: OriginOtherAccount? }
     nonisolated private struct GroupBody: Codable { var id: String; var encryptedName: Data; var wrappedKey: Data }
     nonisolated private struct RenameBody: Codable { var encryptedName: Data }
     nonisolated private struct InviteBody: Codable { var inviteId: String; var sealedKey: Data }
@@ -895,6 +895,7 @@ nonisolated struct SyncAPI: SyncService {
         }
         guard (200..<300).contains(status) else {
             let body = try? Self.decoder.decode(ErrorBody.self, from: data)
+            if body?.error == "origin_other_account", let other = body?.other { throw OriginOtherAccountError(other: other) }
             let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init) ?? body?.retryAfter
             throw SyncAPIError.server(status: status, code: body?.error ?? (status == 429 ? "rate_limited" : "http_\(status)"),
                                       message: body?.message ?? "", retryAfter: retryAfter, scope: body?.scope)

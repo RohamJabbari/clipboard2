@@ -1045,6 +1045,8 @@ describe("sign in with Origin", () => {
     expect(linked.body.session).toMatchObject({ kind: "device", expiresAt: null });
     // The PC still uses the password, so it can still sign in again.
     expect((await passwordLogin(alice.email)).status).toBe(200);
+    // The linked device manages the account with its typed username, never the password.
+    expect((await call(alice.token, "DELETE", "/v1/account", { confirm: "someone-else" })).body.error).toBe("invalid");
     await pool.query("DELETE FROM sessions WHERE uid = $1 AND kind = 'password' AND token_hash <> $2", [alice.uid, tokenHash(pc)]);
     const last = await link(pc, sub, deviceKey());
     expect(last.body.account).toMatchObject({ uid: alice.uid, hasPassword: false });

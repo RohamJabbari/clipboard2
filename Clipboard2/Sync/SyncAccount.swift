@@ -9,7 +9,7 @@ nonisolated struct StoredSyncSession: Codable, Sendable, Equatable {
     var uid: String
     var email: String
     /// nil once the server has ended a password session (from before Origin); the keys stay so sync
-    /// resumes after Continue with Origin, without another device.
+    /// resumes after Sign in with Origin, without another device.
     var token: String?
     var accountKey: Data
     var privateKey: Data
@@ -291,6 +291,8 @@ final class SyncAccount {
     private(set) var originLinked: Bool?
     /// An Origin sign-in found no account yet: the person creates one (docs/features/origin-identity.md).
     private(set) var originSignup: OriginSignup?
+    /// The Origin account to link already opens another Clipboard2 account: the person picks one.
+    private(set) var originConflict: OriginLinkConflict?
     private(set) var emailVerified: Bool?
     private(set) var emailReleased = false
     @ObservationIgnored private var lastSecurityRevision: String?
@@ -407,7 +409,7 @@ final class SyncAccount {
         switch state {
         case .signedOut: return .signedOut
         case .working: return .syncing
-        case .needsSignIn: return .error("Continue with Origin to keep syncing.")
+        case .needsSignIn: return .error("Sign in with Origin to keep syncing.")
         case .signedIn:
             if isSyncing { return .syncing }
             if isOffline { return .offline }
@@ -680,7 +682,7 @@ final class SyncAccount {
     // MARK: Signing in
 
     /// Stores a session whose account key this Mac has (made here, wrapped to this device, or kept
-    /// from before). `device` is this Mac's device key: every session is a device session now.
+    /// from before). `device` is this Mac's device key; nil only for a password session, about to be linked.
     private func adopt(_ remote: RemoteSession, accountKey ak: Data, device: Data? = nil, adopting keys: [String: Data] = [:]) throws {
         let account = remote.account
         // The account key is right only if it opens the private key (GCM authenticates).
@@ -796,6 +798,8 @@ final class SyncAccount {
         accountRecoveries = []
         accountHasPassword = nil
         originLinked = nil
+        if let grant = originConflict?.grant { Task { await grant.end() } }
+        originConflict = nil
         emailVerified = nil
         emailReleased = false
         lastSecurityRevision = nil
@@ -1221,7 +1225,7 @@ final class SyncAccount {
                         ? nil : "This Mac was signed out of Sync from another device, and its synced data was removed.")
             return
         }
-        // A password session from before Origin: the keys stay, Continue with Origin brings it back.
+        // A password session from before Origin: the keys stay, Sign in with Origin brings it back.
         engine?.stop()
         engine = nil
         debounceTask?.cancel()
@@ -1231,7 +1235,7 @@ final class SyncAccount {
         session = current
         credentials.save(current)
         lastSyncError = nil
-        errorMessage = "Your sync session ended. Continue with Origin to keep syncing."
+        errorMessage = "Your sync session ended. Sign in with Origin to keep syncing."
         state = .needsSignIn(email: current.email)
     }
 
@@ -1904,11 +1908,44 @@ extension SyncAccount {
         Task { await signup.grant.end() }
     }
 
-    /// Moves this account to Origin. A Mac still signed in with a password (from before Origin)
-    /// holds the account key, so it needs no password: it makes its device key, the server turns its
-    /// session into a device session and retires the password. Other devices then sign in with Origin.
-    func linkOrigin(_ grant: OriginGrant) async -> Bool {
+    /// Signs in to an account from before Origin with its password, so it can be linked. After an
+    /// Origin sign-in that found no account (`originSignup`), it is linked to that one right away.
+    func signInToLink(email: String, password: String) async {
         clearMessages()
+        let previousState = state
+        state = .working("Signing in…")
+        do {
+            let (remote, ak) = try await PasswordSignIn.run(api: makeAPI(), email: email, password: password, deviceName: deviceName)
+            try adopt(remote, accountKey: ak)
+        } catch {
+            errorMessage = error is SyncCryptoError ? "This password can't unlock your synced data." : OriginText.message(error)
+            state = previousState
+            return
+        }
+        guard let signup = originSignup else { return }
+        originSignup = nil
+        _ = await linkOrigin(signup.grant)
+    }
+
+    /// The person's answer to `originConflict`: `keepThis` gives this Mac's account the other one's
+    /// place at Origin; otherwise nothing changes. The other account loses only its link.
+    func resolveOriginConflict(keepThis: Bool) async {
+        guard let conflict = originConflict else { return }
+        originConflict = nil
+        if keepThis {
+            _ = await linkOrigin(conflict.grant, replacing: conflict.other.uid)
+        } else {
+            await conflict.grant.end()
+            notice = "Nothing changed. To use the other account on this Mac, sign out here, then sign in with Origin."
+        }
+    }
+
+    /// Links this account to an Origin account: its data stays, Origin's username and email replace
+    /// its own. This Mac holds the account key, so it needs no password: a password session makes a
+    /// device key and becomes a device session. Other devices then sign in with Origin.
+    func linkOrigin(_ grant: OriginGrant, replacing replaceUid: String? = nil) async -> Bool {
+        clearMessages()
+        originConflict = nil
         guard var stored = session, let api = engine?.api else {
             await grant.end()
             return false
@@ -1918,20 +1955,28 @@ extension SyncAccount {
             let devicePriv = stored.devicePrivateKey ?? SyncCrypto.newPrivateKey()
             let moving = stored.isDeviceSession != true
             let link = try await api.linkOrigin(accessToken: accessToken,
-                                                devicePublicKey: moving ? try SyncCrypto.publicKey(of: devicePriv) : nil)
+                                                devicePublicKey: moving ? try SyncCrypto.publicKey(of: devicePriv) : nil,
+                                                replaceUid: replaceUid)
             stored.devicePrivateKey = devicePriv
             stored.isDeviceSession = true
             stored.expiresAt = link.session.expiresAt.map(Date.init(syncMillis:))
+            stored.email = link.account.email
+            stored.username = link.account.username
             session = stored
             credentials.save(stored)
+            username = link.account.username
             rememberAccount(link.account)
+            state = .signedIn(email: stored.email)
             scheduleExpiry()
-            notice = moving
-                ? "This Mac signs in with Origin now, and your password was retired. Other devices sign in with Origin; this Mac approves them."
-                : "Linked to Origin. Sign in with Origin on your other devices; this Mac approves them."
+            notice = "Linked to Origin. Sign in with Origin on your other devices; this Mac approves them."
+                + (accountHasPassword == true ? " Your old password works until your other devices are linked too." : "")
             await grant.keep()
             await refreshDevices()
             return true
+        } catch let error as OriginOtherAccountError {
+            // The grant waits for the answer.
+            originConflict = OriginLinkConflict(grant: grant, other: error.other)
+            return false
         } catch {
             await grant.end()
             errorMessage = OriginText.message(error)

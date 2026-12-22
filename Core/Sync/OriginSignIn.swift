@@ -139,30 +139,59 @@ nonisolated struct OriginLink: Codable, Sendable, Equatable {
     var session: RemoteDevice
 }
 
+/// The other Clipboard2 account an Origin account already opens, as the server describes it.
+nonisolated struct OriginOtherAccount: Codable, Sendable, Equatable {
+    var uid: String
+    var username: String?
+    var items: Int
+    var groups: Int
+    var lastUsedAt: Int64?
+
+    /// "“roham2”, 12 items, 1 group".
+    var summary: String {
+        var parts = ["“\(username ?? "unnamed")”", items == 1 ? "1 item" : "\(items) items"]
+        if groups > 0 { parts.append(groups == 1 ? "1 group" : "\(groups) groups") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+nonisolated struct OriginOtherAccountError: LocalizedError, Equatable {
+    var other: OriginOtherAccount
+    var errorDescription: String? { "That Origin account already has another Clipboard2 account: \(other.summary)." }
+}
+
+/// Linking waits for the person to say which of their two Clipboard2 accounts to keep.
+nonisolated struct OriginLinkConflict: Sendable {
+    var grant: OriginGrant
+    var other: OriginOtherAccount
+}
+
 /// The Origin calls. Defaults answer like a server without them (`404`).
 nonisolated protocol OriginService: Sendable {
     func originSignIn(_ body: OriginSignInRequest) async throws -> OriginSignInReply
     /// Links the signed-in account to the Origin account of `accessToken`. A password session (from
-    /// before Origin) sends this device's new key: it becomes a device session and the password is retired.
-    func linkOrigin(accessToken: String, devicePublicKey: Data?) async throws -> OriginLink
+    /// before Origin) sends this device's new key and becomes a device session; the password is retired
+    /// once no other device is signed in with it. Throws `OriginOtherAccountError` when the Origin
+    /// account already opens another Clipboard2 account; `replaceUid` (from it) takes that one's place.
+    func linkOrigin(accessToken: String, devicePublicKey: Data?, replaceUid: String?) async throws -> OriginLink
 }
 
 private func unsupported() -> SyncAPIError { .server(status: 404, code: "not_found", message: "", retryAfter: nil) }
 
 extension SyncService {
     func originSignIn(_ body: OriginSignInRequest) async throws -> OriginSignInReply { throw unsupported() }
-    func linkOrigin(accessToken: String, devicePublicKey: Data?) async throws -> OriginLink { throw unsupported() }
+    func linkOrigin(accessToken: String, devicePublicKey: Data?, replaceUid: String?) async throws -> OriginLink { throw unsupported() }
 }
 
 extension SyncAPI {
-    nonisolated private struct LinkBody: Codable { var accessToken: String; var devicePublicKey: Data?; var platform = SyncConfig.platform }
+    nonisolated private struct LinkBody: Codable { var accessToken: String; var devicePublicKey: Data?; var platform = SyncConfig.platform; var replaceUid: String? }
 
     func originSignIn(_ body: OriginSignInRequest) async throws -> OriginSignInReply {
         try await send("POST", "v1/auth/origin", body: body, as: OriginSignInReply.self, authenticated: false)
     }
 
-    func linkOrigin(accessToken: String, devicePublicKey: Data?) async throws -> OriginLink {
-        try await send("POST", "v1/account/origin", body: LinkBody(accessToken: accessToken, devicePublicKey: devicePublicKey), as: OriginLink.self)
+    func linkOrigin(accessToken: String, devicePublicKey: Data?, replaceUid: String?) async throws -> OriginLink {
+        try await send("POST", "v1/account/origin", body: LinkBody(accessToken: accessToken, devicePublicKey: devicePublicKey, replaceUid: replaceUid), as: OriginLink.self)
     }
 
 }
@@ -176,7 +205,7 @@ nonisolated enum OriginText {
         case "invalid_token": return "Origin didn't confirm the sign-in. Try again."
         case "feature_disabled": return "This sync server doesn't offer Sign in with Origin yet."
         case "unavailable": return "Origin can't be reached right now. Try again in a moment."
-        case "origin_conflict": return "That Origin account and this Clipboard2 account are each linked elsewhere already."
+        case "origin_conflict": return "This Clipboard2 account is already linked to another Origin account."
         case "origin_account_exists": return "Your Origin account already has a Clipboard2 account. Sign in instead."
         case "no_account": return "No Clipboard2 account belongs to this Origin account."
         case "origin_required": return "This needs Sign in with Origin."
