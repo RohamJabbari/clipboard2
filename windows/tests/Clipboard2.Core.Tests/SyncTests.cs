@@ -11,7 +11,8 @@ public sealed class SyncCryptoVectorTests
 {
     private static readonly JsonObject V = Load();
 
-    private static JsonObject Load()
+    /// <summary>docs/sync/test-vectors.json, found above the test binaries.</summary>
+    internal static JsonObject Load()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {

@@ -1242,7 +1242,8 @@ final class PanelViewModel {
 
     /// ⇧⌘V: at the newest copy when something was copied since the last open (Copies, no
     /// search, newest selected, scrolled to the top); otherwise right where you left off: chip,
-    /// group, search, expanded folders, selection and scroll position.
+    /// group, search, expanded folders, selection and scroll position. Never on Auth: left there,
+    /// it opens on Copies instead (switching to Auth inside the panel still asks as usual).
     func prepareForOpen(target: NSRunningApplication?) {
         selectionItem = nil
         siteReturn = nil
@@ -1254,8 +1255,10 @@ final class PanelViewModel {
         readPageSite(target)
         let newest = newestCopyMark()
         let atNewest = Self.opensAtNewestCopy(lastSeen: lastSeenNewestCopy, newest: newest)
+        // Left on Auth: Copies, like a new copy (Copies, no search, its newest item at the top).
+        let jumps = atNewest || Self.openingFilter(after: filter) != filter
         lastSeenNewestCopy = .some(newest)
-        if atNewest {
+        if jumps {
             selectedCardID = nil
             query = ""
             // Back to Copies without the group pill animating closed behind the opening panel.
@@ -1274,12 +1277,16 @@ final class PanelViewModel {
         tipIndex &+= 1
         env.sync.periodicSync()
         env.emailCodes.fetchNow()
-        refresh(resetSelection: atNewest)
+        refresh(resetSelection: jumps)
         focusToken &+= 1
-        if atNewest { openToken &+= 1 }
+        if jumps { openToken &+= 1 }
         otpClock.start()
-        // Reopened on Auth: closing the panel locked it, so it asks again.
-        if isAuthLocked { unlockAuth() }
+    }
+
+    /// The chip the panel opens on, given the one it was left on: anything but Auth stays, Auth
+    /// becomes Copies (opening straight into passwords would ask for Touch ID on every ⇧⌘V).
+    static func openingFilter(after filter: PanelFilter) -> PanelFilter {
+        filter == .auth ? .copies : filter
     }
 
     /// Copies' newest item as of the last open (`.none`: never opened yet; `.some(nil)`: Copies was empty).

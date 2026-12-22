@@ -157,6 +157,16 @@ private struct TextFieldIconsSection: View {
                 Text("Paste icon in text fields")
                 Text("Hover it to see your newest copies and paste one where you're typing.")
             }
+            LabeledContent {
+                Button("Reset Paste Icon Positions") {
+                    prefs.resetPasteIconPositions()
+                    env.pasteIcon.springBack()
+                }
+                .disabled(prefs.pasteIconPositions.isEmpty)
+            } label: {
+                Text("Position")
+                Text("Drag the icon to move it around a field; it stays there in that app. Double-click it to put it back.")
+            }
             ForEach(prefs.pasteIconHiddenApps, id: \.bundleID) { app in
                 hiddenRow(app, "Paste icon hidden in \(app.name)") {
                     prefs.pasteIconHiddenApps.removeAll { $0.bundleID == app.bundleID }

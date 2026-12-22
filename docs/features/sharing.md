@@ -22,6 +22,12 @@ the browser.
   always asks again, even inside Auth: the link hands the value to someone else. Leaving the tab (another chip on the Mac, another
   tab on iOS), closing the panel (unless "Leave Unlocked For…" is running) or sending the app to the
   background locks it again.
+- **Windows:** secrets live in Saved, so Wi-Fi networks do too: **New Wi-Fi…** in Saved's bar (into the
+  open folder), the network and its security in the details, and Ctrl+K → **Show QR Code** / **Edit Network…**
+  (Windows Hello like Show). Ctrl+K → **Share Link…** on a secret, password or network asks Windows Hello every
+  time, even while secrets are unlocked; **Share as QR…** on copied text or an image asks nothing. The pane:
+  Space one-time, ←/→ expiry, Enter makes the link, then Enter (or Ctrl+C) copies it. A secret's link is copied
+  like a secret (kept out of clipboard history, cleared after 30 s). Copy only: there's no Send (share sheet) yet.
 - **iOS Join:** not offered. `NEHotspotConfiguration` needs the Hotspot Configuration entitlement
   (a provisioning profile change); the QR code joins from any other phone's camera instead.
 

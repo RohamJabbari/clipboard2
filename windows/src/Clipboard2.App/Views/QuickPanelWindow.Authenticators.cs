@@ -4,7 +4,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Clipboard2.Core;
@@ -252,21 +251,8 @@ public sealed partial class QuickPanelWindow
         var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16) };
         stack.Children.Add(Fluent.Label(a.Title, 16, null, FontWeights.SemiBold));
         stack.Children.Add(Fluent.Label("Scan it with a phone app, or type the secret. Anyone who sees this can make codes.", 12, Fluent.Secondary, wrap: true));
-        var (pixels, w, h) = QrCodes.Render(OtpAuthUri.Format(a), scale: 4);
-        var bitmap = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, w * 4);
-        bitmap.Freeze();
-        stack.Children.Add(new Image
-        {
-            Source = bitmap, Width = Math.Min(200, w), Height = Math.Min(200, h), Margin = new Thickness(0, 10, 0, 10),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        RenderOptions.SetBitmapScalingMode(stack.Children[^1], BitmapScalingMode.NearestNeighbor);
-        stack.Children.Add(new TextBox
-        {
-            Text = string.Join(" ", Base32.Normalize(a.Secret).Chunk(4).Select(c => new string(c))), IsReadOnly = true,
-            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
-            HorizontalContentAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
-        });
+        stack.Children.Add(QrImage(OtpAuthUri.Format(a), 200));
+        stack.Children.Add(ReadOnlyText(string.Join(" ", Base32.Normalize(a.Secret).Chunk(4).Select(c => new string(c))), 14));
         var done = new Button { Content = "Hide", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
         done.Click += (_, _) => Model.ResetMode();
         stack.Children.Add(done);

@@ -50,9 +50,9 @@ struct OriginGroupingTests {
 
     @Test func entriesThatCantCarryAReferenceAreListedOnTheOrigin() {
         let shared = sharedAuthenticator("Acme Corp")
-        let pj = AuthOrigin(name: "PJ Logistik", entries: [AuthEntryKey.of(shared)])
-        let directory = OriginDirectory(origins: [pj])
-        #expect(directory.key(of: shared) == .origin(pj.id))
+        let acme = AuthOrigin(name: "Acme Logistik", entries: [AuthEntryKey.of(shared)])
+        let directory = OriginDirectory(origins: [acme])
+        #expect(directory.key(of: shared) == .origin(acme.id))
         #expect(directory.key(of: sharedAuthenticator("Acme Corp")) == .source(.issuer("Acme Corp")))
     }
 
@@ -71,8 +71,8 @@ struct OriginGroupingTests {
 
     @Test func authGroupsUseOriginNamesAndKeepEmptyOriginsApart() {
         let google = AuthOrigin(name: "Google", domains: ["google.com"])
-        let pj = AuthOrigin(name: "PJ Logistik")
-        let directory = OriginDirectory(origins: [google, pj])
+        let acme = AuthOrigin(name: "Acme Logistik")
+        let directory = OriginDirectory(origins: [google, acme])
         let secrets = [secretRef("a", sites: ["accounts.google.com"], username: "me"), secretRef("b", sites: ["zed.dev"]),
                        secretRef("c")]
         let groups = PanelViewModel.authGroups(secrets: secrets, authenticators: [ownedAuthenticator("Google", account: "me")],
@@ -82,7 +82,7 @@ struct OriginGroupingTests {
         #expect(groups[0].key == .origin(google.id))
         #expect(groups[0].origin?.id == google.id)
         let empty = AuthOriginGrouping.emptyOrigins(directory, used: Set(groups.map(\.key)))
-        #expect(empty.map(\.id) == [pj.id])
+        #expect(empty.map(\.id) == [acme.id])
         // An origin used recently comes first, by its own usage key.
         let recent = PanelViewModel.authGroups(secrets: secrets, authenticators: [], lastUsed: ["zed.dev": .now.addingTimeInterval(-9),
                                                                                                  "origin:" + google.id: .now],
@@ -131,8 +131,8 @@ struct OriginStoreTests {
         let (store, backing, vault) = makeStore()
         var changes = 0
         store.onChange = { changes += 1 }
-        let origin = try #require(store.create(name: " PJ Logistik ", domains: ["pj-logistik.at", " ", "PJ-LOGISTIK.at"]))
-        #expect(origin.name == "PJ Logistik" && origin.domains == ["pj-logistik.at"])
+        let origin = try #require(store.create(name: " Acme Logistik ", domains: ["acme-logistik.at", " ", "ACME-LOGISTIK.at"]))
+        #expect(origin.name == "Acme Logistik" && origin.domains == ["acme-logistik.at"])
         let note = try #require(store.addNote("Customer no. 4711\nCall Maria", to: origin.id))
         #expect(note.title == "Customer no. 4711")
         guard case .success(let document) = store.addDocument(Data("contract".utf8), name: "../Contract.pdf", to: origin.id) else {
@@ -294,7 +294,7 @@ struct OriginSyncTests {
         let server = FakeSyncServer()
         let user = try await FakeUser.make("alice", on: server)
         let mac1 = try FakeDevice(user), mac2 = try FakeDevice(user)
-        let origin = try #require(mac1.origins.create(name: "PJ Logistik", domains: ["pj-logistik.at"]))
+        let origin = try #require(mac1.origins.create(name: "Acme Logistik", domains: ["acme-logistik.at"]))
         mac1.origins.addNote("Fleet account 12", to: origin.id)
         guard case .success(let document) = mac1.origins.addDocument(Data("contract bytes".utf8), name: "Contract.pdf",
                                                                      to: origin.id) else {
@@ -309,7 +309,7 @@ struct OriginSyncTests {
         #expect(remote.category == "origin" && remote.blobIds == [document.id])
         try await mac2.engine.tick()
         let received = try #require(mac2.origins.origin(withID: origin.id))
-        #expect(received.name == "PJ Logistik" && received.notes.map(\.text) == ["Fleet account 12"])
+        #expect(received.name == "Acme Logistik" && received.notes.map(\.text) == ["Fleet account 12"])
         #expect(mac2.origins.documentData(document.id) == Data("contract bytes".utf8))
         #expect(mac2.secrets.refs.values.first?.originID == origin.id)
         // Grouped under it on the other Mac, by reference.
@@ -324,11 +324,11 @@ struct OriginSyncTests {
         // Removing the document and renaming travel; deleting the origin too.
         mac2.origins.removeDocument(document.id, from: origin.id)
         var renamed = try #require(mac2.origins.origin(withID: origin.id))
-        renamed.name = "PJ"
+        renamed.name = "Acme"
         mac2.origins.save(renamed)
         try await mac2.engine.tick()
         try await mac1.engine.tick()
-        #expect(mac1.origins.origin(withID: origin.id)?.name == "PJ")
+        #expect(mac1.origins.origin(withID: origin.id)?.name == "Acme")
         #expect(mac1.origins.origin(withID: origin.id)?.documents.isEmpty == true)
         #expect(!mac1.origins.documents.contains(id: document.id))
         mac1.origins.delete(id: origin.id)

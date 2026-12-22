@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using Clipboard2.Core.Sharing;
 
 namespace Clipboard2.Core.Sync;
 
@@ -87,7 +88,7 @@ public sealed class SyncApiException(HttpStatusCode status, string code, string 
 }
 
 /// <summary>The clipboard2-api client. Authenticated calls send the session token.</summary>
-public sealed class SyncApi(Func<string?> token, Func<string> baseUrl, HttpClient? http = null)
+public sealed class SyncApi(Func<string?> token, Func<string> baseUrl, HttpClient? http = null) : IShareUploader
 {
     private readonly HttpClient _http = http ?? SyncConfig.Http;
 
@@ -503,6 +504,26 @@ public sealed class SyncApi(Func<string?> token, Func<string> baseUrl, HttpClien
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw Unanswered(); }
     }
 
+    // MARK: Share links
+
+    public async Task<CreatedShare> CreateShareAsync(ShareKind kind, byte[] sealedValue, long expiresIn, bool oneTime, CancellationToken ct = default)
+    {
+        if (kind == ShareKind.Text)
+        {
+            var (_, json) = await SendAsync(HttpMethod.Post, "/v1/shares",
+                new JsonObject { ["kind"] = "text", ["ciphertext"] = B64(sealedValue), ["expiresIn"] = expiresIn, ["oneTime"] = oneTime }, ct);
+            return Share(json!);
+        }
+        // The bytes as they are: base64 in JSON would add a third to an upload of up to 10 MB.
+        using var request = MakeRequest(HttpMethod.Post, $"/v1/shares/file?expiresIn={expiresIn}&oneTime={(oneTime ? 1 : 0)}", null, Bearer());
+        request.Content = new ByteArrayContent(sealedValue);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        var (_, file) = await SendRequestAsync(request, ct);
+        return Share(file!);
+    }
+
+    private static CreatedShare Share(JsonObject json) => new(S(json, "id"), L(json, "expiresAt"));
+
     // MARK: Plumbing
 
     private async Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken ct,
@@ -516,13 +537,19 @@ public sealed class SyncApi(Func<string?> token, Func<string> baseUrl, HttpClien
     private static SyncApiException Unreachable(Exception ex) => new(0, "network", "Couldn't reach the sync server. (" + ex.Message + ")");
     private static SyncApiException Unanswered() => new(0, "network", "The sync server didn't answer in time.");
 
+    private string Bearer() => token() ?? throw new SyncApiException(HttpStatusCode.Unauthorized, "unauthenticated", "Sign in to sync first.");
+
     private async Task<(HttpStatusCode Status, JsonObject? Json)> SendAsync(HttpMethod method, string path, JsonNode? body,
                                                                          CancellationToken ct, HttpStatusCode[]? allow = null, bool anonymous = false)
     {
-        string? bearer = null;
-        if (!anonymous && (bearer = token()) is null)
-            throw new SyncApiException(HttpStatusCode.Unauthorized, "unauthenticated", "Sign in to sync first.");
-        using var request = MakeRequest(method, path, body, bearer);
+        using var request = MakeRequest(method, path, body, anonymous ? null : Bearer());
+        return await SendRequestAsync(request, ct, allow);
+    }
+
+    /// <summary>Sends a request and reads its JSON answer, or throws the server's error.</summary>
+    private async Task<(HttpStatusCode Status, JsonObject? Json)> SendRequestAsync(HttpRequestMessage request, CancellationToken ct,
+                                                                                HttpStatusCode[]? allow = null)
+    {
         using var response = await Send(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         JsonObject? json = null;

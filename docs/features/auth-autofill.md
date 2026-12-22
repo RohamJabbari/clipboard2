@@ -19,7 +19,7 @@ Build in phases; each phase ships on its own:
 
 ### Touch ID (1.13.x)
 `SecretAccess` (Clipboard2/Services/SecretAccess.swift) decides when secrets ask:
-- **Opening Auth** (the chip, or reopening the panel on it) asks once. Until it's answered the list
+- **Opening Auth** (the chip) asks once. The panel never opens on Auth: left there, it opens on Copies. Until it's answered the list
   shows only "Auth Is Locked" with Unlock; cancelling keeps it locked. While Auth stays open,
   showing and copying passwords, secrets and codes ask nothing more. Leaving it (another chip, or
   closing the panel) locks it; coming back asks again.
@@ -230,7 +230,7 @@ The iPhone does the same for its Auth tab (docs/features/ios.md → Auth lock).
 - The flow lives in `AppEnvironment.passwordImport`, so watching and the review survive switching Settings tabs.
 
 ## Origins: editing a site by hand (1.13, Mac)
-- Auth groups everything by **origin**. By default that's the automatic source above (registrable domain, issuer, or "No website"). An origin can also be **edited by hand**: renamed, given several websites (`google.com` and `accounts.google.com`), or be a name without a site ("PJ Logistik").
+- Auth groups everything by **origin**. By default that's the automatic source above (registrable domain, issuer, or "No website"). An origin can also be **edited by hand**: renamed, given several websites (`google.com` and `accounts.google.com`), or be a name without a site ("Acme Logistik").
 - **Opening a site's page:** click a source heading in Auth (it highlights, with a chevron on hover), or ⌘K → **Edit Site…** on any password, secret, authenticator or email code. + → **New Site…** starts an empty one. The page replaces the preview in the right pane, inline; esc (or ✕) goes back to the list, and picking a row in the list leaves it too.
 - **On the page**, top to bottom:
   - **Site:** name, websites (one row each, + / −) and icon: the website's favicon (default), another of its websites' favicons, the first letter, an SF Symbol, or an emoji. **Save** (or Return in a field) writes them. A website another site already claims is refused with "… belongs to ‹site›. Use Merge Into to join the two."

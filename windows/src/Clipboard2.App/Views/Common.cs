@@ -22,7 +22,8 @@ public static class Glyphs
         Panel = "", Clock = "", Cut = "", SelectAll = "", Undo = "", Redo = "",
         OpenWith = "", Info = "", Rename = "", Menu = "", Eye = "", Book = "",
         Group = "\uE716", Cloud = "\uE753", Filter = "\uE71C", Cancel = "\uE711", Warning = "\uE7BA",
-        Inbox = "\uE715", Contact = "\uE77B", Folder = "\uE8B7", NewFolder = "\uE8F4", Saved = "\uE8A4", ChevronRight = "\uE76C";
+        Inbox = "\uE715", Contact = "\uE77B", Folder = "\uE8B7", NewFolder = "\uE8F4", Saved = "\uE8A4", ChevronRight = "\uE76C",
+        WiFi = "\uE701", Share = "\uE72D";
 
     public static TextBlock Icon(string glyph, double size = 16, Brush? brush = null) => new()
     {

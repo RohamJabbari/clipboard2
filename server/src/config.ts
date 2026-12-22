@@ -159,7 +159,7 @@ export const googleClientIds = () =>
 export const config = () => ({
   port: int("PORT", 8080),
   databaseUrl: process.env.DATABASE_URL,
-  instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME ?? "pjlogistik-platform:europe-west1:pjlogistik-datasource",
+  instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME,
   dbUser: process.env.DB_USER ?? "clipboard2@rohams-tools.iam",
   dbName: process.env.DB_NAME ?? "clipboard2-db",
   dbPoolMax: int("DB_POOL_MAX", 4),

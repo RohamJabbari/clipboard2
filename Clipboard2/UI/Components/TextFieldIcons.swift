@@ -36,6 +36,8 @@ final class FloatingPanel: NSPanel {
 /// copies, with Saved, each group and Contacts a click away, in a list that scrolls; clicking one
 /// pastes it where the cursor is, without leaving the app. It stays
 /// faint until the pointer reaches it, so it never competes with what's being typed.
+/// It can be dragged anywhere around the field (out of the way of the field's own buttons); the
+/// spot is remembered per app and kind of field, and a double-click puts it back.
 ///
 /// In a password field it lists Auth's passwords for the page's site and Suggest Strong
 /// Password; in a field it recognises (email, name, address…) it offers personal info first
@@ -43,7 +45,7 @@ final class FloatingPanel: NSPanel {
 final class PasteIconController {
     private let env: AppEnvironment
     private var field: TextFieldWatcher.Field?
-    private var icon: FloatingPanel?
+    private var icon: PasteKnob?
     private var popover: FloatingPanel?
     private let model = PastePopoverModel()
     private var overIcon = false
@@ -54,7 +56,6 @@ final class PasteIconController {
     /// What the focused text field asks for, guessed from its label when the list opens.
     private var fieldKind: FormFieldKind?
 
-    private static let iconSize = CGSize(width: 22, height: 22)
     /// Opacity while nobody's reaching for it; full on hover and while its list is open.
     static let idleAlpha: CGFloat = 0.35
     /// Rows the list shows before it scrolls, and the most it holds.
@@ -79,24 +80,13 @@ final class PasteIconController {
         field = nil
         overIcon = false   // it may vanish under the pointer, with no exit to report
         closePopover()
-        icon?.orderOut(nil)
+        icon?.hide()
     }
 
     private func showIcon(for field: TextFieldWatcher.Field) {
-        let panel = icon ?? FloatingPanel(size: Self.iconSize)
-        if icon == nil {
-            let host = FirstClickHostingView(rootView: PasteIconButton { [weak self] in self?.togglePopover() })
-            panel.contentView = HoverTrackingView(content: host) { [weak self] inside in
-                self?.overIcon = inside
-                self?.hoverChanged()
-            }
-            icon = panel
-        }
-        let frame = field.frame
-        let size = Self.iconSize
-        // Single-line fields: at the end, centred. Larger areas: the bottom-right corner.
-        let y = frame.height < 44 ? frame.midY - size.height / 2 : frame.minY + 6
-        panel.place(at: CGPoint(x: frame.maxX - size.width - 6, y: y), near: CGPoint(x: frame.midX, y: frame.midY))
+        let knob = icon ?? makeKnob()
+        let panel = knob.panel
+        knob.place(at: center(for: field))
         if !panel.isVisible {
             panel.alphaValue = 0
             panel.orderFrontRegardless()
@@ -105,16 +95,78 @@ final class PasteIconController {
         if popover != nil { positionPopover() }
     }
 
-    private var iconAlpha: CGFloat { overIcon || popover != nil ? 1 : Self.idleAlpha }
+    private func makeKnob() -> PasteKnob {
+        let knob = PasteKnob()
+        knob.onHover = { [weak self] inside in
+            self?.overIcon = inside
+            self?.hoverChanged()
+        }
+        knob.onClick = { [weak self] in self?.togglePopover() }
+        knob.onDoubleClick = { [weak self] in self?.resetPosition() }
+        knob.onDragBegan = { [weak self] in self?.closePopover() }
+        knob.onDrop = { [weak self] center in self?.drop(at: center) ?? center }
+        knob.onSettled = { [weak self] in self?.updateIconAlpha() }
+        icon = knob
+        return knob
+    }
+
+    private var iconAlpha: CGFloat { overIcon || popover != nil || icon?.isMoving == true ? 1 : Self.idleAlpha }
 
     /// Brightens the icon the moment the pointer arrives, and dims it once the list is gone.
     private func updateIconAlpha() {
-        guard let icon, icon.isVisible, icon.alphaValue != iconAlpha else { return }
+        guard let panel = icon?.panel, panel.isVisible, panel.alphaValue != iconAlpha else { return }
         let alpha = iconAlpha
         NSAnimationContext.runAnimationGroup { context in
             context.duration = alpha == 1 ? 0.1 : 0.25
-            icon.animator().alphaValue = alpha
+            panel.animator().alphaValue = alpha
         }
+    }
+
+    // MARK: Position
+
+    private static func visibleFrame(near rect: CGRect) -> CGRect? {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        return (NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main)?.visibleFrame
+    }
+
+    /// Where the user left it for this app and kind of field, or the end of the field.
+    private func center(for field: TextFieldWatcher.Field) -> CGPoint {
+        let offset = field.app.bundleIdentifier.flatMap {
+            env.prefs.pasteIconPositions.offset(bundleID: $0, kind: Self.kind(of: field))
+        }
+        return PasteKnobPlacement.center(in: field.frame, offset: offset, visible: Self.visibleFrame(near: field.frame))
+    }
+
+    private static func kind(of field: TextFieldWatcher.Field) -> PasteKnobPlacement.FieldKind {
+        PasteKnobPlacement.FieldKind(isSecure: field.isSecure, frame: field.frame)
+    }
+
+    /// Where a dragged knob settles (near an edge it snaps to it), remembered for this app and
+    /// kind of field.
+    private func drop(at center: CGPoint) -> CGPoint {
+        guard let field else { return center }
+        let settled = PasteKnobPlacement.dropCenter(center, field: field.frame, visible: Self.visibleFrame(near: field.frame))
+        if let bundleID = field.app.bundleIdentifier {
+            env.prefs.setPasteIconOffset(PasteKnobPlacement.Offset(center: settled, in: field.frame),
+                                         bundleID: bundleID, kind: Self.kind(of: field))
+        }
+        return settled
+    }
+
+    /// Double-click: back to the end of the field, for this app and kind of field.
+    private func resetPosition() {
+        closePopover()
+        guard let field else { return }
+        if let bundleID = field.app.bundleIdentifier {
+            env.prefs.setPasteIconOffset(nil, bundleID: bundleID, kind: Self.kind(of: field))
+        }
+        springBack()
+    }
+
+    /// To where it belongs now (after a reset here or in Settings → Reset Paste Icon Positions).
+    func springBack() {
+        guard let field, let icon, icon.panel.isVisible else { return }
+        icon.place(at: center(for: field), animated: true)
     }
 
     // MARK: Hover
@@ -122,6 +174,8 @@ final class PasteIconController {
     private func hoverChanged() {
         pendingHover?.cancel()
         updateIconAlpha()
+        // Held or settling after a drag: no list.
+        guard icon?.isMoving != true else { return }
         let open = overIcon || overPopover
         guard open != (popover != nil) else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -436,27 +490,6 @@ private struct RowHover: NSViewRepresentable {
         override func mouseExited(with event: NSEvent) { onChange(false) }
         // Clicks go to the row's button above.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-}
-
-/// The small round icon in the field's corner.
-private struct PasteIconButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "list.clipboard")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 20, height: 20)
-                .background(.regularMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .frame(width: 22, height: 22)
-        .help("Paste a recent copy")
-        .accessibilityLabel("Paste a recent copy")
     }
 }
 

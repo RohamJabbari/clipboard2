@@ -18,6 +18,7 @@ export async function openPool(): Promise<{ pool: Db; close: () => Promise<void>
     const pool = new pg.Pool({ connectionString: c.databaseUrl, max: c.dbPoolMax });
     return { pool, close: () => pool.end() };
   }
+  if (!c.instanceConnectionName) throw new Error("Set DATABASE_URL or INSTANCE_CONNECTION_NAME (project:region:instance)");
   const connector = new Connector();
   const options = await connector.getOptions({
     instanceConnectionName: c.instanceConnectionName,

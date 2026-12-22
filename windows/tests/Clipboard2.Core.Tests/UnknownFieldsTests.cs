@@ -273,14 +273,15 @@ public sealed class UnknownFieldsPayloadTests : IDisposable
         {
             db.Open();
             using var cmd = db.CreateCommand();
-            cmd.CommandText = "ALTER TABLE clips DROP COLUMN extras; ALTER TABLE snippets DROP COLUMN extras; "
+            cmd.CommandText = "ALTER TABLE clips DROP COLUMN copied_on; ALTER TABLE clips DROP COLUMN copied_on_id; "
+                + "ALTER TABLE clips DROP COLUMN extras; ALTER TABLE snippets DROP COLUMN extras; "
                 + "ALTER TABLE folders DROP COLUMN extras; INSERT INTO snippets (id, name, keyword, body, created, updated) "
                 + $"VALUES ('{Guid.NewGuid()}', 'old', '', 'b', 0, 0); PRAGMA user_version = 8;";
             cmd.ExecuteNonQuery();
         }
 
         using var migrated = new ClipStore(path, new BlobStore(Path.Combine(_dir, "B")));
-        Assert.Equal(9, migrated.UserVersion);
+        Assert.Equal(ClipStore.SchemaVersion, migrated.UserVersion);
         Assert.Null(migrated.AllSnippets().Single().Extras);
         Assert.Equal(0, migrated.SyncMetaFor("personal", "s1")!.RemoteSeq);
         Assert.Equal(0, migrated.SyncMetaFor("otp-space", "o1")!.RemoteSeq);

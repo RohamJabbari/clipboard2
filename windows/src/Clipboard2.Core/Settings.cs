@@ -68,6 +68,8 @@ public sealed class Settings
     public bool HasLaunchedBefore { get; set; }
     /// <summary>The one-time "keep your important codes on your phone too" tip was shown (first authenticator).</summary>
     public bool AuthenticatorTipShown { get; set; }
+    /// <summary>This PC's <see cref="DeviceIdentity"/> id, made once: copies carry it so other devices can say "on ‹PC›".</summary>
+    public string? DeviceIdentityId { get; set; }
     /// <summary>Debug override for the sync API base URL; null uses the built-in one.</summary>
     public string? SyncApiBaseUrl { get; set; }
     /// <summary>The group the "send to group" shortcut stores into.</summary>

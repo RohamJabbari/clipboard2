@@ -10,6 +10,7 @@ using Clipboard2.App.Platform;
 using Clipboard2.App.Views;
 using Clipboard2.Core;
 using Clipboard2.Core.AI;
+using Clipboard2.Core.Sharing;
 using Clipboard2.Core.Sync;
 using Transform = Clipboard2.Core.Transform;
 
@@ -73,7 +74,10 @@ public sealed class AppServices : IPanelHost
         Log.FilePath = Path.Combine(DataDirectory, "clipboard2.log");
         Settings = Settings.Load(SettingsPath);
         Store = new ClipStore(Path.Combine(DataDirectory, "history.db"), new BlobStore(Path.Combine(DataDirectory, "Blobs")),
-            Path.Combine(DataDirectory, "Synced Files"));
+            Path.Combine(DataDirectory, "Synced Files"))
+        {
+            ThisDevice = DeviceIdentity.For(Settings, Environment.MachineName),   // the name sync signs in with
+        };
         ImageText = new ImageTextIndexer(Store, (path, ct) => Task.Run(() => TextRecognizer.RecognizeFileAsync(path), ct))
         {
             Logger = message => Log.Info("Image text: " + message),
@@ -101,6 +105,8 @@ public sealed class AppServices : IPanelHost
             ? [.. Sync.Devices.Where(d => !d.IsCurrent).Select(d => new DeviceTarget(d.Id, d.Name))]
             : [];
         Panel.SendToDevice = (item, device) => _ = SendToDeviceAsync(item, device, fromPanel: true);
+        var shareLinks = new ShareLinkMaker(Sync.Api, () => SyncConfig.ApiBaseUrl(Settings));
+        Panel.MakeShareLink = (item, expiry, oneTime) => shareLinks.MakeAsync(item, expiry, oneTime);
         Store.Changed += () => _ = ImageText.Kick();
         Store.Changed += () => StoreChanged?.Invoke();
         Store.Changed += ScheduleSync;
@@ -522,6 +528,8 @@ public sealed class AppServices : IPanelHost
     public void CopyTransient(string text) => WriteSecretWithAutoClear(text, CodeClearSeconds);
 
     public Task<bool> VerifyUserAsync(string reason) => Secrets.VerifyFreshAsync(reason);
+
+    public Task<bool> UnlockSecretsAsync(string reason) => Secrets.AuthenticateAsync(reason);
 
     private async Task PasteSecretAsync(SecretRef secret, IntPtr target)
     {

@@ -108,6 +108,7 @@ final class Preferences {
         static let restoredSendToGroupDefault = "restoredSendToGroupDefault"
         static let pasteIcon = "pasteIcon"
         static let pasteIconHiddenApps = "pasteIconHiddenApps"
+        static let pasteIconPositions = "pasteIconPositions"
         static let offerToSavePasswords = "offerToSavePasswords"
         static let neverSavePasswordSites = "neverSavePasswordSites"
         static let notificationsEnabled = "notificationsEnabled"
@@ -165,6 +166,10 @@ final class Preferences {
     var pasteIcon: Bool { didSet { defaults.set(pasteIcon, forKey: Key.pasteIcon) } }
     /// Apps where each icon stays away ("Don't Show in …"); hiding one leaves the other.
     var pasteIconHiddenApps: [AppRef] { didSet { store(pasteIconHiddenApps, Key.pasteIconHiddenApps) } }
+    /// Where the paste icon was dragged, per app and field kind.
+    private(set) var pasteIconPositions: PasteKnobPlacement.Store {
+        didSet { store(pasteIconPositions, Key.pasteIconPositions) }
+    }
     /// Offer to save a login whose password was pasted into a password field (Settings → Auth).
     var offerToSavePasswords: Bool { didSet { defaults.set(offerToSavePasswords, forKey: Key.offerToSavePasswords) } }
     /// Sites the user picked "Never for this site" for.
@@ -278,6 +283,7 @@ final class Preferences {
         panelOrigin = PanelOrigin(rawValue: defaults.string(forKey: Key.panelOrigin) ?? "") ?? .top
         pasteIcon = defaults.bool(forKey: Key.pasteIcon)
         pasteIconHiddenApps = Self.load([AppRef].self, defaults, Key.pasteIconHiddenApps) ?? []
+        pasteIconPositions = Self.load(PasteKnobPlacement.Store.self, defaults, Key.pasteIconPositions) ?? .init()
         offerToSavePasswords = defaults.bool(forKey: Key.offerToSavePasswords)
         neverSavePasswordSites = Self.load([NeverSaveSite].self, defaults, Key.neverSavePasswordSites) ?? []
         ignoredApps = Self.load([AppRef].self, defaults, Key.ignoredApps) ?? AppRef.defaultIgnored
@@ -341,6 +347,16 @@ final class Preferences {
     /// Settings → Reset Position: the panel opens where its origin setting puts it again.
     func resetPanelPositions() {
         panelPositions = [:]
+    }
+
+    func setPasteIconOffset(_ offset: PasteKnobPlacement.Offset?, bundleID: String, kind: PasteKnobPlacement.FieldKind) {
+        guard pasteIconPositions.offset(bundleID: bundleID, kind: kind) != offset else { return }
+        pasteIconPositions.set(offset, bundleID: bundleID, kind: kind)
+    }
+
+    /// Settings → Reset Paste Icon Positions: back to the end of every field.
+    func resetPasteIconPositions() {
+        pasteIconPositions.reset()
     }
 
     func defaultTransform(for bundleID: String?) -> Transform? {

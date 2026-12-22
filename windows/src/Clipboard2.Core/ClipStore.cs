@@ -48,6 +48,9 @@ public sealed class ClipStore : IDisposable
     public string SyncedFilesDirectory { get; }
     public int Revision { get; private set; }
     public event Action? Changed;
+    /// <summary>This PC: every copy recorded here is stamped with it (<see cref="ClipItem.MarkCopied"/>). Null (tests)
+    /// records copies without a device.</summary>
+    public DeviceIdentity? ThisDevice { get; set; }
 
     /// <param name="databasePath">File path, or ":memory:" for tests.</param>
     /// <param name="syncedFilesDirectory">Where synced files go; defaults to a folder inside the blob directory.</param>
@@ -74,7 +77,7 @@ public sealed class ClipStore : IDisposable
     }
 
     /// <summary>Schema version stored in <c>PRAGMA user_version</c>. v0 is the original, unversioned schema.</summary>
-    public const int SchemaVersion = 9;
+    public const int SchemaVersion = 10;
 
     public int UserVersion => Convert.ToInt32(Scalar("PRAGMA user_version"));
 
@@ -176,6 +179,19 @@ public sealed class ClipStore : IDisposable
                     UPDATE sync_meta SET remote_seq = 0 WHERE category IN ('secret', 'otp');
                     """);
             }
+            if (version < 10)
+            {
+                // v10: the device a clip was last copied on (copiedOn, copiedOnId). Clips synced before kept them among
+                // their extras; they move into the columns.
+                Exec("""
+                    ALTER TABLE clips ADD COLUMN copied_on TEXT;
+                    ALTER TABLE clips ADD COLUMN copied_on_id TEXT;
+                    UPDATE clips SET copied_on = json_extract(extras, '$.copiedOn'), copied_on_id = json_extract(extras, '$.copiedOnId'),
+                        extras = NULLIF(json_remove(extras, '$.copiedOn', '$.copiedOnId'), '{}')
+                        WHERE CASE WHEN json_valid(extras)
+                            THEN json_extract(extras, '$.copiedOn') IS NOT NULL OR json_extract(extras, '$.copiedOnId') IS NOT NULL ELSE 0 END;
+                    """);
+            }
             Exec($"PRAGMA user_version = {SchemaVersion}");
             Exec("COMMIT");
         }
@@ -213,7 +229,7 @@ public sealed class ClipStore : IDisposable
         var time = now ?? DateTime.UtcNow;
         if (ItemWithHash(capture.Hash, spaceId) is { } existing)
         {
-            existing.LastCopiedAt = time;
+            existing.MarkCopied(time, ThisDevice);
             existing.CopyCount += 1;
             if (capture.Source is { } source)
             {
@@ -234,6 +250,7 @@ public sealed class ClipStore : IDisposable
         }
         var item = ClipItem.From(capture, time);
         item.SpaceId = spaceId;
+        item.MarkCopied(time, ThisDevice);
         Save(item);
         Commit();
         return item;
@@ -241,7 +258,7 @@ public sealed class ClipStore : IDisposable
 
     public void Touch(ClipItem item, DateTime? now = null)
     {
-        item.LastCopiedAt = now ?? DateTime.UtcNow;
+        item.MarkCopied(now ?? DateTime.UtcNow, ThisDevice);
         Save(item);
         Commit();
     }
@@ -325,7 +342,7 @@ public sealed class ClipStore : IDisposable
         item.ThumbnailFile = null;
         item.ContentHash = hash;
         item.ByteCount = System.Text.Encoding.UTF8.GetByteCount(text);
-        item.LastCopiedAt = DateTime.UtcNow;
+        item.MarkCopied(DateTime.UtcNow, ThisDevice);
         Save(item);
         Commit();
     }
@@ -370,7 +387,7 @@ public sealed class ClipStore : IDisposable
             var keepers = items.Where(i => i.IsPinned).ToList();
             if (keepers.Count == 0) keepers.Add(newest);
             var survivor = keepers.MaxBy(i => i.LastCopiedAt)!;
-            survivor.LastCopiedAt = newest.LastCopiedAt;
+            survivor.TakeLastCopy(newest);
             survivor.CopyCount = items.Sum(i => i.CopyCount);
             Save(survivor);
             foreach (var item in items.Where(i => keepers.All(k => k.Id != i.Id)))
@@ -743,7 +760,7 @@ public sealed class ClipStore : IDisposable
         var time = now ?? DateTime.UtcNow;
         if (ItemWithHash(item.ContentHash, spaceId) is { } existing)
         {
-            existing.LastCopiedAt = time;
+            existing.MarkCopied(time, ThisDevice);
             Save(existing);
             Commit();
             return existing;
@@ -756,6 +773,7 @@ public sealed class ClipStore : IDisposable
             IsPinned = keepLabel && item.IsPinned, PinnedAt = keepLabel ? item.PinnedAt : null, Label = keepLabel ? item.Label : null,
             SpaceId = spaceId,
         };
+        copy.MarkCopied(time, ThisDevice);
         copy.ImageFile = CopyBlob(item.ImageFile, copy.Id.ToString("N") + ".png");
         copy.ThumbnailFile = CopyBlob(item.ThumbnailFile, copy.Id.ToString("N") + "-thumb.png");
         copy.Files = [.. item.Files.Select(f => CopySyncedFile(f, item.Id, copy.Id))];
@@ -835,7 +853,7 @@ public sealed class ClipStore : IDisposable
             var winner = ordered[0];
             var losers = ordered.Skip(1).ToList();
             winner.CopyCount = group.Sum(i => i.CopyCount);
-            winner.LastCopiedAt = group.Max(i => i.LastCopiedAt);
+            winner.TakeLastCopy(group.MaxBy(i => i.LastCopiedAt)!);
             winner.Label ??= losers.Select(l => l.Label).FirstOrDefault(l => l is not null);
             if (group.Any(i => i.IsPinned))
             {
@@ -1054,14 +1072,16 @@ public sealed class ClipStore : IDisposable
 
     private void Save(ClipItem i) => Exec("""
         INSERT INTO clips (id, created, last_copied, kind, text, preview, rtf, html, hash, files, image_file, thumb_file,
-                           width, height, bytes, source_id, source_name, pinned, pinned_at, label, copy_count, space_id, folder_id, extras)
+                           width, height, bytes, source_id, source_name, pinned, pinned_at, label, copy_count, space_id, folder_id, extras,
+                           copied_on, copied_on_id)
         VALUES ($id, $created, $last, $kind, $text, $preview, $rtf, $html, $hash, $files, $img, $thumb,
-                $w, $h, $bytes, $sid, $sname, $pinned, $pinnedAt, $label, $count, $space, $folder, $extras)
+                $w, $h, $bytes, $sid, $sname, $pinned, $pinnedAt, $label, $count, $space, $folder, $extras, $copiedOn, $copiedOnId)
         ON CONFLICT(id) DO UPDATE SET last_copied = $last, kind = $kind, text = $text, preview = $preview, rtf = $rtf,
             html = $html, hash = $hash, files = $files, image_file = $img, thumb_file = $thumb, width = $w, height = $h,
             bytes = $bytes, source_id = $sid, source_name = $sname, pinned = $pinned, pinned_at = $pinnedAt,
-            label = $label, copy_count = $count, created = $created, folder_id = $folder, extras = $extras
-        """, ("$extras", i.Extras),
+            label = $label, copy_count = $count, created = $created, folder_id = $folder, extras = $extras,
+            copied_on = $copiedOn, copied_on_id = $copiedOnId
+        """, ("$extras", i.Extras), ("$copiedOn", i.CopiedOn), ("$copiedOnId", i.CopiedOnId),
         ("$folder", i.IsPinned && i.FolderId is { } folder ? SyncId(folder) : null),
         ("$id", i.Id.ToString()), ("$created", ToUnix(i.CreatedAt)), ("$last", ToUnix(i.LastCopiedAt)), ("$kind", (int)i.Kind),
         ("$text", i.Text), ("$preview", i.Preview), ("$rtf", i.Rtf), ("$html", i.Html), ("$hash", i.ContentHash),
@@ -1108,6 +1128,8 @@ public sealed class ClipStore : IDisposable
                 OcrText = Str("ocr_text"),
                 FolderId = Guid.TryParse(Str("folder_id"), out var folder) ? folder : null,
                 Extras = Str("extras"),
+                CopiedOn = Str("copied_on"),
+                CopiedOnId = Str("copied_on_id"),
             });
         }
         return list;

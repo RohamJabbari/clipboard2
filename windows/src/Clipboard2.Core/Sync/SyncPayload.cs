@@ -89,6 +89,9 @@ public static partial class SyncPayload
         json["contentHash"] = item.ContentHash;
         // Only saved clips are in a folder; left out otherwise, so fingerprints of other clips stay as they were.
         if (item.IsPinned && item.FolderId is { } folder) json["folder"] = ClipStore.SyncId(folder);
+        // Only when known, so clips copied before it was recorded keep their fingerprints.
+        if (item.CopiedOn is { } copiedOn) json["copiedOn"] = copiedOn;
+        if (item.CopiedOnId is { } copiedOnId) json["copiedOnId"] = copiedOnId;
         return WithExtras(json, item.Extras);
     }
 
@@ -153,7 +156,7 @@ public static partial class SyncPayload
     {
         ["clip"] = ["v", "type", "kind", "text", "preview", "rtf", "html", "files", "fileBlobs", "imageBlob", "thumbBlob", "imageWidth",
                     "imageHeight", "byteCount", "sourceId", "sourceName", "isPinned", "pinnedAt", "label", "copyCount", "createdAt",
-                    "lastCopiedAt", "contentHash", "folder"],
+                    "lastCopiedAt", "contentHash", "folder", "copiedOn", "copiedOnId"],
         ["folder"] = ["v", "type", "name", "label", "parent", "createdAt", "updatedAt"],
         ["snippet"] = ["v", "type", "name", "keyword", "body", "createdAt", "updatedAt"],
         ["secret"] = ["v", "type", "name", "value", "createdAt", "folder"],
@@ -269,6 +272,8 @@ public static partial class SyncPayload
                     CopyCount = Math.Max(1, Int(json, "copyCount")),
                     CreatedAt = created,
                     LastCopiedAt = Time(json, "lastCopiedAt") ?? created,
+                    CopiedOn = Str(json, "copiedOn"),
+                    CopiedOnId = Str(json, "copiedOnId"),
                     Extras = ExtrasOf(json),
                 };
                 // A clip in a folder is saved: clearing isPinned clears the folder.

@@ -24,6 +24,13 @@ struct OpenPositionRuleTests {
         #expect(!PanelViewModel.opensAtNewestCopy(lastSeen: .some(b), newest: a))
         #expect(!PanelViewModel.opensAtNewestCopy(lastSeen: .some(a), newest: nil))
     }
+
+    @Test func neverOpensOnAuth() {
+        #expect(PanelViewModel.openingFilter(after: .auth) == .copies)
+        for filter in PanelFilter.allCases where filter != .auth {
+            #expect(PanelViewModel.openingFilter(after: filter) == filter)
+        }
+    }
 }
 
 @MainActor
