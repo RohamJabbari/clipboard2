@@ -57,7 +57,7 @@ const shutdown = async () => {
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
-await app.listen({ host: "0.0.0.0", port: c.port });
+await app.listen({ host: c.host, port: c.port });
 
 function required(name: string, value: string | undefined): string {
   if (!value) throw new Error(`${name} must be set when BLOB_DIR is`);
