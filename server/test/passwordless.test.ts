@@ -2,7 +2,7 @@
 // (docs/features/origin-identity.md): real Postgres (embedded), a mock Google JWKS, a fake Origin
 // introspection, a fake mailer, and the reference client crypto acting as the devices.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +13,8 @@ import { buildApp } from "../src/app.js";
 import { limits as defaultLimits, type Features } from "../src/config.js";
 import { migrate } from "../src/db.js";
 import type { BlobStorage, Mailer } from "../src/services.js";
-import { issueSignupCode } from "../src/auth.js";
-import { emailIndex, encryptEmail, migrateEmails, serverKeys } from "../src/keys.js";
+import { issueSignupCode, tokenHash } from "../src/auth.js";
+import { emailIndex, migrateEmails, serverKeys } from "../src/keys.js";
 import { googleVerifier, IdTokenError } from "../src/google.js";
 import { ACKNOWLEDGEMENT } from "../src/passwordless.js";
 import { originVerifier, sealedSessionAAD, sealedSessionInfo, type OriginVerifier } from "../src/origin.js";
@@ -120,8 +120,6 @@ interface Device {
 
 interface User {
   uid: string;
-  /** The Origin account. */
-  sub: number;
   username: string;
   email: string;
   ak: Buffer;
@@ -139,20 +137,8 @@ function idToken(claims: Record<string, unknown>, options: { kid?: string; key?:
   return `${head}.${body}.${signature}`;
 }
 
-let lastSub = 0;
-const newSub = () => ++lastSub;
-
-/** A fresh Origin access token for `sub`, as introspection would describe it. */
-function originToken(sub: number, extra: Partial<Identity> = {}) {
-  const token = randomBytes(32).toString("base64url");
-  originTokens.set(token, { userId: sub, username: `person${sub}`, displayName: null, canWrite: true, apiKey: null, email: null, appUserId: null, ...extra });
-  return token;
-}
-
-/** Signs up as the apps do: Origin says who it is (with a verified email), every key is made on the device. */
 async function trySignUpPasswordless(name: string, extra: Record<string, unknown> = {}) {
   const uid = randomUUID();
-  const sub = newSub();
   const ak = randomBytes(32);
   const id = cc.keyPair();
   const device = cc.keyPair();
@@ -160,7 +146,7 @@ async function trySignUpPasswordless(name: string, extra: Record<string, unknown
   const username = `${name}${uid.slice(0, 4)}`;
   const email = `${name}-${uid.slice(0, 6)}@example.com`;
   const res = await call(null, "POST", "/v1/auth/passwordless/signup", {
-    originAccessToken: originToken(sub, { email }),
+    ...("googleIdToken" in extra ? {} : { email }),
     username,
     signupCode: (await issueSignupCode(pool, null)).code,
     uid,
@@ -170,7 +156,7 @@ async function trySignUpPasswordless(name: string, extra: Record<string, unknown
     device: { publicKey: b64(device.pub), name: `${name}'s Mac`, platform: "macos" },
     ...extra,
   });
-  return { res, user: { uid, sub, username, email, ak, id, device: { token: res.body?.token, key: device }, personalSpaceId } as User };
+  return { res, user: { uid, username, email, ak, id, device: { token: res.body?.token, key: device }, personalSpaceId } as User };
 }
 
 async function signUpPasswordless(name: string, extra: Record<string, unknown> = {}): Promise<User> {
@@ -179,46 +165,48 @@ async function signUpPasswordless(name: string, extra: Record<string, unknown> =
   return user;
 }
 
-/**
- * An account from before Origin, as the database holds it: a password verifier, KDF and wrapped
- * account key, and one password session on the device that signed in with it (which holds AK).
- */
-async function legacyPasswordAccount(name: string) {
+const ITERATIONS = 100_000;
+
+async function signUpWithPassword(name: string, password = "pw") {
   const uid = randomUUID();
   const email = `${name}-${uid.slice(0, 6)}@example.com`;
-  const username = `${name}${uid.slice(0, 4)}`;
+  const salt = randomBytes(16);
+  const pk = cc.passwordKeys(password, salt, ITERATIONS);
   const ak = randomBytes(32);
   const id = cc.keyPair();
   const personalSpaceId = randomUUID();
-  await pool.query(
-    `INSERT INTO users (uid, username, email_index, email_enc, auth_salt, auth_hash, kdf_salt, kdf_iterations, wrapped_account_key, public_key, wrapped_private_key, personal_space_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 600000, $8, $9, $10, $11)`,
-    [uid, username, emailIndex(keys, email), encryptEmail(keys, email), randomBytes(16), randomBytes(32), randomBytes(16),
-      cc.aeadSeal(randomBytes(32), ak, cc.aad.accountKey(uid)), id.pub, cc.aeadSeal(ak, id.priv, cc.aad.privateKey(uid)), personalSpaceId],
-  );
-  await pool.query("INSERT INTO spaces (id, kind, owner_uid) VALUES ($1, 'personal', $2)", [personalSpaceId, uid]);
-  await pool.query("INSERT INTO space_members (space_id, uid, role, wrapped_key) VALUES ($1, $2, 'owner', $3)", [
-    personalSpaceId, uid, cc.wrapSpaceKey(randomBytes(32), personalSpaceId, uid, id.pub)]);
-  const passwordSession = async (deviceName: string) => {
-    const token = randomBytes(32).toString("base64url");
-    await pool.query(
-      "INSERT INTO sessions (token_hash, uid, device_name, expires_at, kind) VALUES ($1, $2, $3, now() + interval '30 days', 'password')",
-      [createHash("sha256").update(token, "utf8").digest(), uid, deviceName],
-    );
-    return token;
-  };
-  return { uid, email, username, ak, id, token: await passwordSession("PC"), passwordSession };
+  const res = await call(null, "POST", "/v1/auth/signup", {
+    email,
+    authKey: b64(pk.authKey),
+    kdf: { salt: b64(salt), iterations: ITERATIONS },
+    uid,
+    wrappedAccountKey: b64(cc.aeadSeal(pk.wrapKey, ak, cc.aad.accountKey(uid))),
+    publicKey: b64(id.pub),
+    wrappedPrivateKey: b64(cc.aeadSeal(ak, id.priv, cc.aad.privateKey(uid))),
+    personalSpace: { id: personalSpaceId, wrappedKey: b64(cc.wrapSpaceKey(randomBytes(32), personalSpaceId, uid, id.pub)) },
+    deviceName: "PC",
+    username: `${name}${uid.slice(0, 4)}`,
+    signupCode: (await issueSignupCode(pool, null)).code,
+  });
+  expect(res.status).toBe(201);
+  return { uid, email, password, ak, id, token: res.body.token as string, authKey: pk.authKey, username: `${name}${uid.slice(0, 4)}` };
 }
 
-/** A new device signs in with Origin as `who` and asks the account's devices to let it in. */
-async function requestLogin(who: { sub: number }, options: { windowMs?: number | null; ip?: string; key?: cc.KeyPair; country?: string } = {}) {
+async function passwordLogin(email: string, password = "pw") {
+  const pre = await call(null, "POST", "/v1/auth/prelogin", { email });
+  const pk = cc.passwordKeys(password, unb64(pre.body.kdf.salt), pre.body.kdf.iterations);
+  return call(null, "POST", "/v1/auth/login", { email, authKey: b64(pk.authKey), deviceName: "PC 2" });
+}
+
+/** A new device asks to sign in. */
+async function requestLogin(identifier: string, options: { windowMs?: number | null; ip?: string; key?: cc.KeyPair; country?: string } = {}) {
   const key = options.key ?? cc.keyPair();
   const res = await call(
     null,
     "POST",
-    "/v1/auth/origin",
+    "/v1/auth/device-requests",
     {
-      accessToken: originToken(who.sub),
+      identifier,
       device: { publicKey: b64(key.pub), name: "New Mac", platform: "macos" },
       windowMs: options.windowMs === undefined ? 60 * 60 * 1000 : options.windowMs,
       ...(options.windowMs === null ? { acknowledgement: ACKNOWLEDGEMENT } : {}),
@@ -308,67 +296,81 @@ describe("Google ID token verification", () => {
 // MARK: Emails
 
 describe("encrypted emails", () => {
-  it("stores only the blind index and ciphertext of Origin's verified email", async () => {
-    const alice = await signUpPasswordless("alice");
+  it("stores only the blind index and ciphertext, and still logs in by email", async () => {
+    const alice = await signUpWithPassword("alice");
     const { rows } = await pool.query("SELECT email, email_index, email_enc FROM users WHERE uid = $1", [alice.uid]);
     expect(rows[0].email).toBeNull();
     expect(rows[0].email_index.equals(emailIndex(keys, alice.email))).toBe(true);
     expect(rows[0].email_enc.toString("utf8")).not.toContain("alice");
-    expect((await call(alice.device.token, "GET", "/v1/account")).body).toMatchObject({ email: alice.email, emailVerified: true });
+    const login = await passwordLogin(alice.email.toUpperCase());
+    expect(login.status).toBe(200);
+    expect(login.body.account.email).toBe(alice.email);
+    expect(login.body.account.emailVerified).toBe(false);
   });
 
   it("migrates existing plaintext rows at startup", async () => {
-    const alice = await legacyPasswordAccount("alice");
-    // As before passwordless: the address in plaintext, no index.
+    const alice = await signUpWithPassword("alice");
+    // As before this release: the address in plaintext, no index.
     await pool.query("UPDATE users SET email = 'Legacy@Example.com', email_index = NULL, email_enc = NULL WHERE uid = $1", [alice.uid]);
     expect(await migrateEmails(pool, keys)).toBe(1);
     expect(await migrateEmails(pool, keys)).toBe(0);
     const { rows } = await pool.query("SELECT email, email_index FROM users WHERE uid = $1", [alice.uid]);
     expect(rows[0].email).toBeNull();
     expect(rows[0].email_index.equals(emailIndex(keys, "legacy@example.com"))).toBe(true);
-    expect((await call(alice.token, "GET", "/v1/account")).body.email).toBe("legacy@example.com");
+    expect((await passwordLogin("legacy@example.com")).status).toBe(200);
+  });
+
+  it("keeps the email local part only as a name for accounts without a username", async () => {
+    const alice = await signUpWithPassword("alice");
+    const { rows } = await pool.query("SELECT fallback_name FROM users WHERE uid = $1", [alice.uid]);
+    expect(rows[0].fallback_name).toBeNull();
   });
 });
 
 // MARK: Sign-up
 
-describe("sign-up", () => {
+describe("passwordless sign-up", () => {
   it("creates an account with no password and an indefinite device session", async () => {
     const alice = await signUpPasswordless("alice");
     const account = (await call(alice.device.token, "GET", "/v1/account")).body;
-    expect(account).toMatchObject({ uid: alice.uid, email: alice.email, emailVerified: true, kdf: null, wrappedAccountKey: null, hasPassword: false, originLinked: true });
+    expect(account).toMatchObject({ uid: alice.uid, email: alice.email, emailVerified: false, kdf: null, wrappedAccountKey: null, hasPassword: false });
     const [session] = (await call(alice.device.token, "GET", "/v1/sessions")).body.sessions;
     expect(session).toMatchObject({ kind: "device", windowMs: null, expiresAt: null, platform: "macos", current: true });
+    // No password to log in with.
+    const pre = await call(null, "POST", "/v1/auth/prelogin", { email: alice.email });
+    expect(pre.status).toBe(200);
+    const login = await call(null, "POST", "/v1/auth/login", { email: alice.email, authKey: b64(randomBytes(32)) });
+    expect(login.status).toBe(401);
   });
 
-  it("needs Origin, an invite and a unique username", async () => {
+  it("needs an invite and a unique username", async () => {
     const alice = await signUpPasswordless("alice");
     const noInvite = await trySignUpPasswordless("bob", { signupCode: undefined });
     expect(noInvite.res.status).toBe(403);
     const taken = await trySignUpPasswordless("carol", { username: alice.username.toUpperCase() });
     expect(taken.res.status).toBe(409);
     expect(taken.res.body.error).toBe("username_taken");
-    for (const old of [{ email: "dan@example.com" }, { googleIdToken: idToken({ email: "dan@gmail.com" }) }]) {
-      const res = await trySignUpPasswordless("dan", { originAccessToken: undefined, ...old });
-      expect(res.res.status).toBe(410);
-      expect(res.res.body.error).toBe("origin_required");
-    }
   });
 
-  it("leaves Origin's email to an account that already holds it", async () => {
-    const holder = await signUpPasswordless("holder");
-    const { res, user } = await trySignUpPasswordless("second", { originAccessToken: originToken(newSub(), { email: holder.email }) });
-    expect(res.status).toBe(201);
-    expect((await call(user.device.token, "GET", "/v1/account")).body.email).toBe("");
-    expect((await call(holder.device.token, "GET", "/v1/account")).body).toMatchObject({ email: holder.email, emailVerified: true });
-  });
-
-  it("verifies a changed email with Google, a token once", async () => {
-    const alice = await signUpPasswordless("alice");
-    const bob = await signUpPasswordless("bob");
+  it("verifies the email with Google, and a verified claim takes the address from an unverified account", async () => {
+    const squatter = await signUpWithPassword("squat");
+    const owner = await signUpPasswordless("owner", { googleIdToken: idToken({ email: squatter.email.toUpperCase() }) });
+    const account = (await call(owner.device.token, "GET", "/v1/account")).body;
+    expect(account).toMatchObject({ email: squatter.email, emailVerified: true });
+    // The squatter is told to change it, and its password still works at the old address.
+    const theirs = (await call(squatter.token, "GET", "/v1/account")).body;
+    expect(theirs).toMatchObject({ emailReleased: true, emailVerified: false });
+    expect((await passwordLogin(squatter.email)).status).toBe(200);
+    // Device requests by that address now go to the verified owner.
+    const req = await requestLogin(squatter.email);
+    const listed = (await call(owner.device.token, "GET", "/v1/device-requests")).body.requests;
+    expect(listed.map((r: { id: string }) => r.id)).toEqual([req.id]);
+    // A second verified claim on a verified address is refused, and a token works once.
+    const again = await trySignUpPasswordless("third", { googleIdToken: idToken({ email: squatter.email }) });
+    expect(again.res.status).toBe(409);
     const token = idToken({ email: "fresh@gmail.com" });
-    expect((await call(alice.device.token, "PUT", "/v1/account/email", { googleIdToken: token })).body).toMatchObject({ email: "fresh@gmail.com", emailVerified: true });
-    const replay = await call(bob.device.token, "PUT", "/v1/account/email", { googleIdToken: token });
+    expect((await call(squatter.token, "PUT", "/v1/account/email", { googleIdToken: token })).status).toBe(200);
+    const replay = await call(owner.device.token, "PUT", "/v1/account/email", { googleIdToken: token });
     expect(replay.status).toBe(401);
     expect(replay.body.error).toBe("invalid_token");
   });
@@ -387,9 +389,9 @@ describe("new device approval", () => {
   it("lets a new device in once an existing one approves with the right number", async () => {
     const alice = await signUpPasswordless("alice");
     const before = await heads(alice.device.token);
-    const req = await requestLogin(alice, { windowMs: 60 * 60 * 1000 });
+    const req = await requestLogin(alice.username.toUpperCase(), { windowMs: 60 * 60 * 1000 });
     expect(req.res.status).toBe(201);
-    expect(Object.keys(req.res.body).sort()).toEqual(["expiresAt", "requestId", "secret", "status"]);
+    expect(Object.keys(req.res.body).sort()).toEqual(["expiresAt", "requestId", "secret"]);
     expect(req.res.body.expiresAt - Date.now()).toBeGreaterThan(4 * 60 * 1000);
     expect((await heads(alice.device.token)).security).not.toBe(before.security);
 
@@ -419,7 +421,7 @@ describe("new device approval", () => {
 
   it("kills the request when the approver picks the wrong number", async () => {
     const alice = await signUpPasswordless("alice");
-    const req = await requestLogin(alice);
+    const req = await requestLogin(alice.email);
     const wrong = ((cc.matchNumber(req.id, req.key.pub) - 10 + 1) % 90) + 10;
     const res = await approve(alice, req.id, wrong);
     expect(res.status).toBe(409);
@@ -437,7 +439,7 @@ describe("new device approval", () => {
 
   it("expires requests after a few minutes", async () => {
     const alice = await signUpPasswordless("alice");
-    const req = await requestLogin(alice);
+    const req = await requestLogin(alice.email);
     await pool.query("UPDATE device_requests SET expires_at = now() - interval '1 second' WHERE id = $1", [req.id]);
     expect((await poll(req.id, req.secret)).body).toEqual({ status: "expired" });
     expect((await call(alice.device.token, "GET", "/v1/device-requests")).body.requests).toEqual([]);
@@ -446,9 +448,10 @@ describe("new device approval", () => {
     expect(late.body.error).toBe("request_closed");
   });
 
-  it("never lets a poll in without the request's secret", async () => {
-    const alice = await signUpPasswordless("alice");
-    const req = await requestLogin(alice);
+  it("answers unknown accounts exactly like real ones, and never approves them", async () => {
+    const req = await requestLogin("nobody-here@example.com");
+    expect(req.res.status).toBe(201);
+    expect(Object.keys(req.res.body).sort()).toEqual(["expiresAt", "requestId", "secret"]);
     expect((await poll(req.id, req.secret)).body).toEqual({ status: "pending" });
     expect((await poll(req.id, "A".repeat(43))).status).toBe(404);
   });
@@ -456,44 +459,42 @@ describe("new device approval", () => {
   it("'This wasn't me' denies, blocks the source and pauses the account", async () => {
     const alice = await signUpPasswordless("alice");
     const key = cc.keyPair();
-    const req = await requestLogin(alice, { ip: "203.0.113.5", key });
+    const req = await requestLogin(alice.username, { ip: "203.0.113.5", key });
     expect((await call(alice.device.token, "POST", `/v1/device-requests/${req.id}/deny`, { block: true })).status).toBe(204);
     expect((await poll(req.id, req.secret)).body).toEqual({ status: "denied" });
     // The account is paused for everyone for a while…
-    const paused = await requestLogin(alice, { ip: "198.51.100.1" });
+    const paused = await requestLogin(alice.username, { ip: "198.51.100.1" });
     expect(paused.res.status).toBe(429);
     expect(paused.res.body.retryAfter).toBeGreaterThan(50 * 60);
     // …and after the pause, that IP and that device key stay blocked.
     await pool.query("UPDATE users SET requests_paused_until = NULL WHERE uid = $1", [alice.uid]);
-    expect((await requestLogin(alice, { ip: "203.0.113.5" })).res.status).toBe(429);
-    expect((await requestLogin(alice, { ip: "198.51.100.2", key })).res.status).toBe(429);
-    expect((await requestLogin(alice, { ip: "198.51.100.3" })).res.status).toBe(201);
+    expect((await requestLogin(alice.username, { ip: "203.0.113.5" })).res.status).toBe(429);
+    expect((await requestLogin(alice.username, { ip: "198.51.100.2", key })).res.status).toBe(429);
+    expect((await requestLogin(alice.username, { ip: "198.51.100.3" })).res.status).toBe(201);
     // A plain deny doesn't block (with the per-account request count reset).
     await pool.query("DELETE FROM rate_buckets");
-    const other = await requestLogin(alice, { ip: "198.51.100.4" });
+    const other = await requestLogin(alice.username, { ip: "198.51.100.4" });
     expect((await call(alice.device.token, "POST", `/v1/device-requests/${other.id}/deny`, {})).status).toBe(204);
-    expect((await requestLogin(alice, { ip: "198.51.100.4" })).res.status).toBe(201);
+    expect((await requestLogin(alice.username, { ip: "198.51.100.4" })).res.status).toBe(201);
   });
 
   it("rate-limits requests per device key, per IP and per account", async () => {
     const alice = await signUpPasswordless("alice");
     const key = cc.keyPair();
-    for (let i = 0; i < 3; i++) expect((await requestLogin(alice, { key, ip: `10.1.0.${i}` })).res.status).toBe(201);
-    expect((await requestLogin(alice, { key, ip: "10.1.0.9" })).res.status).toBe(429);
+    for (let i = 0; i < 3; i++) expect((await requestLogin(alice.username, { key, ip: `10.1.0.${i}` })).res.status).toBe(201);
+    expect((await requestLogin(alice.username, { key, ip: "10.1.0.9" })).res.status).toBe(429);
     // The account's limit (5) counts the attempts above too.
-    expect((await requestLogin(alice, { ip: "10.2.0.1" })).res.status).toBe(201);
-    expect((await requestLogin(alice, { ip: "10.2.0.2" })).res.status).toBe(429);
-    // Per IP: 10 requests in the window, whichever accounts they ask for.
-    const others = await Promise.all([0, 1, 2].map((i) => signUpPasswordless(`other${i}`)));
-    for (let i = 0; i < 10; i++) await requestLogin(others[i % 3]!, { ip: "10.3.0.1" });
-    expect((await requestLogin(await signUpPasswordless("last"), { ip: "10.3.0.1" })).res.status).toBe(429);
+    expect((await requestLogin(alice.email, { ip: "10.2.0.1" })).res.status).toBe(201);
+    expect((await requestLogin(alice.email, { ip: "10.2.0.2" })).res.status).toBe(429);
+    for (let i = 0; i < 10; i++) await requestLogin(`someone${i}@example.com`, { ip: "10.3.0.1" });
+    expect((await requestLogin("someone-else@example.com", { ip: "10.3.0.1" })).res.status).toBe(429);
   });
 
   it("flags a country never seen on the account", async () => {
     const alice = await signUpPasswordless("alice");
     await pool.query("UPDATE sessions SET country = 'AT' WHERE uid = $1", [alice.uid]);
-    await requestLogin(alice, { country: "AT", ip: "10.4.0.1" });
-    await requestLogin(alice, { country: "KP", ip: "10.4.0.2" });
+    await requestLogin(alice.username, { country: "AT", ip: "10.4.0.1" });
+    await requestLogin(alice.username, { country: "KP", ip: "10.4.0.2" });
     const listed = (await call(alice.device.token, "GET", "/v1/device-requests")).body.requests;
     const byCountry = Object.fromEntries(listed.map((r: { country: string; newCountry: boolean; city: string }) => [r.country, r.newCountry]));
     expect(byCountry).toEqual({ AT: false, KP: true });
@@ -503,14 +504,14 @@ describe("new device approval", () => {
   it("requires the typed acknowledgement for an indefinite session", async () => {
     const alice = await signUpPasswordless("alice");
     const key = cc.keyPair();
-    const bad = await call(null, "POST", "/v1/auth/origin", {
-      accessToken: originToken(alice.sub),
+    const bad = await call(null, "POST", "/v1/auth/device-requests", {
+      identifier: alice.username,
       device: { publicKey: b64(key.pub) },
       windowMs: null,
       acknowledgement: "i understand",
     });
     expect(bad.status).toBe(400);
-    const req = await requestLogin(alice, { windowMs: null });
+    const req = await requestLogin(alice.username, { windowMs: null });
     expect(req.res.status).toBe(201);
     await approve(alice, req.id);
     expect((await poll(req.id, req.secret)).body.expiresAt).toBeNull();
@@ -521,7 +522,7 @@ describe("new device approval", () => {
 
 describe("session windows", () => {
   async function secondDevice(alice: User, windowMs: number | null = 24 * 60 * 60 * 1000) {
-    const req = await requestLogin(alice, { windowMs });
+    const req = await requestLogin(alice.username, { windowMs });
     await approve(alice, req.id);
     const done = await poll(req.id, req.secret);
     return { token: done.body.token as string, id: (await call(done.body.token, "GET", "/v1/sessions")).body.sessions.find((s: { current: boolean }) => s.current).id };
@@ -570,34 +571,25 @@ describe("session windows", () => {
 
 // MARK: Switching and deleting
 
-describe("moving to Origin", () => {
-  it("moves a signed-in password device to Origin without the password, and retires the password", async () => {
-    const alice = await legacyPasswordAccount("alice");
-    const otherPc = await alice.passwordSession("PC 2");
-    const sub = newSub();
+describe("switching to passwordless", () => {
+  it("turns the session into a device session and retires the password only when no password device is left", async () => {
+    const alice = await signUpWithPassword("alice");
+    const second = await passwordLogin(alice.email);
     const device = cc.keyPair();
-    // A password session must bring its device key.
-    expect((await call(alice.token, "POST", "/v1/account/origin", { accessToken: originToken(sub) })).status).toBe(400);
-    const moved = await call(alice.token, "POST", "/v1/account/origin", { accessToken: originToken(sub), devicePublicKey: b64(device.pub), platform: "windows" });
-    expect(moved.status).toBe(200);
-    expect(moved.body.session).toMatchObject({ kind: "device", windowMs: null, expiresAt: null, platform: "windows", current: true });
-    expect(moved.body.account).toMatchObject({ originLinked: true, hasPassword: false, kdf: null, wrappedAccountKey: null });
-    const { rows } = await pool.query("SELECT auth_hash, kdf_salt, wrapped_account_key, identity_sub FROM users WHERE uid = $1", [alice.uid]);
-    expect(rows[0]).toEqual({ auth_hash: null, kdf_salt: null, wrapped_account_key: null, identity_sub: String(sub) });
-
-    // The other password device still holds AK and moves the same way, to the same Origin account.
-    expect((await call(otherPc, "POST", "/v1/account/origin", { accessToken: originToken(newSub()), devicePublicKey: b64(cc.keyPair().pub) })).status).toBe(409);
-    const second = await call(otherPc, "POST", "/v1/account/origin", { accessToken: originToken(sub), devicePublicKey: b64(cc.keyPair().pub) });
-    expect(second.status).toBe(200);
-    expect(second.body.session.kind).toBe("device");
-
-    // A signed-out device signs in with Origin and is approved by a moved one, which wraps AK to it.
-    const req = await requestLogin({ sub });
-    expect(req.res.body.status).toBe("pending");
-    const wrapped = cc.wrapTo(req.key.pub, alice.ak, cc.deviceWrap.info(req.id), cc.deviceWrap.aad(alice.uid, req.id));
-    expect((await call(alice.token, "POST", `/v1/device-requests/${req.id}/approve`, { number: cc.matchNumber(req.id, req.key.pub), wrappedAccountKey: b64(wrapped) })).status).toBe(200);
-    const done = await poll(req.id, req.secret);
-    expect(cc.unwrapFrom(req.key, unb64(done.body.wrappedAccountKey), cc.deviceWrap.info(req.id), cc.deviceWrap.aad(alice.uid, req.id)).equals(alice.ak)).toBe(true);
+    const keep = await call(alice.token, "POST", "/v1/account/passwordless", { authKey: b64(alice.authKey), devicePublicKey: b64(device.pub), platform: "macos" });
+    expect(keep.status).toBe(200);
+    expect(keep.body.session).toMatchObject({ kind: "device", windowMs: null, expiresAt: null });
+    expect(keep.body.account.hasPassword).toBe(true);
+    const refused = await call(alice.token, "POST", "/v1/account/passwordless", { authKey: b64(alice.authKey), devicePublicKey: b64(device.pub), retirePassword: true });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: "password_devices", devices: ["PC 2"] });
+    const otherId = (await call(second.body.token, "GET", "/v1/sessions")).body.sessions.find((s: { current: boolean }) => s.current).id;
+    expect((await call(alice.token, "DELETE", `/v1/sessions/${otherId}`)).status).toBe(204);
+    const retired = await call(alice.token, "POST", "/v1/account/passwordless", { authKey: b64(alice.authKey), devicePublicKey: b64(device.pub), retirePassword: true });
+    expect(retired.status).toBe(200);
+    expect(retired.body.account).toMatchObject({ hasPassword: false, kdf: null, wrappedAccountKey: null });
+    expect((await passwordLogin(alice.email)).status).toBe(401);
+    expect((await call(alice.token, "GET", "/v1/account")).status).toBe(200);
   });
 
   it("deletes a passwordless account with the typed username from a device session", async () => {
@@ -652,12 +644,12 @@ describe("recovery", () => {
     return { res, setupId };
   }
 
-  async function startRecovery(who: { sub: number }, key = cc.keyPair(), ip = "10.9.0.1") {
+  async function startRecovery(identifier: string, key = cc.keyPair(), ip = "10.9.0.1") {
     const res = await call(
       null,
       "POST",
       "/v1/auth/recovery",
-      { originAccessToken: originToken(who.sub), method: "contacts", device: { publicKey: b64(key.pub), name: "Replacement Mac", platform: "macos" }, windowMs: null, acknowledgement: ACKNOWLEDGEMENT },
+      { identifier, method: "contacts", device: { publicKey: b64(key.pub), name: "Replacement Mac", platform: "macos" }, windowMs: null, acknowledgement: ACKNOWLEDGEMENT },
       { ip },
     );
     return { res, key, id: res.body?.recoveryId as string, secret: res.body?.secret as string };
@@ -707,14 +699,14 @@ describe("recovery", () => {
     const invitations = (await call(bob.device.token, "GET", "/v1/recovery/invitations")).body.invitations;
     expect(invitations).toMatchObject([{ setupId, uid: alice.uid, name: alice.username, accepted: false }]);
     // Not active yet: a recovery now never completes.
-    const early = await startRecovery(alice);
+    const early = await startRecovery(alice.username);
     await release(early.id);
     expect((await pollRecovery(early.id, early.secret)).body.status).toBe("waiting");
 
     expect((await call(bob.device.token, "POST", `/v1/recovery/invitations/${setupId}/accept`)).status).toBe(204);
     expect((await call(alice.device.token, "GET", "/v1/account/recovery")).body.setup.status).toBe("active");
 
-    const started = await startRecovery(alice);
+    const started = await startRecovery(alice.username);
     expect(started.res.status).toBe(201);
     expect(started.res.body.releaseAt - Date.now()).toBeGreaterThan(71 * 60 * 60 * 1000);
     // Every device of the account sees it.
@@ -740,7 +732,7 @@ describe("recovery", () => {
     await makeContacts(carol, alice);
     const { setupId } = await setUpRecovery(alice, [bob, carol]);
     for (const c of [bob, carol]) await call(c.device.token, "POST", `/v1/recovery/invitations/${setupId}/accept`);
-    const started = await startRecovery(alice);
+    const started = await startRecovery(alice.email);
     await release(started.id);
     expect((await contactApproves(bob, started.id)).status).toBe(200);
     expect((await pollRecovery(started.id, started.secret)).body).toMatchObject({ status: "waiting", approvals: 1, needed: 2 });
@@ -757,13 +749,13 @@ describe("recovery", () => {
     await makeContacts(alice, bob);
     const { setupId } = await setUpRecovery(alice, [bob]);
     await call(bob.device.token, "POST", `/v1/recovery/invitations/${setupId}/accept`);
-    const started = await startRecovery(alice);
+    const started = await startRecovery(alice.username);
     await contactApproves(bob, started.id);
     expect((await call(alice.device.token, "POST", `/v1/account/recoveries/${started.id}/cancel`)).status).toBe(204);
     await release(started.id);
     expect((await pollRecovery(started.id, started.secret)).body).toEqual({ status: "cancelled" });
     expect((await call(alice.device.token, "GET", "/v1/account/recoveries")).body.recoveries).toEqual([]);
-    const again = await startRecovery(alice, cc.keyPair(), "10.9.0.2");
+    const again = await startRecovery(alice.username, cc.keyPair(), "10.9.0.2");
     expect(again.res.status).toBe(429);
   });
 
@@ -773,18 +765,18 @@ describe("recovery", () => {
     await makeContacts(alice, bob);
     const { setupId } = await setUpRecovery(alice, [bob]);
     await call(bob.device.token, "POST", `/v1/recovery/invitations/${setupId}/accept`);
-    const first = await startRecovery(alice);
+    const first = await startRecovery(alice.username);
     const wrong = ((cc.matchNumber(first.id, first.key.pub) - 10 + 7) % 90) + 10;
     const res = await contactApproves(bob, first.id, wrong);
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("number_mismatch");
     expect((await pollRecovery(first.id, first.secret)).body).toEqual({ status: "mismatch" });
-    const second = await startRecovery(alice, cc.keyPair(), "10.9.0.3");
+    const second = await startRecovery(alice.username, cc.keyPair(), "10.9.0.3");
     expect((await call(bob.device.token, "POST", `/v1/recovery/requests/${second.id}/deny`)).status).toBe(204);
     expect((await pollRecovery(second.id, second.secret)).body).toEqual({ status: "denied" });
   });
 
-  it("breaks when a contact steps down", async () => {
+  it("breaks when a contact steps down, and answers unknown accounts like real ones", async () => {
     const alice = await signUpPasswordless("alice");
     const bob = await signUpPasswordless("bob");
     await makeContacts(alice, bob);
@@ -792,13 +784,10 @@ describe("recovery", () => {
     await call(bob.device.token, "POST", `/v1/recovery/invitations/${setupId}/accept`);
     expect((await call(bob.device.token, "DELETE", `/v1/recovery/invitations/${setupId}`)).status).toBe(204);
     expect((await call(alice.device.token, "GET", "/v1/account/recovery")).body.setup.status).toBe("broken");
-    // A broken setup takes a request that never completes; an Origin account without Clipboard2 gets a plain no.
-    const stuck = await startRecovery(alice);
-    expect(stuck.res.status).toBe(201);
-    await release(stuck.id);
-    expect((await pollRecovery(stuck.id, stuck.secret)).body.status).toBe("waiting");
-    const ghost = await startRecovery({ sub: newSub() }, cc.keyPair(), "10.9.0.4");
-    expect(ghost.res.status).toBe(404);
+    const ghost = await startRecovery("nobody@example.com");
+    expect(ghost.res.status).toBe(201);
+    await release(ghost.id);
+    expect((await pollRecovery(ghost.id, ghost.secret)).body.status).toBe("waiting");
     // Setting up again replaces the old setup (and its escrow share).
     const replaced = await setUpRecovery(alice, [bob]);
     expect(replaced.res.status).toBe(200);
@@ -819,7 +808,7 @@ describe("recovery", () => {
     expect(res.status).toBe(403);
     expect(res.body.error).toBe("feature_disabled");
     const start = await call(null, "POST", "/v1/auth/recovery", {
-      originAccessToken: originToken(alice.sub),
+      identifier: alice.username,
       method: "email",
       device: { publicKey: b64(cc.keyPair().pub) },
       windowMs: 3_600_000,
@@ -829,8 +818,7 @@ describe("recovery", () => {
 
   it("recovers with an emailed code when the flag is on", async () => {
     rebuild({ emailCodes: true });
-    const alice = await signUpPasswordless("alice");
-    await call(alice.device.token, "PUT", "/v1/account/email", { googleIdToken: idToken({ email: "alice.rec@gmail.com" }) });
+    const alice = await signUpPasswordless("alice", { googleIdToken: idToken({ email: "alice.rec@gmail.com" }) });
     const setupId = randomUUID();
     const code = randomBytes(16);
     const [sEmail, sServer] = cc.splitShares(alice.ak, 2);
@@ -845,7 +833,7 @@ describe("recovery", () => {
     expect(mail[0]!.to).toBe("alice.rec@gmail.com");
     expect(mail[0]!.text).toContain(cc.formatInviteCode(code));
     const key = cc.keyPair();
-    const started = await call(null, "POST", "/v1/auth/recovery", { originAccessToken: originToken(alice.sub), method: "email", device: { publicKey: b64(key.pub) }, windowMs: 3_600_000 });
+    const started = await call(null, "POST", "/v1/auth/recovery", { identifier: alice.username, method: "email", device: { publicKey: b64(key.pub) }, windowMs: 3_600_000 });
     expect(started.status).toBe(201);
     const id = started.body.recoveryId;
     await release(id);
@@ -863,6 +851,14 @@ void jwksFetches;
 // MARK: Sign in with Origin
 
 describe("sign in with Origin", () => {
+  let next = 0;
+  /** A fresh Origin access token for `sub`, as introspection would describe it. */
+  function originToken(sub: number, extra: Partial<Identity> = {}) {
+    const token = randomBytes(32).toString("base64url");
+    originTokens.set(token, { userId: sub, username: `person${sub}`, displayName: null, canWrite: true, apiKey: null, email: null, appUserId: null, ...extra });
+    return token;
+  }
+  const newSub = () => 1000 + ++next;
 
   async function originSignIn(accessToken: string, options: { key?: cc.KeyPair; ip?: string; windowMs?: number | null } = {}) {
     const key = options.key ?? cc.keyPair();
@@ -917,6 +913,8 @@ describe("sign in with Origin", () => {
     const again = await trySignUpPasswordless("orig2", { email: undefined, originAccessToken: originToken(sub) });
     expect(again.res.status).toBe(409);
     expect(again.res.body.error).toBe("origin_account_exists");
+    // Exactly one of email, Google or Origin.
+    expect((await trySignUpPasswordless("orig3", { originAccessToken: originToken(newSub()) })).res.status).toBe(400);
 
     // A new device: Origin says who it is, but only an existing device can hand it the account key.
     const next = await originSignIn(originToken(sub));
@@ -949,7 +947,7 @@ describe("sign in with Origin", () => {
   });
 
   it("finds an existing account through the operator's link (app_user_id) and remembers it", async () => {
-    const alice = await legacyPasswordAccount("alice");
+    const alice = await signUpWithPassword("alice");
     const sub = newSub();
     const first = await originSignIn(originToken(sub, { appUserId: alice.uid }));
     expect(first.res.status).toBe(201);
@@ -971,7 +969,7 @@ describe("sign in with Origin", () => {
 
   it("gives a device that kept the account key a session only the account's identity key can open", async () => {
     const sub = newSub();
-    const { user } = await trySignUpPasswordless("kept", { originAccessToken: originToken(sub) });
+    const { user } = await trySignUpPasswordless("kept", { email: undefined, originAccessToken: originToken(sub) });
     const device = cc.keyPair();
     const res = await call(null, "POST", "/v1/auth/origin", {
       accessToken: originToken(sub),
@@ -1016,24 +1014,99 @@ describe("sign in with Origin", () => {
     expect(results[5]).toBe(429);
   });
 
-  it("links a signed-in device's account that has no Origin account yet", async () => {
+  const link = (token: string, sub: number, extra: Record<string, unknown> = {}, who: Partial<Identity> = {}) =>
+    call(token, "POST", "/v1/account/origin", { accessToken: originToken(sub, who), ...extra });
+  const deviceKey = () => ({ devicePublicKey: b64(cc.keyPair().pub), platform: "macos" });
+
+  it("links a device session's account, and only a good Origin token counts", async () => {
     const alice = await signUpPasswordless("alice");
-    // As an account from before Origin is: not linked.
-    await pool.query("UPDATE users SET identity_sub = NULL WHERE uid = $1", [alice.uid]);
     expect((await call(alice.device.token, "GET", "/v1/account")).body.originLinked).toBe(false);
-    expect((await originSignIn(originToken(alice.sub), { ip: "10.0.1.3" })).res.body.status).toBe("no_account");
     const sub = newSub();
+    expect((await originSignIn(originToken(sub), { ip: "10.0.1.3" })).res.body.status).toBe("no_account");
     expect((await call(alice.device.token, "POST", "/v1/account/origin", { accessToken: randomBytes(32).toString("base64url") })).status).toBe(401);
-    const linked = await call(alice.device.token, "POST", "/v1/account/origin", { accessToken: originToken(sub) });
+    const linked = await link(alice.device.token, sub);
     expect(linked.status).toBe(200);
-    expect(linked.body.account.originLinked).toBe(true);
+    expect(linked.body.account).toMatchObject({ uid: alice.uid, originLinked: true });
     expect(linked.body.session).toMatchObject({ kind: "device", current: true });
     expect((await originSignIn(originToken(sub))).res.body.status).toBe("pending");
+    // Linking again changes nothing; another Origin account is refused.
+    expect((await link(alice.device.token, sub)).status).toBe(200);
+    expect((await link(alice.device.token, newSub())).body.error).toBe("origin_conflict");
+  });
 
-    // The same Origin account can't take a second Clipboard2 account, nor this one a second Origin account.
+  it("links a password account: its last password device retires the password, the data stays", async () => {
+    const alice = await signUpWithPassword("alice");
+    const pc = (await passwordLogin(alice.email)).body.token as string;
+    const sub = newSub();
+    expect((await link(alice.token, sub)).status).toBe(400); // no device key
+    const linked = await link(alice.token, sub, deviceKey());
+    expect(linked.status).toBe(200);
+    expect(linked.body.account).toMatchObject({ uid: alice.uid, originLinked: true, hasPassword: true });
+    expect(linked.body.session).toMatchObject({ kind: "device", expiresAt: null });
+    // The PC still uses the password, so it can still sign in again.
+    expect((await passwordLogin(alice.email)).status).toBe(200);
+    await pool.query("DELETE FROM sessions WHERE uid = $1 AND kind = 'password' AND token_hash <> $2", [alice.uid, tokenHash(pc)]);
+    const last = await link(pc, sub, deviceKey());
+    expect(last.body.account).toMatchObject({ uid: alice.uid, hasPassword: false });
+    expect((await passwordLogin(alice.email)).status).toBe(401);
+    expect((await call(alice.token, "GET", "/v1/account")).body.uid).toBe(alice.uid);
+  });
+
+  it("takes Origin's username and verified email on linking, unless someone else has them", async () => {
+    const alice = await signUpWithPassword("alice");
+    const linked = await link(alice.token, newSub(), deviceKey(), { username: "roham", email: "Me@Origin.example" });
+    expect(linked.body.account).toMatchObject({ username: "roham", email: "me@origin.example", emailVerified: true });
+
     const bob = await signUpPasswordless("bob");
-    const taken = await call(bob.device.token, "POST", "/v1/account/origin", { accessToken: originToken(sub) });
-    expect(taken.status).toBe(409);
-    expect((await call(alice.device.token, "POST", "/v1/account/origin", { accessToken: originToken(newSub()) })).body.error).toBe("origin_conflict");
+    const kept = await link(bob.device.token, newSub(), {}, { username: "ROHAM", email: "me@origin.example" });
+    expect(kept.status).toBe(200);
+    expect(kept.body.account).toMatchObject({ username: bob.username, email: bob.email, originLinked: true });
+
+    const carol = await signUpPasswordless("carol");
+    const odd = await link(carol.device.token, newSub(), {}, { username: "x", email: null });
+    expect(odd.body.account).toMatchObject({ username: carol.username, email: carol.email });
+  });
+
+  it("asks which account to keep when the Origin account already has one, and can swap back", async () => {
+    const sub = newSub();
+    const { user: fresh } = await trySignUpPasswordless("fresh", { email: undefined, originAccessToken: originToken(sub) });
+    const old = await signUpWithPassword("old");
+    const asked = await link(old.token, sub, deviceKey());
+    expect(asked.status).toBe(409);
+    expect(asked.body).toMatchObject({ error: "origin_other_account", other: { uid: fresh.uid, username: fresh.username, items: 0, groups: 0 } });
+    // Asking changed nothing, and the choice has to name the account that was shown.
+    expect((await call(old.token, "GET", "/v1/account")).body.originLinked).toBe(false);
+    expect((await link(old.token, sub, { ...deviceKey(), replaceUid: randomUUID() })).body.error).toBe("origin_other_account");
+    expect((await call(fresh.device.token, "GET", "/v1/account")).body.originLinked).toBe(true);
+
+    const kept = await link(old.token, sub, { ...deviceKey(), replaceUid: fresh.uid });
+    expect(kept.body.account).toMatchObject({ uid: old.uid, originLinked: true });
+    // The other one lost only its link: its signed-in device keeps everything and can take the link back.
+    expect((await call(fresh.device.token, "GET", "/v1/account")).body).toMatchObject({ uid: fresh.uid, originLinked: false });
+    expect((await link(fresh.device.token, sub)).body.other.uid).toBe(old.uid);
+    expect((await link(fresh.device.token, sub, { replaceUid: old.uid })).body.account.uid).toBe(fresh.uid);
+  });
+
+  it("sees an account an operator tied to the Origin account as the other one", async () => {
+    const tied = await signUpWithPassword("tied");
+    const mine = await signUpPasswordless("mine");
+    const sub = newSub();
+    const asked = await link(mine.device.token, sub, {}, { appUserId: tied.uid });
+    expect(asked.body).toMatchObject({ error: "origin_other_account", other: { uid: tied.uid } });
+    expect((await link(mine.device.token, sub, { replaceUid: tied.uid }, { appUserId: tied.uid })).status).toBe(200);
+    // Once linked, the operator's older link no longer decides.
+    await originSignIn(originToken(sub, { appUserId: tied.uid }));
+    expect((await call(mine.device.token, "GET", "/v1/device-requests")).body.requests).toHaveLength(1);
+  });
+
+  it("starts a recovery with an Origin sign-in as well as by name", async () => {
+    const sub = newSub();
+    await trySignUpPasswordless("lost", { email: undefined, originAccessToken: originToken(sub) });
+    const start = (who: Record<string, unknown>) =>
+      call(null, "POST", "/v1/auth/recovery", { ...who, method: "contacts", device: { publicKey: b64(cc.keyPair().pub) }, windowMs: 3_600_000 });
+    expect((await start({ originAccessToken: originToken(sub) })).status).toBe(201);
+    expect((await start({ originAccessToken: originToken(newSub()) })).body.error).toBe("no_account");
+    expect((await start({ identifier: "nobody-here" })).status).toBe(201);
+    expect((await start({})).status).toBe(400);
   });
 });

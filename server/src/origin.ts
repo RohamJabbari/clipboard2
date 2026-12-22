@@ -110,6 +110,8 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
     /** Needed from a password session, which becomes this device's passwordless session. */
     devicePublicKey: z.string().regex(/^[A-Za-z0-9+/]{86}[A-Za-z0-9+/=]{2}$/, "base64").transform((v) => Buffer.from(v, "base64")).refine(isP256Point, "a P-256 point").optional(),
     platform: z.string().trim().max(20).optional(),
+    /** The uid from an `origin_other_account` answer: this account takes that one's place at Origin. */
+    replaceUid: z.string().regex(UUID).optional(),
   });
   const tokenSubject = (token: string) => `origin:${createHash("sha256").update(token, "utf8").digest("hex")}`;
   const isUniqueViolation = (error: { code?: string }) => error.code === "23505";
@@ -137,7 +139,7 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
 
     const pub = body.device.publicKey;
     if (!body.holdsAccountKey) {
-      const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs);
+      const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs, true);
       return reply.status(201).send({ status: "pending", ...ticket });
     }
     // The same limits, pauses and blocks as a request, then a session only the account key can open.
@@ -157,11 +159,34 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
   });
 
   /**
-   * Links the signed-in account to an Origin account: how every account moves to Origin. A device
-   * session just links. A password session (a device that signed in with the password before Origin)
-   * already holds the account key, so the session itself is the proof: it becomes this device's
-   * passwordless session (indefinitely, as switching always did) and the password is retired for
-   * good. The account's other password devices keep their sessions and move the same way.
+   * The Clipboard2 account this Origin account opens now (linked, or by an operator's link), when it
+   * isn't `uid`: what the person sees before choosing which of their two accounts to keep.
+   */
+  const otherAccount = async (db: Queryable, uid: string, who: OriginUser) => {
+    const byOperator = who.appUserId && UUID.test(who.appUserId) ? who.appUserId : null;
+    const { rows } = await db.query<{ uid: string; username: string | null; items: number; groups: number; last_used_at: Date | null }>(
+      `SELECT u.uid, COALESCE(u.username, u.fallback_name) AS username,
+         (SELECT count(*)::int FROM items i WHERE i.space_id = u.personal_space_id AND i.deleted IS NULL) AS items,
+         (SELECT count(*)::int FROM space_members m JOIN spaces s ON s.id = m.space_id WHERE m.uid = u.uid AND s.kind = 'group') AS groups,
+         (SELECT max(last_used_at) FROM sessions WHERE uid = u.uid) AS last_used_at
+       FROM users u WHERE u.uid <> $1 AND (u.identity_sub = $2 OR (u.uid = $3 AND u.identity_sub IS NULL))
+       ORDER BY (u.identity_sub = $2) DESC NULLS LAST LIMIT 1 FOR UPDATE OF u`,
+      [uid, who.sub, byOperator],
+    );
+    const other = rows[0];
+    return other && { uid: other.uid, username: other.username, items: other.items, groups: other.groups, lastUsedAt: other.last_used_at?.getTime() ?? null };
+  };
+
+  /**
+   * Links the signed-in account to an Origin account, which makes the two one: the account's data
+   * stays, Origin's username and verified email replace its own. The session is the proof of owning
+   * the account: it already holds the account key. A password session becomes this device's
+   * passwordless session (indefinitely, as switching always did). The password is retired once no
+   * other device is signed in with it, so none of them (Windows has no Origin sign-in) is cut off.
+   *
+   * An Origin account opens one Clipboard2 account. If it already opens another, the answer is
+   * `origin_other_account`, which describes that one; `replaceUid` then unties it. Nothing in it is
+   * deleted, and a device still signed in to it can link it back the same way.
    */
   app.post("/v1/account/origin", async (request) => {
     const body = linkBody.parse(request.body);
@@ -169,26 +194,36 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
     await ctx.throttleAuth(request, `uid:${uid}`);
     if (sessionKind !== "device" && !body.devicePublicKey) throw err(400, "invalid", "devicePublicKey: required to move a password session");
     const who = await checkOrigin(ctx.origin, body.accessToken, err);
-    if (who.appUserId && who.appUserId !== uid) throw err(409, "origin_conflict", "That Origin account belongs to another Clipboard2 account");
     return tx(pool, async (db) => {
-      const { rows } = await db.query("UPDATE users SET identity_sub = $2 WHERE uid = $1 AND (identity_sub IS NULL OR identity_sub = $2) RETURNING uid", [uid, who.sub]);
-      if (!rows[0]) throw err(409, "origin_conflict", "This account is linked to another Origin account; unlink it first");
+      const { rows: mine } = await db.query<{ identity_sub: string | null }>("SELECT identity_sub FROM users WHERE uid = $1 FOR UPDATE", [uid]);
+      const linkedTo = mine[0]?.identity_sub ?? null;
+      if (linkedTo !== null && linkedTo !== who.sub) throw err(409, "origin_conflict", "This account is already linked to another Origin account");
+      if (linkedTo === null) {
+        const other = await otherAccount(db, uid, who);
+        if (other && other.uid !== body.replaceUid) {
+          throw err(409, "origin_other_account", "That Origin account already has another Clipboard2 account", { other });
+        }
+        if (other) await db.query("UPDATE users SET identity_sub = NULL WHERE uid = $1", [other.uid]);
+        await db.query("UPDATE users SET identity_sub = $2 WHERE uid = $1", [uid, who.sub]);
+        await ctx.passwordless.adoptOriginProfile(db, uid, who);
+      }
       if (sessionKind !== "device") {
         await db.query(
           `UPDATE sessions SET kind = 'device', device_public_key = $2, platform = COALESCE($3, platform), window_ms = NULL,
              expires_at = now() + make_interval(years => $4) WHERE id = $1`,
           [sessionId, body.devicePublicKey, body.platform ?? null, INDEFINITE_YEARS],
         );
-        await db.query(
-          "UPDATE users SET auth_salt = NULL, auth_hash = NULL, kdf_salt = NULL, kdf_iterations = NULL, wrapped_account_key = NULL WHERE uid = $1",
-          [uid],
-        );
       }
+      await db.query(
+        `UPDATE users SET auth_salt = NULL, auth_hash = NULL, kdf_salt = NULL, kdf_iterations = NULL, wrapped_account_key = NULL
+         WHERE uid = $1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE uid = $1 AND kind = 'password' AND expires_at > now())`,
+        [uid],
+      );
       const user = (await db.query("SELECT * FROM users WHERE uid = $1", [uid])).rows[0] as never;
       const session = (await db.query(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = $1`, [sessionId])).rows[0];
       return { account: ctx.accountJson(user), session: sessionJson({ ...session, current: true }) };
     }).catch((error: { code?: string }) => {
-      if (isUniqueViolation(error)) throw err(409, "origin_conflict", "That Origin account is linked to another Clipboard2 account");
+      if (isUniqueViolation(error)) throw err(409, "origin_conflict", "The account changed meanwhile; try again");
       throw error;
     });
   });
