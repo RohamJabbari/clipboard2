@@ -160,36 +160,60 @@ nonisolated enum ClipImporter {
         return copy
     }
 
-    /// The most pixels an image keeps (a 4:3 photo at 3072 × 2304); larger ones are scaled down. The
-    /// share extension is killed at about 120 MB, without a word to the user: a 12 MP photo decoded
-    /// at full size, next to its PNG, already gets there.
-    static let maxImageArea = 3072 * 2304
+    /// How many pixels an image may have while it's made into a clip.
+    struct ImageLimits: Equatable {
+        /// The most it's decoded at; larger ones are decoded at a half, a quarter… of their size.
+        var decoded: Int
+        /// The most a photo keeps; larger ones are scaled down.
+        var kept: Int
 
-    /// The long side an image of this size is kept at.
-    static func keptLongSide(width: Int, height: Int) -> Int {
-        let area = Double(width) * Double(height), long = max(width, height)
-        guard area > Double(maxImageArea) else { return long }
-        return Int(Double(long) * (Double(maxImageArea) / area).squareRoot())
+        static let app = ImageLimits(decoded: .max, kept: 3072 * 2304)
+        /// Extensions are killed at about 120 MB, without a word to the user, and scaling a JPEG
+        /// down doesn't help once it's decoded whole: that alone takes 126 MB for a 12 MP photo,
+        /// and 41 MB decoded at half size.
+        static let appExtension = ImageLimits(decoded: 3072 * 2304, kept: 2448 * 1836)
+
+        /// For the process this runs in.
+        static let current = Bundle.main.bundleURL.pathExtension == "appex" ? appExtension : app
+
+        /// What an image of this size is divided by when decoding (1, 2, 4 or 8, as ImageIO can).
+        func subsampling(width: Int, height: Int) -> Int {
+            [1, 2, 4].first { (width / $0) * (height / $0) <= decoded } ?? 8
+        }
+
+        /// The long side an image of this size is kept at.
+        func keptLongSide(width: Int, height: Int) -> Int {
+            let factor = subsampling(width: width, height: height)
+            let long = max(width, height) / factor
+            let area = Double(width / factor) * Double(height / factor)
+            guard area > Double(kept) else { return long }
+            return Int((Double(long) * (Double(kept) / area).squareRoot()).rounded())
+        }
+
+        /// A PNG small enough stays as it is.
+        func keepsPNG(width: Int, height: Int) -> Bool { width * height <= min(decoded, ImageLimits.app.kept) }
     }
 
     /// A PNG small enough stays as it is (so it merges with the same one copied on the Mac).
     /// Anything else (camera photos) is decoded once, upright and at the size kept.
-    static func processImage(_ data: Data) -> ImageProcessor.Output? {
+    static func processImage(_ data: Data, limits: ImageLimits = .current) -> ImageProcessor.Output? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return nil }
-        let side = keptLongSide(width: width, height: height)
-        if side == max(width, height), CGImageSourceGetType(source) as String? == UTType.png.identifier {
+        if limits.keepsPNG(width: width, height: height), CGImageSourceGetType(source) as String? == UTType.png.identifier {
             return ImageProcessor.process(data)
         }
         // The thumbnail first, so its decoding is over before the large bitmap is there.
         guard let thumbnail = autoreleasepool(invoking: {
                   ImageProcessor.scaled(source, maxPixels: ImageProcessor.thumbnailPixels).flatMap(ImageProcessor.encodePNG)
               }),
-              let image = ImageProcessor.scaled(source, maxPixels: side),
-              let png = ImageProcessor.encodePNG(image)
+              let image = autoreleasepool(invoking: {
+                  ImageProcessor.scaled(source, maxPixels: limits.keptLongSide(width: width, height: height),
+                                        subsampling: limits.subsampling(width: width, height: height))
+              }),
+              let png = autoreleasepool(invoking: { ImageProcessor.encodePNG(image) })
         else { return nil }
         return ImageProcessor.Output(png: png, thumbnail: thumbnail, width: image.width, height: image.height,
                                      pixelHash: ContentHasher.pixelHash(of: image))

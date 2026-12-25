@@ -52,26 +52,47 @@ struct SharedPhotoTests {
         }
     }
 
-    @Test func aCameraPhotoIsScaledDownAndTurnedUpright() throws {
+    /// The limits a photo is made into a clip with, and the size a 12 MP one ends up at.
+    @Test(arguments: [(ClipImporter.ImageLimits.app, 3072, 2304), (.appExtension, 2016, 1512)])
+    func aCameraPhotoIsScaledDownAndTurnedUpright(limits: ClipImporter.ImageLimits, long: Int, short: Int) throws {
         // As the iPhone stores a photo taken upright: lying on its side, orientation 6.
         let photo = try jpeg(try picture(width: 4032, height: 3024), orientation: 6)
-        let output = try #require(ClipImporter.processImage(photo))
-        #expect(output.height == 3072 && output.width == 2304)
+        let output = try #require(ClipImporter.processImage(photo, limits: limits))
+        #expect(output.height == long && output.width == short)
         let source = try #require(CGImageSourceCreateWithData(output.png as CFData, nil))
         let kept = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        #expect(kept.height == 3072 && kept.width == 2304)
+        #expect(kept.height == long && kept.width == short)
     }
 
-    @Test func aScreenshotKeepsItsBytes() throws {
-        let png = try #require(ImageProcessor.encodePNG(try picture(width: 1290, height: 2796)))
-        #expect(try #require(ClipImporter.processImage(png)).png == png)
+    @Test(arguments: [ClipImporter.ImageLimits.app, .appExtension])
+    func aScreenshotKeepsItsBytes(limits: ClipImporter.ImageLimits) throws {
+        for height in [2796, 5000] {
+            let png = try #require(ImageProcessor.encodePNG(try picture(width: 1290, height: height)))
+            #expect(try #require(ClipImporter.processImage(png, limits: limits)).png == png)
+        }
     }
 
-    @Test func onlyLargeImagesAreScaled() {
-        #expect(ClipImporter.keptLongSide(width: 1290, height: 5000) == 5000)
-        #expect(ClipImporter.keptLongSide(width: 3072, height: 2304) == 3072)
-        #expect(ClipImporter.keptLongSide(width: 4032, height: 3024) == 3072)
-        #expect(ClipImporter.keptLongSide(width: 8064, height: 6048) == 3072)
+    @Test func theAppKeepsPhotosLarger() {
+        let app = ClipImporter.ImageLimits.app
+        #expect(ClipImporter.ImageLimits.current == app)
+        #expect(app.keptLongSide(width: 1290, height: 5000) == 5000)
+        #expect(app.keptLongSide(width: 3072, height: 2304) == 3072)
+        #expect(app.keptLongSide(width: 4032, height: 3024) == 3072)
+        #expect(app.keptLongSide(width: 8064, height: 6048) == 3072)
+        #expect(app.subsampling(width: 8064, height: 6048) == 1)
+    }
+
+    @Test func extensionsDecodeLargePhotosSmaller() {
+        let share = ClipImporter.ImageLimits.appExtension
+        #expect(share.subsampling(width: 3000, height: 2250) == 1)
+        #expect(share.keptLongSide(width: 3000, height: 2250) == 2448)
+        #expect(share.keptLongSide(width: 2000, height: 1500) == 2000)
+        #expect(share.subsampling(width: 4032, height: 3024) == 2)
+        #expect(share.keptLongSide(width: 4032, height: 3024) == 2016)
+        #expect(share.subsampling(width: 5712, height: 4284) == 2)
+        #expect(share.keptLongSide(width: 5712, height: 4284) == 2448)
+        #expect(share.subsampling(width: 8064, height: 6048) == 4)
+        #expect(share.keptLongSide(width: 8064, height: 6048) == 2016)
     }
 
     @Test func aPhotoIsStoredForEveryPlacement() async throws {

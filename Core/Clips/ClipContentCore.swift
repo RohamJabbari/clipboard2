@@ -85,13 +85,15 @@ nonisolated enum ImageProcessor {
                       pixelHash: ContentHasher.pixelHash(of: image))
     }
 
-    /// The image at most `maxPixels` on its long side (never enlarged), turned upright.
-    static func scaled(_ source: CGImageSource, maxPixels: Int) -> CGImage? {
-        let options: [CFString: Any] = [
+    /// The image at most `maxPixels` on its long side (never enlarged), turned upright. With
+    /// `subsampling` it's decoded at that fraction of its size, which takes far less memory.
+    static func scaled(_ source: CGImageSource, maxPixels: Int, subsampling: Int = 1) -> CGImage? {
+        var options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
+        if subsampling > 1 { options[kCGImageSourceSubsampleFactor] = subsampling }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
