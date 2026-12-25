@@ -46,7 +46,7 @@ struct QuickSave {
     func save(_ contents: [IncomingContent], within limit: Duration = pushLimit) async throws -> Outcome {
         var clips: [MobileClip] = []
         for content in contents {
-            clips.append(store.add(try ClipImporter.makeClip(content, spaceId: spaceId, options: SaveOptions())))
+            clips += try await store.add(content, placements: [ClipPlacement(spaceId: spaceId, options: SaveOptions())])
         }
         return await upload(clips, within: limit)
     }
