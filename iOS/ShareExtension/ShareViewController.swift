@@ -39,13 +39,15 @@ final class ShareModel {
     private(set) var previews: [SharePreviewItem] = []
     private(set) var loading = true
     private(set) var working = false
-    /// Stored, but some copies couldn't be sent: the sheet stays to say so, then closes on Done.
+    /// Stored, but not everything went out: the sheet stays to say so, then closes on Done.
     private(set) var finished = false
     var save = false
     var label = ""
     var destination: SaveDestination
     var sendTo: Set<String> = []
     var error: String?
+    /// Stored here and not uploaded yet: when it will be.
+    private(set) var notice: String?
     private let saver: QuickSave
     var store: MobileStore { saver.store }
     var session: MobileSession? { saver.session }
@@ -90,25 +92,42 @@ final class ShareModel {
     func add() async {
         if finished { return finish(nil) }
         working = true
+        error = nil
         defer { working = false }
         let chosen = targets.filter { sendTo.contains($0.id) }
         let placements = Destinations.placements(personalSpaceId: spaceId, save: SaveOptions(save: save, label: label),
                                                  destination: save ? destination : nil, targets: chosen)
         var clips: [MobileClip] = []
         do {
-            for content in contents { clips += try store.add(content, placements: placements) }
+            for content in contents { clips += try await store.add(content, placements: placements) }
         } catch {
+            Log.store.error("Share failed: \(String(describing: error), privacy: .public)")
             self.error = error.localizedDescription
             return
         }
-        _ = await saver.upload(clips, within: Self.pushTimeout)
+        let outcome = await saver.upload(clips, within: Self.pushTimeout)
         let failures = store.takeSendFailures(personalSpaceId: spaceId)
         guard failures.isEmpty else {
             error = failures.joined(separator: "\n")
             finished = true
             return
         }
+        notice = Self.notice(for: outcome)
+        guard notice == nil else {
+            finished = true
+            return
+        }
         finish(nil)
+    }
+
+    /// What to say before closing; nil when there's nothing more to know (signed out, the footer
+    /// says it already).
+    static func notice(for outcome: QuickSave.Outcome) -> String? {
+        switch outcome {
+        case .uploaded, .signedOut: nil
+        case .waiting: "Saved on this iPhone. It isn't uploaded yet: open Clipboard2 to finish."
+        case .signInAgain: "Saved on this iPhone. Sign in again in Clipboard2 to sync it."
+        }
     }
 }
 
@@ -169,6 +188,12 @@ struct ShareView: View {
                         Text(model.footer)
                     }
                 }
+                if let notice = model.notice {
+                    Section {
+                        Label(notice, systemImage: "icloud.and.arrow.up")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if let error = model.error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -177,6 +202,7 @@ struct ShareView: View {
                 }
             }
             .motion(Motion.quick, value: model.error)
+            .motion(Motion.quick, value: model.notice)
             .navigationTitle("Share to Clipboard2")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

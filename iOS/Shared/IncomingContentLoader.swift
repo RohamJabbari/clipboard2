@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 nonisolated enum IncomingContentLoader {
     static func load(_ provider: NSItemProvider) async -> IncomingContent? {
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-           let data = await loadData(provider, type: .image) {
+           let data = await loadImage(provider) {
             return .image(data)
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
@@ -62,6 +62,16 @@ nonisolated enum IncomingContentLoader {
         }
         if !files.isEmpty { contents.append(.files(files)) }
         return contents
+    }
+
+    /// An image as a mapped file of ours, so ten photos don't count against the share extension's
+    /// memory; as plain data when the provider has no file.
+    private static func loadImage(_ provider: NSItemProvider) async -> Data? {
+        if let file = await copyFile(provider, type: .image),
+           let data = try? Data(contentsOf: file, options: .alwaysMapped), !data.isEmpty {
+            return data
+        }
+        return await loadData(provider, type: .image)
     }
 
     private static func loadData(_ provider: NSItemProvider, type: UTType) async -> Data? {
