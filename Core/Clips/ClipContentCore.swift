@@ -20,17 +20,28 @@ nonisolated enum ContentHasher {
 
     /// Hashes decoded pixels rather than file bytes: apps re-encode the same picture with
     /// different metadata/compression each time it's copied, which defeats a byte hash.
-    static func pixelHash(of image: CGImage) -> String? {
+    /// Drawn and hashed `bandHeight` rows at a time: a second full bitmap of a photo (about 50 MB)
+    /// is too much for the iPhone's share extension. The hash is the same for any band height.
+    static func pixelHash(of image: CGImage, bandHeight: Int = 256) -> String? {
         let width = image.width, height = image.height
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: width * 4, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let pixels = context.data
-        else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let digest = SHA256.hash(data: UnsafeRawBufferPointer(start: pixels, count: width * height * 4))
-        return "image:px:\(width)x\(height):" + digest.map { String(format: "%02x", $0) }.joined()
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var hasher = SHA256()
+        for top in stride(from: 0, to: height, by: bandHeight) {
+            let drawn = autoreleasepool {
+                let bounds = CGRect(x: 0, y: 0, width: width, height: min(bandHeight, height - top))
+                guard let band = image.cropping(to: bounds.offsetBy(dx: 0, dy: CGFloat(top))),
+                      let context = CGContext(data: nil, width: width, height: Int(bounds.height), bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let pixels = context.data
+                else { return false }
+                context.draw(band, in: bounds)
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(start: pixels, count: width * Int(bounds.height) * 4))
+                return true
+            }
+            guard drawn else { return nil }
+        }
+        return "image:px:\(width)x\(height):" + hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static func pixelHash(fileURL: URL) -> String? {
@@ -56,7 +67,10 @@ nonisolated enum ImageProcessor {
         var pixelHash: String?
     }
 
-    static func process(_ data: Data, thumbnailMaxPixels: Int = 480) -> Output? {
+    /// Thumbnails are this large on their long side.
+    static let thumbnailPixels = 480
+
+    static func process(_ data: Data, thumbnailMaxPixels: Int = thumbnailPixels) -> Output? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -65,17 +79,22 @@ nonisolated enum ImageProcessor {
         let isPNG = (CGImageSourceGetType(source) as String?) == UTType.png.identifier
         guard let png = isPNG ? data : encodePNG(image) else { return nil }
 
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: thumbnailMaxPixels,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-        ]
-        guard let thumbImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let thumb = encodePNG(thumbImage)
-        else { return nil }
+        guard let thumb = scaled(source, maxPixels: thumbnailMaxPixels).flatMap(encodePNG) else { return nil }
 
         return Output(png: png, thumbnail: thumb, width: image.width, height: image.height,
                       pixelHash: ContentHasher.pixelHash(of: image))
+    }
+
+    /// The image at most `maxPixels` on its long side (never enlarged), turned upright. With
+    /// `subsampling` it's decoded at that fraction of its size, which takes far less memory.
+    static func scaled(_ source: CGImageSource, maxPixels: Int, subsampling: Int = 1) -> CGImage? {
+        var options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        if subsampling > 1 { options[kCGImageSourceSubsampleFactor] = subsampling }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     static func encodePNG(_ image: CGImage) -> Data? {

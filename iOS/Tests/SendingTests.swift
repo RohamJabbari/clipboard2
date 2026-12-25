@@ -39,11 +39,11 @@ struct SendingTests {
                           ciphertext: ciphertext, blobIds: [], authorUid: "someone")
     }
 
-    @Test func eachPlacementGetsItsOwnClip() throws {
+    @Test func eachPlacementGetsItsOwnClip() async throws {
         let placements = [ClipPlacement(spaceId: session.personalSpaceId, options: SaveOptions()),
                           ClipPlacement(spaceId: groupId, options: SaveOptions(save: true, label: "Torte", folderId: "f1")),
                           ClipPlacement(spaceId: contactId, options: SaveOptions())]
-        let clips = try store.add(.text("Apfelstrudel"), placements: placements)
+        let clips = try await store.add(.text("Apfelstrudel"), placements: placements)
         #expect(clips.map(\.spaceId) == [session.personalSpaceId, groupId, contactId])
         #expect(Set(clips.map(\.id)).count == 3)
         #expect(clips.allSatisfy { $0.needsPush })
@@ -54,13 +54,13 @@ struct SendingTests {
         #expect(store.state.clips.count == 3)
     }
 
-    @Test func copiesOfFilesHaveTheirOwnFiles() throws {
+    @Test func copiesOfFilesHaveTheirOwnFiles() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Report.pdf")
         try Data("%PDF-1.4 test".utf8).write(to: file)
-        let clips = try store.add(.files([file]), placements: [ClipPlacement(spaceId: session.personalSpaceId, options: SaveOptions()),
-                                                              ClipPlacement(spaceId: contactId, options: SaveOptions())])
+        let clips = try await store.add(.files([file]), placements: [ClipPlacement(spaceId: session.personalSpaceId, options: SaveOptions()),
+                                                                    ClipPlacement(spaceId: contactId, options: SaveOptions())])
         let paths = clips.compactMap { $0.localFiles?.first?.path }
         #expect(paths.count == 2)
         #expect(Set(paths).count == 2)
@@ -94,10 +94,10 @@ struct SendingTests {
         }
     }
 
-    @Test func refusedCopiesAreReportedAndDropped() throws {
+    @Test func refusedCopiesAreReportedAndDropped() async throws {
         store.update { $0.spaces = [MobileSpace(id: groupId, kind: .group, name: "Family", canSend: true)] }
-        let clips = try store.add(.text("hi"), placements: [ClipPlacement(spaceId: session.personalSpaceId, options: SaveOptions()),
-                                                           ClipPlacement(spaceId: groupId, options: SaveOptions())])
+        let clips = try await store.add(.text("hi"), placements: [ClipPlacement(spaceId: session.personalSpaceId, options: SaveOptions()),
+                                                                 ClipPlacement(spaceId: groupId, options: SaveOptions())])
         store.update { state in
             let index = state.clips.firstIndex { $0.id == clips[1].id }!
             state.clips[index].needsPush = false

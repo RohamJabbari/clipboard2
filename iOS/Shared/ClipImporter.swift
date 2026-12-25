@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Something to add to Copies, from the share extension or the app's paste button.
 nonisolated enum IncomingContent: Sendable {
@@ -53,7 +54,7 @@ nonisolated enum ClipImporter {
         case .url(let url):
             return try makeClip(.text(url.absoluteString), spaceId: spaceId, options: options, now: now, id: id)
         case .image(let data):
-            guard let output = ImageProcessor.process(downscaled(data)) else { throw ClipImporterError.unreadableImage }
+            guard let output = processImage(data) else { throw ClipImporterError.unreadableImage }
             let full = "local-\(id).png", thumb = "local-\(id)-thumb.png"
             try output.png.write(to: SharedContainer.blobsDirectory.appending(path: full), options: .atomic)
             try output.thumbnail.write(to: SharedContainer.blobsDirectory.appending(path: thumb), options: .atomic)
@@ -83,6 +84,19 @@ nonisolated enum ClipImporter {
         apply(options, to: &clip.payload, now: now)
         clip.needsPush = true
         return clip
+    }
+
+    /// One shared or pasted thing as a clip for each placement: made once, then copied for the
+    /// other spaces. Off the main actor: encoding a photo takes seconds, and the sheet has to show
+    /// that it's working.
+    @concurrent
+    static func makeClips(_ content: IncomingContent, placements: [ClipPlacement], now: Date) async throws -> [MobileClip] {
+        guard let first = placements.first else { return [] }
+        let original = try makeClip(content, spaceId: first.spaceId, options: first.options, now: now)
+        let sources = ClipSources.local(of: original)
+        return [original] + (try placements.dropFirst().map {
+            try copy(original, toSpace: $0.spaceId, options: $0.options, sources: sources, now: now)
+        })
     }
 
     /// Copies files into `Files/<id>/`, under their names (a repeated name gets a "1 " in front).
@@ -146,26 +160,63 @@ nonisolated enum ClipImporter {
         return copy
     }
 
-    /// Camera photos (48 MP) decoded at full size would blow the share extension's memory limit
-    /// (about 120 MB), and as PNG they'd be far over what's worth syncing: larger images are
-    /// scaled to this many pixels on the long side first.
-    static let maxImagePixels = 4096
+    /// How many pixels an image may have while it's made into a clip.
+    struct ImageLimits: Equatable {
+        /// The most it's decoded at; larger ones are decoded at a half, a quarter… of their size.
+        var decoded: Int
+        /// The most a photo keeps; larger ones are scaled down.
+        var kept: Int
 
-    static func downscaled(_ data: Data) -> Data {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+        static let app = ImageLimits(decoded: .max, kept: 3072 * 2304)
+        /// Extensions are killed at about 120 MB, without a word to the user, and scaling a JPEG
+        /// down doesn't help once it's decoded whole: that alone takes 126 MB for a 12 MP photo,
+        /// and 41 MB decoded at half size.
+        static let appExtension = ImageLimits(decoded: 3072 * 2304, kept: 2448 * 1836)
+
+        /// For the process this runs in.
+        static let current = Bundle.main.bundleURL.pathExtension == "appex" ? appExtension : app
+
+        /// What an image of this size is divided by when decoding (1, 2, 4 or 8, as ImageIO can).
+        func subsampling(width: Int, height: Int) -> Int {
+            [1, 2, 4].first { (width / $0) * (height / $0) <= decoded } ?? 8
+        }
+
+        /// The long side an image of this size is kept at.
+        func keptLongSide(width: Int, height: Int) -> Int {
+            let factor = subsampling(width: width, height: height)
+            let long = max(width, height) / factor
+            let area = Double(width / factor) * Double(height / factor)
+            guard area > Double(kept) else { return long }
+            return Int((Double(long) * (Double(kept) / area).squareRoot()).rounded())
+        }
+
+        /// A PNG small enough stays as it is.
+        func keepsPNG(width: Int, height: Int) -> Bool { width * height <= min(decoded, ImageLimits.app.kept) }
+    }
+
+    /// A PNG small enough stays as it is (so it merges with the same one copied on the Mac).
+    /// Anything else (camera photos) is decoded once, upright and at the size kept.
+    static func processImage(_ data: Data, limits: ImageLimits = .current) -> ImageProcessor.Output? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              max(width, height) > maxImagePixels
-        else { return data }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxImagePixels,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let png = ImageProcessor.encodePNG(image) else { return data }
-        return png
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        if limits.keepsPNG(width: width, height: height), CGImageSourceGetType(source) as String? == UTType.png.identifier {
+            return ImageProcessor.process(data)
+        }
+        // The thumbnail first, so its decoding is over before the large bitmap is there.
+        guard let thumbnail = autoreleasepool(invoking: {
+                  ImageProcessor.scaled(source, maxPixels: ImageProcessor.thumbnailPixels).flatMap(ImageProcessor.encodePNG)
+              }),
+              let image = autoreleasepool(invoking: {
+                  ImageProcessor.scaled(source, maxPixels: limits.keptLongSide(width: width, height: height),
+                                        subsampling: limits.subsampling(width: width, height: height))
+              }),
+              let png = autoreleasepool(invoking: { ImageProcessor.encodePNG(image) })
+        else { return nil }
+        return ImageProcessor.Output(png: png, thumbnail: thumbnail, width: image.width, height: image.height,
+                                     pixelHash: ContentHasher.pixelHash(of: image))
     }
 
     static func apply(_ options: SaveOptions, to payload: inout ClipPayload, now: Date) {
@@ -221,18 +272,12 @@ extension MobileStore {
         }
     }
 
-    /// One shared or pasted thing into each placement (Destinations.placements): made once, then
-    /// copied for the other spaces before anything is stored (adding may merge the original away).
+    /// One shared or pasted thing into each placement (Destinations.placements). Every clip is made
+    /// before anything is stored (adding may merge the original away).
     @discardableResult
-    func add(_ content: IncomingContent, placements: [ClipPlacement], now: Date = .now) throws -> [MobileClip] {
-        guard let first = placements.first else { return [] }
-        let original = try ClipImporter.makeClip(content, spaceId: first.spaceId, options: first.options, now: now)
-        let sources = ClipSources.local(of: original)
-        let copies = try placements.dropFirst().map { placement in
-            (try ClipImporter.copy(original, toSpace: placement.spaceId, options: placement.options, sources: sources, now: now),
-             placement.options)
-        }
-        return [add(original, options: first.options, now: now)] + copies.map { add($0.0, options: $0.1, now: now) }
+    func add(_ content: IncomingContent, placements: [ClipPlacement], now: Date = .now) async throws -> [MobileClip] {
+        let clips = try await ClipImporter.makeClips(content, placements: placements, now: now)
+        return zip(clips, placements).map { add($0, options: $1.options, now: now) }
     }
 
     /// Copies of a clip that couldn't be sent (refused for good), taken out of the store; the

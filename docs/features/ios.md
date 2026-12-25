@@ -222,7 +222,11 @@ The sign-in screen takes an email or username and offers both ways in; the passw
 Activates for text, one web URL, up to 10 images/movies/files. Each text, link or image becomes one
 clip; files together become one file clip (at most 10, each ≤ 100 MB sealed). The clip is written
 to the shared store first, then pushed directly (up to 15 s); anything unfinished is pushed by the
-app next time. Signed out, clips stay on the device and join the personal space at sign-in.
+app next time, and the sheet stays open to say so. Photos are made into clips off the main actor
+and upright. iOS kills the extension at about 120 MB, which a 12 MP photo reached at full size, so
+extensions decode large photos at a half or a quarter of their size and keep at most 2448 × 1836
+pixels' worth (a 12 MP photo becomes 2016 × 1512); the app keeps up to 3072 × 2304
+(`ClipImporter.ImageLimits`). PNGs up to that size, screenshots among them, keep their bytes. Signed out, clips stay on the device and join the personal space at sign-in.
 Folders (directories) aren't supported yet.
 
 - **Preview:** one page per text, link, image and file, swiped like a photo carousel with page dots
