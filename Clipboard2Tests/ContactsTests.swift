@@ -41,8 +41,8 @@ struct ContactsAPITests {
 private func pair(_ server: FakeSyncServer, aliceName: String = "useralice", bobName: String = "userbob")
 async throws -> (alice: AccountHarness, bob: AccountHarness) {
     let alice = try AccountHarness(server), bob = try AccountHarness(server)
-    await alice.account.signUp(email: "alice@x.at", password: "alice password", username: aliceName)
-    await bob.account.signUp(email: "bob@x.at", password: "bob password", username: bobName)
+    await alice.account.signUp(email: "alice@x.at", username: aliceName)
+    await bob.account.signUp(email: "bob@x.at", username: bobName)
     await alice.settle()
     await bob.settle()
     return (alice, bob)
@@ -132,7 +132,7 @@ struct ContactsTests {
         let server = FakeSyncServer()
         let (alice, bob) = try await pair(server)
         let carol = try AccountHarness(server)
-        await carol.account.signUp(email: "carol@x.at", password: "carol password", username: "usercarol")
+        await carol.account.signUp(email: "carol@x.at", username: "usercarol")
 
         let code = try await alice.account.createContactCode()
         #expect(SyncCrypto.Invite.parse(code) != nil)
@@ -299,7 +299,7 @@ struct ContactsTests {
         let bob2 = try AccountHarness(server)
         var heard2: [String] = []
         bob2.account.onContactArrivals = { heard2.append($0) }
-        await bob2.account.signIn(email: "bob@x.at", password: "bob password")
+        try await bob2.account.signIn(email: "bob@x.at", approvedBy: bob.account)
         await bob2.settle()
         #expect(bob2.store.items(inSpace: space).map(\.text) == ["hello there"])
         #expect(heard2.isEmpty)
@@ -314,7 +314,7 @@ struct ContactsTests {
         bob.account.onContactRequest = { requests.append($0) }
         await bob.account.refreshContacts()
         let carol = try AccountHarness(server)
-        await carol.account.signUp(email: "carol@x.at", password: "carol password", username: "usercarol")
+        await carol.account.signUp(email: "carol@x.at", username: "usercarol")
         try await carol.account.requestContact(username: "userbob")
         await bob.account.refreshContacts()
         await bob.account.refreshContacts()

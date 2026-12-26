@@ -58,13 +58,15 @@ nonisolated enum NotificationTarget: Codable, Equatable, Hashable, Sendable {
     case emailCode(id: String)
     /// Copies, with this entry selected (a copy from your other devices).
     case copy(entryID: String)
+    /// The prompt for an Origin sign-in on another device (not the panel).
+    case originRequest
 
     /// The panel entry it selects, if any.
     var entryID: String? {
         switch self {
         case .groupItem(_, let entryID, _), .copy(let entryID): entryID
         case .inbox(let entryID): entryID
-        case .group, .people, .authenticator, .emailCode: nil
+        case .group, .people, .authenticator, .emailCode, .originRequest: nil
         }
     }
 
