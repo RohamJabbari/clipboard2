@@ -156,9 +156,20 @@ export const googleClientIds = () =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+/** DATABASE_URL, with DATABASE_HOST in place of its host when the database has another address from where this runs. */
+function databaseUrl(): string | undefined {
+  const { DATABASE_URL: raw, DATABASE_HOST: host } = process.env;
+  if (!raw || !host) return raw;
+  const url = new URL(raw);
+  url.hostname = host;
+  return url.toString();
+}
+
 export const config = () => ({
   port: int("PORT", 8080),
-  databaseUrl: process.env.DATABASE_URL,
+  // 127.0.0.1 when the container is on the host network, so only the server itself can reach the API.
+  host: process.env.HOST ?? "0.0.0.0",
+  databaseUrl: databaseUrl(),
   instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME,
   dbUser: process.env.DB_USER ?? "clipboard2@rohams-tools.iam",
   dbName: process.env.DB_NAME ?? "clipboard2-db",

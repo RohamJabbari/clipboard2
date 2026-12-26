@@ -6,13 +6,14 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && mkdir -p dist/vendor && cp vendor/origin-identity.js dist/vendor/",
     "start": "node dist/src/index.js",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "vectors": "tsx scripts/vectors.ts",
-    "signup-code": "tsx scripts/signup-code.ts"
+    "signup-code": "tsx scripts/signup-code.ts",
+    "identity-export": "tsx scripts/identity-export.ts"
   },
   "dependencies": {
     "@google-cloud/cloud-sql-connector": "^1.12.1",

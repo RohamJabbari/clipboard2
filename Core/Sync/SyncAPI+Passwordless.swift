@@ -9,33 +9,34 @@ nonisolated struct DeviceInfo: Codable, Sendable, Equatable {
     var platform: String? = SyncConfig.platform
 }
 
-/// `POST /v1/auth/passwordless/signup`: like `SignupRequest`, without a password or wrapped AK.
+/// `POST /v1/auth/passwordless/signup`: a new account, every key made on the device. It belongs to
+/// the Origin account of `originAccessToken`, whose verified email it takes.
 nonisolated struct PasswordlessSignupRequest: Codable, Sendable {
-    var email: String?
-    var googleIdToken: String?
+    var originAccessToken: String
     var username: String
     var signupCode: String?
     var groupInviteId: String?
     var uid: String
     var publicKey: Data
     var wrappedPrivateKey: Data
-    var personalSpace: SignupRequest.PersonalSpace
+    var personalSpace: SignupPersonalSpace
     var device: DeviceInfo
 }
 
-/// `windowMs` is sent as `null` for indefinitely (never left out), with the acknowledgement.
+/// `POST /v1/auth/recovery`: Origin says whose account it is. `windowMs` is sent as `null` for
+/// indefinitely (never left out), with the acknowledgement.
 nonisolated struct WindowedRequest: Encodable, Sendable {
-    var identifier: String
+    var originAccessToken: String
     var method: String?
     var device: DeviceInfo
     var window: SessionWindow
     var acknowledgement: String?
 
-    enum CodingKeys: String, CodingKey { case identifier, method, device, windowMs, acknowledgement }
+    enum CodingKeys: String, CodingKey { case originAccessToken, method, device, windowMs, acknowledgement }
 
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(identifier, forKey: .identifier)
+        try c.encode(originAccessToken, forKey: .originAccessToken)
         try c.encodeIfPresent(method, forKey: .method)
         try c.encode(device, forKey: .device)
         if let ms = window.milliseconds { try c.encode(ms, forKey: .windowMs) } else { try c.encodeNil(forKey: .windowMs) }
@@ -43,7 +44,7 @@ nonisolated struct WindowedRequest: Encodable, Sendable {
     }
 }
 
-/// `POST /v1/auth/device-requests`: shown to the new device, which polls with `secret`.
+/// A device request (made by `POST /v1/auth/origin`): shown to the new device, which polls with `secret`.
 nonisolated struct DeviceLoginTicket: Codable, Sendable, Equatable {
     var requestId: String
     var secret: String
@@ -155,17 +156,12 @@ nonisolated struct RecoveryPoll: Codable, Sendable, Equatable {
     var wrappedSecret: Data?
 }
 
-nonisolated struct PasswordlessSwitch: Codable, Sendable, Equatable {
-    var account: RemoteAccount
-    var session: RemoteDevice
-}
 
 // MARK: - Service
 
 /// Every call passwordless accounts make. Defaults answer like a server without them (`404`).
 nonisolated protocol PasswordlessService: Sendable {
     func passwordlessSignup(_ body: PasswordlessSignupRequest) async throws -> RemoteSession
-    func requestDeviceLogin(_ body: WindowedRequest) async throws -> DeviceLoginTicket
     func pollDeviceLogin(id: String, secret: String) async throws -> DeviceLoginPoll
     func cancelDeviceLogin(id: String, secret: String) async throws
     func deviceRequests() async throws -> [PendingDeviceRequest]
@@ -173,7 +169,6 @@ nonisolated protocol PasswordlessService: Sendable {
     func approveDeviceRequest(id: String, number: Int, wrappedAccountKey: Data?) async throws
     func denyDeviceRequest(id: String, block: Bool) async throws
     func setSessionWindow(id: String, window: SessionWindow, acknowledgement: String?) async throws -> RemoteDevice
-    func switchToPasswordless(authKey: Data, devicePublicKey: Data, retirePassword: Bool) async throws -> PasswordlessSwitch
     func setEmail(_ email: String?, googleIdToken: String?) async throws -> RemoteAccount
     func deletePasswordlessAccount(confirm: String) async throws
 
@@ -197,14 +192,12 @@ private func unsupported() -> SyncAPIError { .server(status: 404, code: "not_fou
 
 extension SyncService {
     func passwordlessSignup(_ body: PasswordlessSignupRequest) async throws -> RemoteSession { throw unsupported() }
-    func requestDeviceLogin(_ body: WindowedRequest) async throws -> DeviceLoginTicket { throw unsupported() }
     func pollDeviceLogin(id: String, secret: String) async throws -> DeviceLoginPoll { throw unsupported() }
     func cancelDeviceLogin(id: String, secret: String) async throws { throw unsupported() }
     func deviceRequests() async throws -> [PendingDeviceRequest] { throw unsupported() }
     func approveDeviceRequest(id: String, number: Int, wrappedAccountKey: Data?) async throws { throw unsupported() }
     func denyDeviceRequest(id: String, block: Bool) async throws { throw unsupported() }
     func setSessionWindow(id: String, window: SessionWindow, acknowledgement: String?) async throws -> RemoteDevice { throw unsupported() }
-    func switchToPasswordless(authKey: Data, devicePublicKey: Data, retirePassword: Bool) async throws -> PasswordlessSwitch { throw unsupported() }
     func setEmail(_ email: String?, googleIdToken: String?) async throws -> RemoteAccount { throw unsupported() }
     func deletePasswordlessAccount(confirm: String) async throws { throw unsupported() }
     func recoverySetup() async throws -> RecoverySetupState? { throw unsupported() }
@@ -232,7 +225,6 @@ extension SyncAPI {
     nonisolated private struct RequestsBody<T: Codable>: Codable { var requests: [T] }
     nonisolated private struct ApproveBody: Codable { var number: Int; var wrappedAccountKey: Data? }
     nonisolated private struct DenyBody: Codable { var block: Bool }
-    nonisolated private struct SwitchBody: Codable { var authKey: Data; var devicePublicKey: Data; var platform = SyncConfig.platform; var retirePassword: Bool }
     nonisolated private struct EmailChange: Codable { var email: String?; var googleIdToken: String? }
     nonisolated private struct ConfirmBody: Codable { var confirm: String }
     nonisolated private struct SetupBody: Codable { var setup: RecoverySetupState? }
@@ -267,10 +259,6 @@ extension SyncAPI {
         try await send("POST", "v1/auth/passwordless/signup", body: body, as: RemoteSession.self, authenticated: false)
     }
 
-    func requestDeviceLogin(_ body: WindowedRequest) async throws -> DeviceLoginTicket {
-        try await send("POST", "v1/auth/device-requests", body: body, as: DeviceLoginTicket.self, authenticated: false)
-    }
-
     func pollDeviceLogin(id: String, secret: String) async throws -> DeviceLoginPoll {
         try await send("POST", "v1/auth/device-requests/\(Self.path(id))/poll", body: SecretBody(secret: secret),
                        as: DeviceLoginPoll.self, authenticated: false)
@@ -297,12 +285,6 @@ extension SyncAPI {
     func setSessionWindow(id: String, window: SessionWindow, acknowledgement: String?) async throws -> RemoteDevice {
         try await send("PATCH", "v1/sessions/\(Self.path(id))", body: WindowBody(window: window, acknowledgement: acknowledgement),
                        as: RemoteDevice.self)
-    }
-
-    func switchToPasswordless(authKey: Data, devicePublicKey: Data, retirePassword: Bool) async throws -> PasswordlessSwitch {
-        try await send("POST", "v1/account/passwordless",
-                       body: SwitchBody(authKey: authKey, devicePublicKey: devicePublicKey, retirePassword: retirePassword),
-                       as: PasswordlessSwitch.self)
     }
 
     func setEmail(_ email: String?, googleIdToken: String?) async throws -> RemoteAccount {

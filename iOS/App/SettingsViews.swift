@@ -16,6 +16,12 @@ struct SettingsView: View {
                     RecoveryWaitingSection(progress: recovery)
                 }
                 AccountSection(showSignIn: $showSignIn)
+                if let session = model.session, !session.isDeviceSession, !session.expired {
+                    MoveToOriginSection()
+                }
+                if model.session?.isDeviceSession == true {
+                    OriginApprovalsSection(approvals: model.originApprovals)
+                }
 
                 if let session = model.session {
                     NotificationsSection()
@@ -199,23 +205,22 @@ private struct AccountSection: View {
     }
 }
 
-/// Sign in with a password, or without one: another signed-in device approves this iPhone, or
-/// recovery contacts do when no device is left (docs/features/passwordless.md).
+/// Sign in with Origin (docs/features/origin-identity.md): Origin says who you are, a device you
+/// already use approves this iPhone. A new Origin account creates its Clipboard2 account here; with
+/// no signed-in device left, recovery contacts approve instead.
 struct SignInView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var identifier = ""
-    @State private var password = ""
     @State private var window: SessionWindow = .week
     @State private var acknowledgement = ""
     @State private var recovering = false
     @State private var working = false
     @State private var error: String?
-    @FocusState private var focus: Field?
-
-    enum Field { case identifier, password }
-
-    private var hasIdentifier: Bool { !identifier.trimmingCharacters(in: .whitespaces).isEmpty }
+    @State private var inviteCode = ""
+    @State private var username = ""
+    @State private var withPassword = false
+    @State private var email = ""
+    @State private var password = ""
 
     var body: some View {
         NavigationStack {
@@ -224,6 +229,14 @@ struct SignInView: View {
                     DeviceLoginWaitingSection(progress: request.progress)
                 } else if let recovery = model.recovery {
                     RecoveryWaitingSection(progress: recovery)
+                } else if let signup = model.originSignup {
+                    if withPassword || model.needsSignIn {
+                        passwordForm(linking: signup)
+                    } else {
+                        createAccount(signup)
+                    }
+                } else if withPassword {
+                    passwordForm(linking: nil)
                 } else {
                     welcome
                     form
@@ -236,16 +249,12 @@ struct SignInView: View {
                 }
             }
             .motion(Motion.quick, value: error)
-            .navigationTitle(model.needsPassword ? "Sign In Again" : "Sign In")
+            .navigationTitle(model.needsSignIn ? "Sign In Again" : "Sign In")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Not Now") { dismiss() } }
             }
-            .onAppear {
-                if let session = model.session { identifier = session.email }
-                focus = identifier.isEmpty ? .identifier : .password
-            }
-            .onChange(of: model.isSignedIn && !model.needsPassword) { _, signedIn in
+            .onChange(of: model.isSignedIn && !model.needsSignIn) { _, signedIn in
                 if signedIn { dismiss() }
             }
         }
@@ -258,10 +267,10 @@ struct SignInView: View {
             VStack(spacing: Theme.Space.m) {
                 BrandMark(size: 76)
                     .padding(.bottom, Theme.Space.xs)
-                Text(model.needsPassword ? "Welcome Back" : "Welcome to Clipboard2")
+                Text(model.needsSignIn ? "Welcome Back" : "Welcome to Clipboard2")
                     .font(.title2.weight(.bold))
                     .multilineTextAlignment(.center)
-                Text("Everything you copy on your Mac, here on your iPhone. Encrypted on your devices, never readable by the server.")
+                Text("Everything you copy on your Mac, here on your iPhone. Encrypted on your devices, never readable by the server or by Origin.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -274,94 +283,262 @@ struct SignInView: View {
 
     @ViewBuilder private var form: some View {
         Section {
-            TextField("Email or username", text: $identifier)
-                .textContentType(.username)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($focus, equals: .identifier)
-                .submitLabel(.next)
-                .onSubmit { focus = .password }
-        }
-
-        Section {
-            SecureField("Password", text: $password)
-                .textContentType(.password)
-                .focused($focus, equals: .password)
-                .submitLabel(.go)
-                .onSubmit { Task { await signIn() } }
-        } header: {
-            Text("With your password")
+            SessionWindowPicker(window: $window, acknowledgement: $acknowledgement)
+            if !model.needsSignIn {
+                Toggle("I have no signed-in device left", isOn: $recovering.animation(.snappy))
+            }
+            if recovering {
+                Text("Your recovery contacts approve it, then there's a **72-hour wait** during which all your devices are told and can stop it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         } footer: {
-            Text("Use your email for this. Your password never leaves this iPhone: it unlocks your encryption keys here.")
+            Text(model.needsSignIn
+                 ? "This iPhone still has your keys, so no other device is needed."
+                 : recovering ? "Use this only if you lost every device that's signed in."
+                 : "A Mac or iPhone that's already signed in shows a request; you pick the number shown here.")
         }
 
         Section {
             Button {
-                Task { await signIn() }
+                Task { await start() }
             } label: {
                 if working {
                     ProgressView().tint(.white)
                 } else {
-                    Text("Sign In with Password")
+                    Label(recovering ? "Sign in with Origin and Recover" : "Sign in with Origin", systemImage: "person.badge.key.fill")
                 }
             }
             .buttonStyle(.prominent)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
-            .disabled(working || !identifier.contains("@") || password.isEmpty)
+            .disabled(working || !window.canStart(acknowledgement: acknowledgement))
+            Button("I have a Clipboard2 password from before Origin") { withPassword = true }
+                .frame(maxWidth: .infinity)
+                .disabled(working)
         }
+    }
 
+    /// The email and password of an account from before Origin: proves it's yours and brings its
+    /// keys here, so it can be linked. The password itself never leaves this iPhone.
+    @ViewBuilder private func passwordForm(linking signup: OriginSignup?) -> some View {
         Section {
-            SessionWindowPicker(window: $window, acknowledgement: $acknowledgement)
-            Toggle("I have no signed-in device left", isOn: $recovering.animation(.snappy))
-            if recovering {
-                Text("Your recovery contacts approve it, then there's a **72-hour wait** during which all your devices are told and can stop it.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Button {
-                Task { await startPasswordless() }
-            } label: {
-                Label(recovering ? "Recover with Contacts" : "Ask My Other Device",
-                      systemImage: recovering ? "person.2.badge.key.fill" : "laptopcomputer.and.iphone")
-                    .fontWeight(.semibold)
-            }
-            .disabled(working || !hasIdentifier || !window.canStart(acknowledgement: acknowledgement))
+            TextField("Email", text: $email)
+                .textContentType(.username)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onAppear { if email.isEmpty { email = model.session?.email ?? "" } }
+            SecureField("Clipboard2 password", text: $password)
+                .textContentType(.password)
         } header: {
-            Text("Without a password")
+            Text(signup == nil ? "Sign in with your old password" : "Link your Clipboard2 account")
         } footer: {
-            Text(recovering
-                 ? "Use this only if you lost every device that's signed in."
-                 : "A Mac or iPhone that's already signed in shows a number; you pick the one shown here. No password needed.")
+            Text(signup == nil
+                 ? "Then link the account to Origin in Settings."
+                 : "Everything in that account stays. Your username and email come from Origin from then on.")
         }
-    }
-
-    private func signIn() async {
-        guard !working else { return }
-        working = true
-        error = nil
-        defer { working = false }
-        do {
-            try await model.signIn(email: identifier, password: password)
-            password = ""
-            dismiss()
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func startPasswordless() async {
-        working = true
-        error = nil
-        defer { working = false }
-        do {
-            if recovering {
-                try await model.startRecovery(identifier: identifier, window: window, acknowledgement: acknowledgement)
-            } else {
-                try await model.startDeviceLogin(identifier: identifier, window: window, acknowledgement: acknowledgement)
+        Section {
+            Button {
+                Task { await signInToLink() }
+            } label: {
+                if working { ProgressView().tint(.white) } else { Text(signup == nil ? "Sign In" : "Sign In and Link") }
             }
-        } catch {
-            self.error = error.localizedDescription
+            .buttonStyle(.prominent)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .disabled(working || !email.contains("@") || password.isEmpty)
+            Button("Cancel", role: .cancel) {
+                withPassword = false
+                password = ""
+                model.cancelOriginSignup()
+            }
+            .frame(maxWidth: .infinity)
         }
+    }
+
+    @ViewBuilder private func createAccount(_ signup: OriginSignup) -> some View {
+        Section {
+            TextField("Invite code", text: $inviteCode)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .font(.body.monospaced())
+            TextField("Username", text: $username)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onAppear { if username.isEmpty { username = signup.username } }
+        } header: {
+            Text("Create your Clipboard2 account")
+        } footer: {
+            Text("Your Origin account “\(signup.username)” has no Clipboard2 account yet. This iPhone makes and holds your keys; Origin can't read your data.")
+        }
+        Section {
+            Button {
+                Task { await create() }
+            } label: {
+                if working { ProgressView().tint(.white) } else { Text("Create Account") }
+            }
+            .buttonStyle(.prominent)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .disabled(working || inviteCode.trimmingCharacters(in: .whitespaces).isEmpty || username.trimmingCharacters(in: .whitespaces).count < 3)
+            Button("Link the Clipboard2 account I have") { withPassword = true }
+                .frame(maxWidth: .infinity)
+            Button("Cancel", role: .cancel) { model.cancelOriginSignup() }
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func start() async {
+        guard let anchor = OriginWebSignIn.anchor else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            let grant = try await OriginWebSignIn.run(from: anchor, deviceName: UIDevice.current.name)
+            if recovering {
+                defer { Task { await grant.end() } }
+                try await model.startRecovery(accessToken: grant.accessToken, window: window, acknowledgement: acknowledgement)
+            } else {
+                try await model.signInWithOrigin(grant, window: window, acknowledgement: acknowledgement)
+            }
+        } catch where OriginWebSignIn.isCancel(error) {
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+
+    private func signInToLink() async {
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            try await model.signInToLink(email: email, password: password)
+        } catch {
+            self.error = error is SyncCryptoError ? "This password can't unlock your synced data." : OriginText.message(error)
+        }
+        password = ""
+    }
+
+    private func create() async {
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            try await model.createOriginAccount(username: username, inviteCode: inviteCode)
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+}
+
+/// Shown while this iPhone's session dates from before Origin: Link to Origin makes the two accounts
+/// one, with no password (this iPhone holds the account key).
+struct MoveToOriginSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            if let conflict = model.originConflict {
+                Text("Your Origin account already opens another Clipboard2 account: \(conflict.other.summary). Origin can open only one, and the two can't be joined because each is encrypted with its own keys.")
+                Button("Keep This iPhone's Account") { Task { await resolve(keepThis: true) } }
+                    .disabled(working)
+                Button("Keep the Other One", role: .cancel) { Task { await resolve(keepThis: false) } }
+                    .disabled(working)
+            } else {
+                Button {
+                    Task { await link() }
+                } label: {
+                    Label("Link to Origin", systemImage: "person.badge.key.fill")
+                }
+                .disabled(working)
+            }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning)
+            }
+        } header: {
+            Text("Link to Origin")
+        } footer: {
+            Text(model.originConflict == nil
+                 ? "Makes this account and your Origin account one. Everything here stays; your username and email come from Origin. Your old password stops working once your other devices are linked too."
+                 : "The other account isn't deleted, but once its devices are signed out, nobody can open it. To bring its items along, export a backup on a Mac signed in to it first.")
+        }
+    }
+
+    private func resolve(keepThis: Bool) async {
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            try await model.resolveOriginConflict(keepThis: keepThis)
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+
+    private func link() async {
+        guard let anchor = OriginWebSignIn.anchor else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            let grant = try await OriginWebSignIn.run(from: anchor, deviceName: UIDevice.current.name)
+            try await model.linkToOrigin(grant)
+        } catch where OriginWebSignIn.isCancel(error) {
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+}
+
+/// Approving Origin sign-ins here: on after any sign-in with Origin on this iPhone; one signed in
+/// before this version turns it on with one more Origin sign-in.
+struct OriginApprovalsSection: View {
+    let approvals: OriginApprovals
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            if approvals.isOn {
+                Button("Turn Off", role: .destructive) { Task { await approvals.forget() } }
+            } else {
+                Button {
+                    Task { await turnOn() }
+                } label: {
+                    Label("Turn On", systemImage: "person.badge.key.fill")
+                }
+                .disabled(working)
+            }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning)
+            }
+        } header: {
+            Text("Origin Sign-in Requests")
+        } footer: {
+            Text("While Clipboard2 is open, signing in to an Origin app on another device asks here: Face ID, then pick the number shown on that device.")
+        }
+    }
+
+    private func turnOn() async {
+        guard let anchor = OriginWebSignIn.anchor else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            let grant = try await OriginWebSignIn.run(from: anchor, deviceName: UIDevice.current.name)
+            await grant.keep()
+        } catch where OriginWebSignIn.isCancel(error) {
+        } catch {
+            self.error = OriginText.message(error)
+        }
+    }
+}
+
+extension OriginWebSignIn {
+    /// The window the Origin sheet attaches to.
+    static var anchor: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
 }
