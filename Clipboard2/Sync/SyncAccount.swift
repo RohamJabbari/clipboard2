@@ -182,7 +182,6 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
     case inviteNotFound
     case alreadyMember(String)
     case usernameTaken
-    case inviteRequired
     case cantSendToThisDevice
     case notSaved
     case unknownUsername(String)
@@ -202,7 +201,6 @@ nonisolated enum SyncAccountError: LocalizedError, Equatable {
         case .inviteNotFound: "This invite code is unknown, already used or expired. Ask for a new one."
         case .alreadyMember(let name): "You're already in “\(name)”."
         case .usernameTaken: "That username is taken. Try another one."
-        case .inviteRequired: "Enter the invite code you were sent. Sign-up is by invitation only."
         case .cantSendToThisDevice: "That's this Mac. Pick another device."
         case .notSaved: "Only items in your history can be sent."
         case .unknownUsername(let name): "Nobody has the username “\(name)”. Check the spelling."
@@ -1788,25 +1786,18 @@ extension SyncAccount {
 
     /// A new account for an Origin account: this Mac makes every key, including its own device key,
     /// and is trusted indefinitely. False (with `errorMessage`) when the account wasn't made.
-    private func createAccount(originAccessToken: String, username rawUsername: String, inviteCode: String) async -> Bool {
+    private func createAccount(originAccessToken: String, username rawUsername: String) async -> Bool {
         clearMessages()
         let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = Self.usernameProblem(username) {
             errorMessage = problem
             return false
         }
-        guard let invite = NewPasswordlessAccount.invite(inviteCode) else {
-            errorMessage = (inviteCode.trimmingCharacters(in: .whitespaces).isEmpty
-                            ? SyncAccountError.inviteRequired : SyncAccountError.invalidInviteCode).errorDescription
-            return false
-        }
-        let groupCode = invite.groupCode
         let previousState = state
         state = .working("Creating your account…")
         do {
             let new = try NewPasswordlessAccount.make(
-                username: username, signupCode: invite.signupCode, groupCode: groupCode,
-                originAccessToken: originAccessToken, deviceName: deviceName, platform: platformName)
+                username: username, originAccessToken: originAccessToken, deviceName: deviceName, platform: platformName)
             let remote: RemoteSession
             do {
                 remote = try await makeAPI().passwordlessSignup(new.request)
@@ -1816,19 +1807,10 @@ extension SyncAccount {
             try adopt(remote, accountKey: new.accountKey, device: new.devicePrivateKey,
                       adopting: [remote.account.personalSpaceId: new.personalSpaceKey])
         } catch {
-            // Stay on the form to fix the username or invite code.
+            // Stay on the form to fix the username.
             errorMessage = OriginText.message(error)
             state = previousState
             return false
-        }
-        if let groupCode {
-            do {
-                let preview = try await previewInvite(code: SyncCrypto.Invite.format(groupCode))
-                try await join(preview)
-                notice = "You joined “\(preview.name)”."
-            } catch {
-                errorMessage = "Your account is ready, but joining the group didn't work: \(error.localizedDescription)"
-            }
         }
         return true
     }
@@ -1894,9 +1876,9 @@ extension SyncAccount {
     }
 
     /// Creates the account an Origin sign-in found missing: every key is made on this Mac.
-    func createOriginAccount(username: String, inviteCode: String) async {
+    func createOriginAccount(username: String) async {
         guard let signup = originSignup else { return }
-        if await createAccount(originAccessToken: signup.accessToken, username: username, inviteCode: inviteCode) {
+        if await createAccount(originAccessToken: signup.accessToken, username: username) {
             originSignup = nil
             await signup.grant.keep()
         }

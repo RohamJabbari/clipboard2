@@ -216,7 +216,6 @@ struct SignInView: View {
     @State private var recovering = false
     @State private var working = false
     @State private var error: String?
-    @State private var inviteCode = ""
     @State private var username = ""
     @State private var withPassword = false
     @State private var email = ""
@@ -358,10 +357,6 @@ struct SignInView: View {
 
     @ViewBuilder private func createAccount(_ signup: OriginSignup) -> some View {
         Section {
-            TextField("Invite code", text: $inviteCode)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .font(.body.monospaced())
             TextField("Username", text: $username)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -380,7 +375,7 @@ struct SignInView: View {
             .buttonStyle(.prominent)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
-            .disabled(working || inviteCode.trimmingCharacters(in: .whitespaces).isEmpty || username.trimmingCharacters(in: .whitespaces).count < 3)
+            .disabled(working || username.trimmingCharacters(in: .whitespaces).count < 3)
             Button("Link the Clipboard2 account I have") { withPassword = true }
                 .frame(maxWidth: .infinity)
             Button("Cancel", role: .cancel) { model.cancelOriginSignup() }
@@ -424,7 +419,7 @@ struct SignInView: View {
         error = nil
         defer { working = false }
         do {
-            try await model.createOriginAccount(username: username, inviteCode: inviteCode)
+            try await model.createOriginAccount(username: username)
         } catch {
             self.error = OriginText.message(error)
         }

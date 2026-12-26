@@ -20,7 +20,7 @@ server introspects the token with its client secret and answers:
 | Answer | What happens |
 |---|---|
 | `pending` | The account exists. The new device shows its number; a signed-in device of the account (the card says Origin vouched for the person) picks it and wraps `AK` to the new device. As before: 5-minute requests, "This wasn't me", limits. |
-| `no_account` | No Clipboard2 account belongs to this Origin account. The person enters an invite code and a username (Origin's, suggested); the device makes `AK`, the identity key, the personal space and its device key, and signs up with the Origin token. It becomes the first trusted device, indefinitely. |
+| `no_account` | No Clipboard2 account belongs to this Origin account. The person picks a username (Origin's, suggested); the device makes `AK`, the identity key, the personal space and its device key, and signs up with the Origin token. It becomes the first trusted device, indefinitely. |
 | `signed_in` | Only when the device says it kept `AK` (a session from before Origin that ended): a new device session whose token is sealed to the account's identity key. |
 
 **Recovery.** With no signed-in device left: sign in with Origin, then recovery contacts approve
@@ -64,7 +64,7 @@ account on the first Origin sign-in (`server/scripts/identity-export.ts`, below)
 | Existing accounts | Linked by their owner (above), or found through `app_user_id` (an operator's `link-user`), then remembered. |
 | Origin tokens on devices | One kept, for approving Origin sign-ins (below): the sign-in of the last successful Origin step, in the Keychain (this device only), refreshed by `OriginIdentity`. A failed or cancelled step is revoked. Signing out of Clipboard2 revokes it. The Clipboard2 server never keeps an Origin token; Clipboard2's own session (opaque token, SHA-256 stored) does the rest. |
 | Email | Origin's verified email, unless another account holds it. |
-| Invites | Sign-up stays invite-only (Origin's `open` client lets anyone reach the form, not in). |
+| Invites | None with an Origin account: anyone who has one may use Clipboard2 (decided 2026-12-26). Origin can block a person for this app. Sign-up without Origin (Windows) still needs a code. |
 | Unlinking | Not offered: with Origin the only way in, it would only lock the account out. |
 | Passwords | Only for accounts not linked yet, and until their last password device is linked. The Mac and iPhone make no new ones; the server still accepts password sign-up for Windows. |
 | Profile | Origin's username and verified email, taken once, on linking. |

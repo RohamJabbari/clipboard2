@@ -909,6 +909,11 @@ describe("sign in with Origin", () => {
     expect(res.status).toBe(201);
     expect(res.body.account).toMatchObject({ uid: user.uid, originLinked: true, hasPassword: false, email: "origin.person@example.com", emailVerified: true });
     expect(res.body.expiresAt).toBeNull();
+    // No invite code is needed: the Origin account is enough. A made-up token isn't.
+    const open = await trySignUpPasswordless("open", { email: undefined, signupCode: undefined, originAccessToken: originToken(newSub()) });
+    expect(open.res.status).toBe(201);
+    const forged = await trySignUpPasswordless("forged", { email: undefined, signupCode: undefined, originAccessToken: randomBytes(32).toString("base64url") });
+    expect(forged.res.status).toBe(401);
     // One Clipboard2 account per Origin account.
     const again = await trySignUpPasswordless("orig2", { email: undefined, originAccessToken: originToken(sub) });
     expect(again.res.status).toBe(409);

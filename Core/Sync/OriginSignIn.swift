@@ -99,15 +99,8 @@ nonisolated struct NewPasswordlessAccount: Sendable {
     var personalSpaceKey: Data
     var request: PasswordlessSignupRequest
 
-    /// What an invite code typed at sign-up is: a sign-up code or a group's invite code. nil: neither.
-    static func invite(_ typed: String) -> (signupCode: String?, groupCode: Data?)? {
-        if let code = SyncCrypto.Invite.parse(typed) { return (nil, code) }
-        if let code = SyncCrypto.Invite.normalizeSignupCode(typed) { return (code, nil) }
-        return nil
-    }
-
-    /// The account belongs to the Origin account of `originAccessToken`.
-    static func make(username: String, signupCode: String?, groupCode: Data?, originAccessToken: String,
+    /// The account belongs to the Origin account of `originAccessToken`; no invite code is needed.
+    static func make(username: String, originAccessToken: String,
                      deviceName: String?, platform: String = SyncConfig.platform) throws -> Self {
         let uid = SyncCrypto.newID()
         let ak = SyncCrypto.randomBytes(32)
@@ -119,8 +112,6 @@ nonisolated struct NewPasswordlessAccount: Sendable {
         let request = PasswordlessSignupRequest(
             originAccessToken: originAccessToken,
             username: username,
-            signupCode: signupCode,
-            groupInviteId: groupCode.map(SyncCrypto.Invite.id),
             uid: uid,
             publicKey: pub,
             wrappedPrivateKey: try SyncCrypto.seal(priv, key: ak, aad: SyncCrypto.AAD.privateKey(uid: uid)),

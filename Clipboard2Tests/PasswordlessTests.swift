@@ -259,7 +259,7 @@ struct PasswordlessAccountTests {
     @Test func signsUpWithoutAPasswordAndTrustsThisMacIndefinitely() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
-        await mac.account.signUp(email: "Alice@Example.com", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac.account.signUp(email: "Alice@Example.com", username: "alice")
         #expect(mac.account.isSignedIn)
         let stored = try #require(mac.credentials.saved)
         #expect(stored.isDeviceSession == true)
@@ -274,7 +274,7 @@ struct PasswordlessAccountTests {
     @Test func aNewMacGetsInOnlyWithTheRightNumber() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac1.account.signUp(email: "a@b.at", username: "alice")
         mac1.store.ingest(.text("from the first Mac"))
         await mac1.settle()
 
@@ -323,7 +323,7 @@ struct PasswordlessAccountTests {
     @Test func theWindowEndingWipesKeysAndSyncedData() async throws {
         let server = FakeSyncServer()
         let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
-        await mac1.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac1.account.signUp(email: "a@b.at", username: "alice")
         mac1.store.ingest(.text("secret plans"))
         await mac1.settle()
         await mac2.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@b.at")), window: .hour)
@@ -350,7 +350,7 @@ struct PasswordlessAccountTests {
     @Test func anExpiredSessionIsWipedAtLaunch() async throws {
         let server = FakeSyncServer()
         let mac = try AccountHarness(server)
-        await mac.account.signUp(email: "a@b.at", username: "alice", inviteCode: "AAAA-BBBB-CCCC-DDDD")
+        await mac.account.signUp(email: "a@b.at", username: "alice")
         var stored = try #require(mac.credentials.saved)
         stored.expiresAt = Date.now.addingTimeInterval(-60)
         mac.credentials.saved = stored

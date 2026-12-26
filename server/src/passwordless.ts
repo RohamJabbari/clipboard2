@@ -377,7 +377,9 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
   app.post("/v1/auth/passwordless/signup", async (request, reply) => {
     const body = signupBody.parse(request.body);
     await ctx.throttleAuth(request, body.email ?? `username:${body.username.toLowerCase()}`);
-    await ctx.signupInvite(pool, body);
+    // Anyone with an Origin account may have an account here; without one (Windows), sign-up needs an invite.
+    const invited = async (db: Queryable) => (body.originAccessToken ? { signupCodeId: null } : ctx.signupInvite(db, body));
+    await invited(pool);
     // Checked before the transaction: it's a network call to Origin.
     const origin = body.originAccessToken ? await checkOrigin(ctx.origin, body.originAccessToken, err) : null;
     const result = await tx(pool, async (db) => {
@@ -387,7 +389,7 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
       const address = body.googleIdToken ? (await verifyGoogle(db, body.googleIdToken)).email : (body.email ?? origin?.email ?? null);
       const taken = await db.query("SELECT 1 FROM users WHERE lower(username) = lower($1)", [body.username]);
       if (taken.rowCount) throw err(409, "username_taken", "That username is taken");
-      const invite = await ctx.signupInvite(db, body);
+      const invite = await invited(db);
       await db.query(
         `INSERT INTO users (uid, username, public_key, wrapped_private_key, personal_space_id, identity_sub) VALUES ($1, $2, $3, $4, $5, $6)`,
         [body.uid, body.username, body.publicKey, body.wrappedPrivateKey, body.personalSpace.id, origin?.sub ?? null],

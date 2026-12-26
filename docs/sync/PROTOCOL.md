@@ -100,7 +100,7 @@ sealedKey = AEAD(inviteKey, SK, "c2/invite/v1/" + spaceId)
 
 ### Sign-up codes
 
-Sign-up is invite-only. A **sign-up code** is made by the server (`POST /v1/signup-codes`), not the
+Sign-up with an Origin account needs no code. Without one (Windows) it is invite-only. A **sign-up code** is made by the server (`POST /v1/signup-codes`), not the
 client, and isn't key material:
 
 ```
@@ -110,7 +110,7 @@ normalised = the typed code with spaces and "-" removed, uppercased, 0→O, 1→
 stored     = SHA-256(utf8(normalised))                     the server keeps only this
 ```
 
-The app's "Invite code" field takes either kind: 16 characters after normalising is a sign-up code
+The Windows app's "Invite code" field takes either kind: 16 characters after normalising is a sign-up code
 (sent as typed, as `signupCode`), 26 is a group invite code (sent as `groupInviteId` = its `inviteId`,
 and joined right after the account exists).
 
@@ -709,7 +709,7 @@ as the server returned it. Vectors: `passwordless` in [`test-vectors.json`](test
 
 | Request | Response |
 |---|---|
-| `POST /v1/auth/passwordless/signup` `{originAccessToken \| email \| googleIdToken, username, signupCode? \| groupInviteId?, uid, publicKey, wrappedPrivateKey, personalSpace: {id, wrappedKey}, device: {publicKey, name?, platform?}}` | `201 Session` (a device session, indefinitely). With `originAccessToken` (what the apps send) the account belongs to that Origin account and takes Origin's verified email unless another account holds it. Invite-only: `403 invite_required` without a sign-up code or group invite, `403 invite_invalid` if it's unknown, used or expired. `409 username_taken`, `409 conflict` (email), `409 origin_account_exists`; `401 invalid_token`. |
+| `POST /v1/auth/passwordless/signup` `{originAccessToken \| email \| googleIdToken, username, signupCode? \| groupInviteId?, uid, publicKey, wrappedPrivateKey, personalSpace: {id, wrappedKey}, device: {publicKey, name?, platform?}}` | `201 Session` (a device session, indefinitely). With `originAccessToken` (what the apps send) the account belongs to that Origin account and takes Origin's verified email unless another account holds it. Without `originAccessToken` it is invite-only: `403 invite_required` without a sign-up code or group invite, `403 invite_invalid` if it's unknown, used or expired. `409 username_taken`, `409 conflict` (email), `409 origin_account_exists`; `401 invalid_token`. |
 
 ### Emails
 

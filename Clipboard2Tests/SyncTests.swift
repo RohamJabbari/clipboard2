@@ -444,8 +444,6 @@ actor FakeSyncServer {
     var listsMembers = true
 
     // The October 2026 contract (docs/sync/HARDENING-2026-10.md).
-    /// Sign-up needs a sign-up code or an open group invite.
-    private(set) var requireInvites = false
     private var signupCodes: [String: SignupCodeRecord] = [:]   // by normalised code
     /// Item writes more than 10 minutes in the future get `400 clock_skew`.
     private var checksClock = false
@@ -508,7 +506,6 @@ actor FakeSyncServer {
     }
 
     private static let sendNotAllowed = SyncAPIError.server(status: 403, code: "send_not_allowed", message: "", retryAfter: nil)
-    func setRequireInvites(_ value: Bool) { requireInvites = value }
     func setChecksClock(_ value: Bool) { checksClock = value }
     func refuse(_ id: String, with error: SyncAPIError) { refusals[id] = error }
     func clearRefusal(_ id: String) { refusals[id] = nil }
@@ -636,22 +633,6 @@ actor FakeSyncServer {
         return String(token.dropFirst(7))
     }
 
-    private func checkInvite(signupCode: String?, groupInviteId: String?) throws {
-        guard requireInvites else { return }
-        if let code = signupCode {
-            guard let key = SyncCrypto.Invite.normalizeSignupCode(code), let record = signupCodes[key], !record.used else {
-                throw SyncAPIError.server(status: 403, code: "invite_invalid", message: "", retryAfter: nil)
-            }
-            signupCodes[key]?.used = true
-        } else if let inviteId = groupInviteId {
-            guard let invite = invites[inviteId], !invite.used else {
-                throw SyncAPIError.server(status: 403, code: "invite_invalid", message: "", retryAfter: nil)
-            }
-        } else {
-            throw SyncAPIError.server(status: 403, code: "invite_required", message: "", retryAfter: nil)
-        }
-    }
-
     /// An account from before Origin, signed in with its password on one device (which holds AK).
     func legacyAccount(email: String, username: String, accountKey: Data, privateKey priv: Data, linked: Bool = false,
                        password: String? = nil, deviceName: String = "Old Mac") throws -> RemoteSession {
@@ -677,7 +658,6 @@ actor FakeSyncServer {
 
     func passwordlessSignup(_ body: PasswordlessSignupRequest) throws -> RemoteSession {
         let email = try originAccount(body.originAccessToken)
-        try checkInvite(signupCode: body.signupCode, groupInviteId: body.groupInviteId)
         guard !accounts.values.contains(where: { $0.originSub == email }) else {
             throw SyncAPIError.server(status: 409, code: "origin_account_exists", message: "", retryAfter: nil)
         }
@@ -2836,42 +2816,22 @@ struct SyncHardeningTests {
 
     // MARK: Features
 
-    @Test func signUpIsInviteOnly() async throws {
+    @Test func signUpNeedsOnlyAnOriginAccount() async throws {
         let server = FakeSyncServer()
-        let alice = try AccountHarness(server), bob = try AccountHarness(server), carol = try AccountHarness(server)
+        let alice = try AccountHarness(server)
         await alice.account.signUp(email: "alice@x.at", username: "alice")
+        #expect(alice.account.isSignedIn)
         #expect(alice.credentials.saved?.spaceKeyPins?.keys.contains(try #require(alice.credentials.saved?.personalSpaceId)) == true)
-        await server.setRequireInvites(true)
+    }
 
-        await bob.account.signUp(email: "bob@x.at", username: "bob")
-        #expect(!bob.account.isSignedIn)
-        #expect(bob.account.errorMessage?.contains("unknown, already used or expired") == true)
-        await bob.account.signUp(email: "bob@x.at", username: "bob", inviteCode: " ")
-        #expect(bob.account.errorMessage == SyncAccountError.inviteRequired.errorDescription)
-        await bob.account.signUp(email: "bob@x.at", username: "bob", inviteCode: "nonsense")
-        #expect(bob.account.errorMessage == SyncAccountError.invalidInviteCode.errorDescription)
-
+    /// Codes for people who sign up without Origin (Windows).
+    @Test func signupCodesAreListedUntilRevoked() async throws {
+        let server = FakeSyncServer()
+        let alice = try AccountHarness(server)
+        await alice.account.signUp(email: "alice@x.at", username: "alice")
         let code = try await alice.account.createSignupCode()
         #expect(code.code.count == 19)
-        #expect(try await alice.account.openSignupCodes().count == 1)
-        await bob.account.signUp(email: "bob@x.at", username: "bob",
-                                 inviteCode: code.code.lowercased().replacingOccurrences(of: "-", with: " "))
-        #expect(bob.account.isSignedIn)
-        #expect(try await alice.account.openSignupCodes().isEmpty)
-
-        await carol.account.signUp(email: "carol@x.at", username: "carol", inviteCode: code.code)
-        #expect(!carol.account.isSignedIn)
-        #expect(carol.account.errorMessage?.contains("unknown, already used or expired") == true)
-
-        // A group's invite code works too, and the new account joins that group right away.
-        let group = try await alice.account.createGroup(named: "Team")
-        let groupCode = try await alice.account.createInviteCode(for: group)
-        await carol.account.signUp(email: "carol@x.at", username: "carol", inviteCode: groupCode)
-        #expect(carol.account.isSignedIn)
-        #expect(carol.account.groups.map(\.name) == ["Team"])
-
-        let spare = try await alice.account.createSignupCode()
-        let open = try #require(try await alice.account.openSignupCodes().first { $0.id == spare.id })
+        let open = try #require(try await alice.account.openSignupCodes().first { $0.id == code.id })
         try await alice.account.revoke(open)
         #expect(try await alice.account.openSignupCodes().isEmpty)
     }

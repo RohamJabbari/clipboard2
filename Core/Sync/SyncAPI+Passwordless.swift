@@ -14,8 +14,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Equatable {
 nonisolated struct PasswordlessSignupRequest: Codable, Sendable {
     var originAccessToken: String
     var username: String
-    var signupCode: String?
-    var groupInviteId: String?
     var uid: String
     var publicKey: Data
     var wrappedPrivateKey: Data

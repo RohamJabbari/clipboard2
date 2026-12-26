@@ -958,9 +958,9 @@ private struct InviteSomeoneSection: View {
                 .disabled(busy)
             }
         } header: {
-            Text("Invite Someone")
+            Text("Invite Someone on Windows")
         } footer: {
-            Text("New accounts need an invite. Send the code privately; it creates one account. To share a group, use its own invite code under Manage….")
+            Text("On a Mac or iPhone, anyone can sign in with an Origin account, no code needed. Windows has no Origin sign-in yet, so a new account there needs a code. Send it privately; it creates one account. To share a group, use its own invite code under Manage….")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

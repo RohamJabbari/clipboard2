@@ -26,7 +26,7 @@ reasoning behind it.
 
 | Topic | Decision |
 |---|---|
-| Sign up | Email + username, invite-only as today. The first device generates `AK`, `idPriv`, the personal space, and a **device key**; its session is trusted indefinitely. |
+| Sign up | An Origin account and a username, no invite. The first device generates `AK`, `idPriv`, the personal space, and a **device key**; its session is trusted indefinitely. |
 | Email verification | **Continue with Google** (ID token checked server-side: RS256 signature against Google's JWKS, `iss`, `aud` = the Mac OAuth client id, `exp`, `iat` ≤ 10 min old, `email_verified`, single use). Emailed codes are built but behind `FEATURE_EMAIL_CODES` (off: no mail sending yet). |
 | Unverified vs verified | An unverified address can be claimed later by a verified one; the verified claim wins and the unverified account is told to change its email. Emails don't sign anyone in (Origin does). |
 | Email storage | `email_index = HMAC-SHA256(indexKey, email)` (unique, lookups) and `email_enc = AES-256-GCM(encKey, email)` (for sending mail later). Both keys are HKDF'd from `SERVER_SECRET` (Secret Manager → env). Existing rows are migrated at startup. |
@@ -88,7 +88,7 @@ contact shares stop combining to `AK`.
 ## Flows
 
 ### Sign up (passwordless)
-1. Sign in with Origin finds no account; then invite code (as today) and username (required; Origin's
+1. Sign in with Origin finds no account; then a username (required; Origin's
    is suggested). The email is Origin's verified one.
 2. The Mac generates `uid`, `AK`, `idPriv`, personal space key, and the device key. `wrappedPrivateKey`
    and the personal space key are wrapped as today; **no `wrappedAccountKey` and no KDF**.

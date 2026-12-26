@@ -167,9 +167,9 @@ final class AppModel {
     }
 
     /// Makes the account Origin found missing: every key is made on this iPhone.
-    func createOriginAccount(username: String, inviteCode: String) async throws {
+    func createOriginAccount(username: String) async throws {
         guard let signup = originSignup else { return }
-        let fresh = try await passwordless.createAccount(accessToken: signup.accessToken, username: username, inviteCode: inviteCode)
+        let fresh = try await passwordless.createAccount(accessToken: signup.accessToken, username: username)
         originSignup = nil
         await signup.grant.keep()
         finishSignIn(fresh)

@@ -61,15 +61,11 @@ struct OriginSignInRows: View {
 struct OriginCreateAccountSection: View {
     let sync: SyncAccount
     let signup: OriginSignup
-    @State private var inviteCode = ""
     @State private var username = ""
     @State private var busy = false
     @State private var linking = false
 
-    private var problem: String? {
-        if inviteCode.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter your invite code." }
-        return SyncAccount.usernameProblem(username)
-    }
+    private var problem: String? { SyncAccount.usernameProblem(username) }
 
     var body: some View {
         Section {
@@ -94,8 +90,6 @@ struct OriginCreateAccountSection: View {
     }
 
     @ViewBuilder private var createRows: some View {
-        TextField("Invite code", text: $inviteCode, prompt: Text("From someone who uses Sync"))
-            .font(.body.monospaced())
         TextField("Username", text: $username, prompt: Text("Shown to your groups and contacts"))
             .textContentType(.nickname)
         Text("No password: this Mac makes and holds your keys, and other devices sign in when you approve them here. Origin can't read your data. Set up recovery right after, in case you lose this Mac.")
@@ -105,14 +99,14 @@ struct OriginCreateAccountSection: View {
             Button("Cancel") { sync.cancelOriginSignup() }
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            if let problem, !inviteCode.isEmpty {
+            if let problem, !username.isEmpty {
                 Text(problem).font(.caption).foregroundStyle(.secondary)
             }
             Button("Create Account") {
                 busy = true
-                let (username, code) = (username, inviteCode)
+                let username = username
                 Task {
-                    await sync.createOriginAccount(username: username, inviteCode: code)
+                    await sync.createOriginAccount(username: username)
                     busy = false
                 }
             }

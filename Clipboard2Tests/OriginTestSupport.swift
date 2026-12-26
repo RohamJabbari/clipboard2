@@ -8,10 +8,10 @@ import Testing
 @MainActor
 extension SyncAccount {
     /// A new account: Origin finds none, so this Mac makes every key.
-    func signUp(email: String, username: String, inviteCode: String = "AAAA-BBBB-CCCC-DDDD") async {
+    func signUp(email: String, username: String) async {
         await signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken(email)), window: .day)
         guard originSignup != nil else { return }
-        await createOriginAccount(username: username, inviteCode: inviteCode)
+        await createOriginAccount(username: username)
     }
 
     /// Another Mac of the account: Origin says who, `approver` picks the number this Mac shows.

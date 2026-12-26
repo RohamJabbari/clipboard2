@@ -68,10 +68,8 @@ nonisolated struct PasswordlessSignIn: Sendable {
     }
 
     /// A new account for an Origin account: every key is made on this iPhone, which is trusted indefinitely.
-    func createAccount(accessToken: String, username: String, inviteCode: String) async throws -> MobileSession {
-        guard let invite = NewPasswordlessAccount.invite(inviteCode) else { throw SignInError.invalidInvite }
+    func createAccount(accessToken: String, username: String) async throws -> MobileSession {
         let new = try NewPasswordlessAccount.make(username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                  signupCode: invite.signupCode, groupCode: invite.groupCode,
                                                   originAccessToken: accessToken, deviceName: deviceName)
         let remote = try await api.passwordlessSignup(new.request)
         return try MobileSession.make(remote, accountKey: new.accountKey, deviceKey: new.devicePrivateKey)

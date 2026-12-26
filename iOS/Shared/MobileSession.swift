@@ -53,13 +53,11 @@ nonisolated enum SessionKeychain {
 nonisolated enum SignInError: LocalizedError, Equatable {
     case acknowledgementNeeded
     case invalidWindow
-    case invalidInvite
 
     var errorDescription: String? {
         switch self {
         case .acknowledgementNeeded: "To stay signed in indefinitely, type the sentence exactly as shown."
         case .invalidWindow: "Pick how long this iPhone stays signed in."
-        case .invalidInvite: "Enter the invite code you were sent: a sign-up code or a group's invite code."
         }
     }
 }
