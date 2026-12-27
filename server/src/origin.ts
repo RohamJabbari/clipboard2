@@ -9,7 +9,7 @@ import type pg from "pg";
 import type { Db } from "./db.js";
 import { tx } from "./db.js";
 import { isP256Point, wrapTo } from "./keys.js";
-import type { Identity } from "../vendor/origin-identity.js";
+import type { OriginIdentity } from "../vendor/origin-identity.js";
 import { INDEFINITE_YEARS, SESSION_COLUMNS, sessionJson, type PasswordlessContext, type PasswordlessHelpers } from "./passwordless.js";
 
 type Queryable = Pick<pg.PoolClient, "query">;
@@ -28,15 +28,34 @@ export interface OriginUser {
 export interface OriginVerifier {
   /** The person behind an access token issued to Clipboard2; null for anything else. Throws when Origin can't be reached. */
   verify(accessToken: string): Promise<OriginUser | null>;
+  /** Whether Clipboard2 is blocked for this Origin account. While Origin can't be reached, its last answer holds. */
+  blocked(sub: string): Promise<boolean>;
 }
+
+/** How long an answer about a block is used before Origin is asked again. */
+const BLOCK_CHECK_MS = 30_000;
 
 /**
  * Checks tokens by introspection with the client secret (never by trusting the client). Only a
  * signed-in person's access token with write scope counts: API keys and read-only tokens can't
  * open a session that can read and change everything.
  */
-export function originVerifier(identity: { introspect(token: string): Promise<Identity | null> }): OriginVerifier {
+export function originVerifier(identity: Pick<OriginIdentity, "introspect" | "post">, checkMs = BLOCK_CHECK_MS): OriginVerifier {
+  const blocks = new Map<string, { blocked: boolean; at: number }>();
   return {
+    // Clipboard2's sessions outlive Origin's tokens, so a block has to be looked up while they're used.
+    async blocked(sub) {
+      const known = blocks.get(sub);
+      if (known && Date.now() - known.at < checkMs) return known.blocked;
+      const entry = { blocked: known?.blocked ?? false, at: Date.now() };
+      blocks.set(sub, entry);
+      try {
+        entry.blocked = (await identity.post("access", { sub }, true)).state === "blocked";
+      } catch {
+        // Origin is down: nobody loses their clipboard over that.
+      }
+      return entry.blocked;
+    },
     async verify(accessToken) {
       const who = await identity.introspect(accessToken);
       if (!who || who.apiKey !== null || !who.canWrite || !Number.isSafeInteger(who.userId)) return null;

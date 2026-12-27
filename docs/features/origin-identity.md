@@ -64,7 +64,7 @@ account on the first Origin sign-in (`server/scripts/identity-export.ts`, below)
 | Existing accounts | Linked by their owner (above), or found through `app_user_id` (an operator's `link-user`), then remembered. |
 | Origin tokens on devices | One kept, for approving Origin sign-ins (below): the sign-in of the last successful Origin step, in the Keychain (this device only), refreshed by `OriginIdentity`. A failed or cancelled step is revoked. Signing out of Clipboard2 revokes it. The Clipboard2 server never keeps an Origin token; Clipboard2's own session (opaque token, SHA-256 stored) does the rest. |
 | Email | Origin's verified email, unless another account holds it. |
-| Invites | None with an Origin account: anyone who has one may use Clipboard2 (decided 2026-12-26). Origin can block a person for this app. Sign-up without Origin (Windows) still needs a code. |
+| Invites | None with an Origin account: anyone who has one may use Clipboard2 (decided 2026-12-26). A person blocked for this app in Origin is refused within 30 seconds, also in the sessions they already have (`403 blocked`). Sign-up without Origin (Windows) still needs a code. |
 | Unlinking | Not offered: with Origin the only way in, it would only lock the account out. |
 | Passwords | Only for accounts not linked yet, and until their last password device is linked. The Mac and iPhone make no new ones; the server still accepts password sign-up for Windows. |
 | Profile | Origin's username and verified email, taken once, on linking. |
