@@ -477,15 +477,18 @@ export function buildApp(deps: Deps): FastifyInstance {
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token) throw new ApiError(401, "unauthenticated", "Sign in first");
     const hash = tokenHash(token);
-    const { rows } = await pool.query<{ uid: string; id: string; kind: string; stale: boolean }>(
-      `SELECT s.uid, s.id, s.kind, s.last_used_at < now() - interval '1 hour' AS stale
-       FROM sessions s WHERE s.token_hash = $1 AND s.expires_at > now()`,
+    const { rows } = await pool.query<{ uid: string; id: string; kind: string; stale: boolean; identity_sub: string | null }>(
+      `SELECT s.uid, s.id, s.kind, s.last_used_at < now() - interval '1 hour' AS stale, u.identity_sub
+       FROM sessions s JOIN users u ON u.uid = s.uid WHERE s.token_hash = $1 AND s.expires_at > now()`,
       [hash],
     );
     const session = rows[0];
     if (!session) throw new ApiError(401, "unauthenticated", "Your session ended; sign in again");
     const wait = request.url.split("?")[0] === "/v1/heads" ? headPolls.take(hash.toString("hex")) : requests.take(session.id);
     if (wait > 0) throw new ApiError(429, "rate_limited", "Too many requests", { retryAfter: wait });
+    if (session.identity_sub && (await deps.origin?.blocked(session.identity_sub))) {
+      throw new ApiError(403, "blocked", "Your Origin account can't use Clipboard2; ask the owner for access");
+    }
     if (session.stale) {
       // Password sessions slide; device sessions keep the hard expiry of their window.
       await pool.query(
