@@ -4,7 +4,7 @@
 # 1. bumps the version and build number in project.yml
 # 2. builds, signs, notarizes and staples the app + installer (make-pkg.sh)
 # 3. zips the app for Sparkle and signs it with the EdDSA key in your Keychain
-# 4. creates the GitHub release (installer + update zip), then pushes appcast.xml
+# 4. creates the GitHub release (update zip, and the installer if it is signed), then pushes appcast.xml
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -54,7 +54,16 @@ git push -q origin HEAD "v$VERSION"
 
 # Assets first, so the feed never points at a file that isn't there yet… then the feed is live
 # because appcast.xml on main was just pushed (raw.githubusercontent.com may cache ~5 min).
-gh release create "v$VERSION" "dist/$APP_NAME-$VERSION.pkg" "$ZIP" -R "$REPO" \
+# The same zip under a name that never changes: Origin ID's "Get the app" links to
+# releases/latest/download/Clipboard2.zip. An unsigned installer is left out: macOS warns about it.
+cp "$ZIP" "dist/$APP_NAME.zip"
+ASSETS=("$ZIP" "dist/$APP_NAME.zip")
+if pkgutil --check-signature "dist/$APP_NAME-$VERSION.pkg" >/dev/null; then
+    ASSETS+=("dist/$APP_NAME-$VERSION.pkg")
+else
+    echo "  The installer isn't signed (no Developer ID Installer certificate): publishing the zip only."
+fi
+gh release create "v$VERSION" "${ASSETS[@]}" -R "$REPO" \
     --title "$APP_NAME $VERSION" --generate-notes --verify-tag
 # Every version's installer and update zip live on its GitHub release; keep only this one locally.
 find dist -name "$APP_NAME-*" ! -name "$APP_NAME-$VERSION.*" -delete
