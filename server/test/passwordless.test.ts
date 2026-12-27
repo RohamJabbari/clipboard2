@@ -41,13 +41,19 @@ const storage: BlobStorage = {
 
 /** Origin's introspection, faked: tokens map to identities; "down" makes it unreachable. */
 const originTokens = new Map<string, Identity | "down">();
+const originBlocks = new Map<string, "blocked" | "down">();
 const fakeOrigin: OriginVerifier = originVerifier({
+  post: async (_path, { sub }) => {
+    const state = originBlocks.get(sub!);
+    if (state === "down") throw new Error("connection refused");
+    return { state: state ?? "accepted" };
+  },
   introspect: async (token) => {
     const who = originTokens.get(token);
     if (who === "down") throw new Error("connection refused");
     return who ?? null;
   },
-});
+}, 0);
 
 /** `origin` null: a server without Origin's client secret. */
 function rebuild(features: Partial<Features> = {}, origin: OriginVerifier | null = fakeOrigin) {
@@ -895,6 +901,22 @@ describe("sign in with Origin", () => {
     originTokens.set(down, "down");
     expect((await originSignIn(down)).res.status).toBe(503);
     expect((await originSignIn("short")).res.status).toBe(400);
+  });
+
+  it("keeps a blocked Origin account out of the sessions it already has, until it is unblocked", async () => {
+    const sub = newSub();
+    const { res } = await trySignUpPasswordless("blocked", { email: undefined, signupCode: undefined, originAccessToken: originToken(sub) });
+    const me = () => call(res.body.token, "GET", "/v1/account");
+    expect((await me()).status).toBe(200);
+    originBlocks.set(String(sub), "blocked");
+    expect(await me()).toMatchObject({ status: 403, body: { error: "blocked" } });
+    // An unreachable Origin changes nothing.
+    originBlocks.set(String(sub), "down");
+    expect((await me()).status).toBe(403);
+    originBlocks.delete(String(sub));
+    expect((await me()).status).toBe(200);
+    originBlocks.set(String(sub), "down");
+    expect((await me()).status).toBe(200);
   });
 
   it("creates a passwordless account for a new Origin account, then new devices need an existing device's approval", async () => {

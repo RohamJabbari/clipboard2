@@ -29,4 +29,6 @@ export class OriginIdentity {
   /** null when the token isn't valid for this app; throws when identity can't be reached. */
   introspect(token: string): Promise<Identity | null>;
   forget(token: string): void;
+  /** POST /api/oauth/<path>, with the client secret when `secret` is set. */
+  post(path: string, form: Record<string, string>, secret?: boolean): Promise<Record<string, unknown>>;
 }
