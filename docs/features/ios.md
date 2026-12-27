@@ -14,7 +14,7 @@ same repo and xcodegen project.
 | Item actions: Share (system share sheet with the real image or files), Send to, Save to, Delete (confirmed); same swipes and long-press everywhere; folders rename and delete | Done |
 | Editing Auth by hand: logins, secrets, authenticators (setup key or otpauth:// link), notes on a site | Done |
 | Groups: create, rename, members and their Send/Secrets access, invite codes, join, leave, delete | Done |
-| Sign-in with email and password, or without one (approval from another device, recovery with contacts); approving devices and vouching for contacts | Done (recovery setup is Mac only) |
+| Sign in with Origin (approval from another device, a new account made on the iPhone, recovery with contacts; docs/features/origin-identity.md); approving devices and vouching for contacts | Done (recovery setup is Mac only) |
 | Sync: personal space (clips, folders, secrets, origins), authenticator spaces, groups' Saved and secrets, shared codes; fully automatic, transient failures retried quietly | Done |
 | Live sync in front (waiting heads poll), push notifications in the background ("“…” copied on Roham's Mac") | Done |
 | Share extension "Share to Clipboard2" (text, links, images, files; previews; Save with label and a searchable personal or group folder; Send To contacts and groups) | Done |

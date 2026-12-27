@@ -170,12 +170,12 @@ private struct StatusCards: View {
     @Binding var showSignIn: Bool
 
     var body: some View {
-        if !model.isSignedIn || model.needsPassword {
+        if !model.isSignedIn || model.needsSignIn {
             Button {
                 showSignIn = true
             } label: {
                 StatusCard(symbol: "arrow.triangle.2.circlepath", tint: Theme.accent,
-                           title: model.needsPassword ? "Sign in again to keep syncing" : "Sign in to sync with your Mac",
+                           title: model.needsSignIn ? "Sign in again to keep syncing" : "Sign in to sync with your Mac",
                            detail: "Your copies, saved items and passwords, end-to-end encrypted.", chevron: true)
             }
             .buttonStyle(CardPressStyle())

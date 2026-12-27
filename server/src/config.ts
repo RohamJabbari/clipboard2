@@ -37,6 +37,7 @@ export interface Limits {
   authenticatorsPerUser: number;
   sharedAuthenticatorsPerUser: number;
   sharesPerAuthenticator: number;
+  trustedProxyHops: number;
   scryptConcurrency: number;
   scryptQueue: number;
   /** Passwordless (docs/features/passwordless.md). */
@@ -91,6 +92,7 @@ export const limits = (): Limits => ({
   authenticatorsPerUser: int("LIMIT_AUTHENTICATORS_PER_USER", 200),
   sharedAuthenticatorsPerUser: int("LIMIT_SHARED_AUTHENTICATORS_PER_USER", 200),
   sharesPerAuthenticator: int("LIMIT_SHARES_PER_AUTHENTICATOR", 20),
+  trustedProxyHops: int("TRUSTED_PROXY_HOPS", 1),
   scryptConcurrency: int("SCRYPT_CONCURRENCY", 2),
   scryptQueue: int("SCRYPT_QUEUE", 8),
   deviceRequestMinutes: int("DEVICE_REQUEST_MINUTES", 5),
@@ -154,12 +156,28 @@ export const googleClientIds = () =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+/** DATABASE_URL, with DATABASE_HOST in place of its host when the database has another address from where this runs. */
+function databaseUrl(): string | undefined {
+  const { DATABASE_URL: raw, DATABASE_HOST: host } = process.env;
+  if (!raw || !host) return raw;
+  const url = new URL(raw);
+  url.hostname = host;
+  return url.toString();
+}
+
 export const config = () => ({
   port: int("PORT", 8080),
-  databaseUrl: process.env.DATABASE_URL,
+  // 127.0.0.1 when the container is on the host network, so only the server itself can reach the API.
+  host: process.env.HOST ?? "0.0.0.0",
+  databaseUrl: databaseUrl(),
   instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME,
   dbUser: process.env.DB_USER ?? "clipboard2@rohams-tools.iam",
   dbName: process.env.DB_NAME ?? "clipboard2-db",
   dbPoolMax: int("DB_POOL_MAX", 4),
   bucket: process.env.BUCKET ?? "clipboard2",
+  // Self-hosting: with BLOB_DIR set, blobs are kept on disk and served by this API (diskStorage.ts)
+  // instead of a Cloud Storage bucket. PUBLIC_URL is the address clients reach the API at.
+  blobDir: process.env.BLOB_DIR,
+  publicUrl: process.env.PUBLIC_URL,
+  blobSigningKey: process.env.BLOB_SIGNING_KEY,
 });
