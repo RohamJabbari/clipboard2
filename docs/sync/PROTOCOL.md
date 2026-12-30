@@ -226,7 +226,7 @@ websites, an icon, notes and documents. Mac 1.13+ only; Windows doesn't show the
 | `clock_skew` | 400: an item time is more than 10 minutes ahead of the server's clock |
 | `too_large` | 413 |
 | `quota_exceeded` | 403 for per-user and per-space limits; 413 with `"scope": "group"` or `"scope": "server"` for group and server storage (see [Limits](#limits)) |
-| `rate_limited` | 429, with `Retry-After` in seconds and `retryAfter` in the body |
+| `rate_limited` | 429, with `Retry-After` in seconds and `retryAfter` in the body. On signed-in requests the wait earns half a minute's budget (not one request), so a sync that starts over can finish |
 | `too_many_codes` | 429: already 10 open sign-up codes |
 | `feature_disabled` | 403: email codes or the email recovery method while `FEATURE_EMAIL_CODES` is off, or Google sign-in on a server without it |
 | `invalid_token` | 401: an Origin access token introspection doesn't vouch for (unknown, expired, an API key, read-only, or another app's), or a Google ID token that didn't verify or was already used |
