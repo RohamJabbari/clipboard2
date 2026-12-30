@@ -375,7 +375,7 @@ struct OriginPageView: View {
                     .overlay(alignment: .topLeading) {
                         if page.newNote.isEmpty {
                             Text("A note: a customer number, who to call, how to sign in…")
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Look.faint)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .allowsHitTesting(false)

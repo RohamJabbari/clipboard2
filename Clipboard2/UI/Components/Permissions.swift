@@ -129,6 +129,7 @@ final class PermissionsWindowController: NSObject, NSWindowDelegate {
         window.title = welcome ? "Welcome to Clipboard2" : "Clipboard2 Permissions"
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
+        window.backgroundColor = Look.paper
         window.isReleasedWhenClosed = false
         window.level = .floating
         window.delegate = self
@@ -194,7 +195,7 @@ struct PermissionsView: View {
         }
         .padding(22)
         .frame(width: 520)
-        .paper()
+        .look()
         .task {
             while !Task.isCancelled {
                 var now: [Permission: Bool] = [:]

@@ -75,7 +75,7 @@ private struct StyleBar: View {
             Spacer()
             Text("Edits are saved to this item")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Look.faint)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)

@@ -165,7 +165,7 @@ struct MenuBarContentView: View {
                 .focused($searchFocused)
             if !search.isEmpty {
                 Button { search = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Look.faint)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")

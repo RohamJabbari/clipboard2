@@ -246,7 +246,7 @@ struct FolderPreview: View {
                     if model.savedTree.parent(of: folder.id) != nil {
                         Text("In " + model.folderPathName(folder).components(separatedBy: " › ").dropLast().joined(separator: " › "))
                             .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Look.faint)
                     }
                 }
             }

@@ -52,7 +52,7 @@ struct CountdownRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.quaternary), lineWidth: 2.5)
+            Circle().stroke(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(Look.line), lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
@@ -83,7 +83,7 @@ struct LiveCode: View {
             Text(code.map(TOTP.grouped) ?? String(repeating: "–", count: 3) + " " + String(repeating: "–", count: 3))
                 .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : code == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : code == nil ? AnyShapeStyle(Look.faint) : AnyShapeStyle(.primary))
                 .contentTransition(.numericText())
             if code != nil {
                 CountdownRing(fraction: TOTP.fractionRemaining(at: now, period: item.period),
@@ -111,7 +111,7 @@ struct AuthenticatorRow: View {
             if showsCheckmark {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(Look.faint))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -180,7 +180,7 @@ struct AuthenticatorSuggestionRow: View {
             Spacer(minLength: 4)
             Text("esc to dismiss")
                 .font(.caption2)
-                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(Look.faint))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

@@ -24,6 +24,7 @@ struct SnippetsSettingsView: View {
                     }
                 }
                 .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
                 Divider()
                 HStack(spacing: 0) {
                     Button {

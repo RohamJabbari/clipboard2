@@ -60,7 +60,7 @@ struct WelcomeView: View {
         }
         .padding(24)
         .frame(width: 560)
-        .paper()
+        .look()
     }
 
     /// The shortcut as separate key caps (⇧ ⌘ V), or none when it isn't set.

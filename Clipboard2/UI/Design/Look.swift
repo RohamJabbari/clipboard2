@@ -13,7 +13,7 @@ enum Look {
     static let ink = Color(light: 0x1D1E1B, dark: 0xECEBE4)
     /// Smaller text beside the main one. `.secondary` is this inside `.look()`.
     static let soft = Color(light: 0x66655F, dark: 0xA3A29A)
-    /// `.tertiary` is this inside `.look()`.
+    /// Smaller still: small pictures, what is off.
     static let faint = Color(light: 0x85847B, dark: 0x83837B)
     static let line = Color.primary.opacity(0.12)
     /// Under the pointer.
@@ -61,7 +61,8 @@ extension Font {
 extension View {
     /// The look, on the root of every window and pane: colours of text, and buttons as words.
     func look() -> some View {
-        foregroundStyle(Look.ink, Look.soft, Look.faint)
+        // The third colour is the one of dividers and of the lines in forms; faint text is `Look.faint`.
+        foregroundStyle(Look.ink, Look.soft, Look.line)
             .tint(Look.accent)
             .labelStyle(.titleOnly)
             .buttonStyle(.word)
@@ -90,6 +91,24 @@ extension View {
     func dropFrame(_ on: Bool, color: Color = Look.mark) -> some View {
         overlay { if on { Rectangle().strokeBorder(color, lineWidth: 2).allowsHitTesting(false) } }
     }
+}
+
+/// Rounds the size of its content up to whole points.
+private struct WholePoints: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: proposal)
+    }
+}
+
+extension View {
+    /// For the content of a window that takes its size from it (`preferredContentSize`). With a
+    /// fraction of a point AppKit can resize such a window without end, and then ends the app.
+    func wholePoints() -> some View { WholePoints { self } }
 }
 
 // MARK: - Buttons
@@ -129,11 +148,14 @@ struct SignStyle: ButtonStyle {
 /// Every other button: a word in the colour of what it does.
 struct WordStyle: ButtonStyle {
     var color: Color?
+    /// Larger than the usual word: a number to pick.
+    var fontSize: CGFloat?
 
-    func makeBody(configuration: Configuration) -> some View { Face(color: color, configuration: configuration) }
+    func makeBody(configuration: Configuration) -> some View { Face(color: color, fontSize: fontSize, configuration: configuration) }
 
     private struct Face: View {
         let color: Color?
+        let fontSize: CGFloat?
         let configuration: ButtonStyleConfiguration
         @State private var hovering = false
         @Environment(\.isEnabled) private var enabled
@@ -148,7 +170,7 @@ struct WordStyle: ButtonStyle {
         var body: some View {
             let small = size == .small || size == .mini
             configuration.label
-                .font(.sign(small ? 14 : 16, bold: false))
+                .font(.sign(fontSize ?? (small ? 14 : 16), bold: fontSize != nil))
                 .foregroundStyle(ink)
                 .underline(hovering && enabled)
                 .frame(minHeight: small ? 20 : 26)
@@ -166,6 +188,7 @@ extension ButtonStyle where Self == SignStyle {
 extension ButtonStyle where Self == WordStyle {
     static var word: WordStyle { WordStyle() }
     static func word(_ color: Color) -> WordStyle { WordStyle(color: color) }
+    static func word(size: CGFloat) -> WordStyle { WordStyle(fontSize: size) }
 }
 
 /// A key, in a thin frame.
@@ -207,7 +230,7 @@ extension View {
                     let word = space[place]
                     BendShape().stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                         .frame(width: 9, height: 5)
-                        .position(x: word.midX, y: word.minY + 1)
+                        .position(x: word.midX, y: word.minY - 2)
                 }
             }
             .allowsHitTesting(false)
@@ -259,10 +282,18 @@ extension Nothing where Actions == EmptyView {
     init(title: String, text: String) { self.init(title: title, text: text) { EmptyView() } }
 }
 
+/// When a list last moved to its selected row.
+private enum LastGlide { static var time: TimeInterval = 0 }
+
 extension ScrollViewProxy {
-    /// Glides to a row, so the eye can follow the selection. At once with Reduce Motion.
+    /// Glides to a row, so the eye can follow the selection. At once with Reduce Motion, and when
+    /// steps follow each other quickly (an arrow key held down): each would start before the glide
+    /// before it ended, and the selection would run out of sight.
     func glide<ID: Hashable>(to id: ID, _ animation: Animation = .snappy(duration: 0.15)) {
-        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let now = ProcessInfo.processInfo.systemUptime
+        let quick = now - LastGlide.time < 0.2
+        LastGlide.time = now
+        let calm = quick || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(calm ? nil : animation) { scrollTo(id) }
     }
 }

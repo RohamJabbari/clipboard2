@@ -267,6 +267,7 @@ private struct PeopleRowView: View {
             }
             Spacer(minLength: 4)
             buttons
+                .buttonStyle(isSelected ? .word(Look.signInk) : .word)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -433,7 +434,7 @@ struct ContactPickerView: View {
                 form.toggle(contact)
             } label: {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(Look.faint))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(checked ? "Untick \(contact.name)" : "Tick \(contact.name)")

@@ -69,7 +69,7 @@ private struct ActionRow: View {
             if let shortcut = action.shortcutHint {
                 Text(shortcut)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(Look.faint))
                     .accessibilityLabel("Shortcut \(shortcut)")
             }
         }

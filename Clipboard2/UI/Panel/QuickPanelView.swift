@@ -902,7 +902,7 @@ struct PanelRow: View {
             if showsCheckmark {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(Look.faint))
                     .transition(.scale.combined(with: .opacity))
                     .accessibilityHidden(true)
             }
@@ -975,7 +975,7 @@ struct PanelRow: View {
         }
         Image(systemName: "chevron.right")
             .font(.sign(13.5, bold: false))
-            .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.tertiary))
+            .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(Look.faint))
             .accessibilityHidden(true)
     }
 
@@ -1241,7 +1241,7 @@ struct UpdateFooterButton: View {
         case .none:
             EmptyView()
         case .available(let version):
-            pill("Update available", systemImage: "arrow.down.circle")
+            word("Update available")
                 .help("Clipboard2 \(version) is out. Click to update; your history stays.")
         case .downloading:
             HStack(spacing: 5) {

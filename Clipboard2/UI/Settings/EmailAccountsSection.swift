@@ -81,7 +81,7 @@ private struct MessagesCodesRow: View {
     var body: some View {
         Toggle(isOn: $reader.isOn) {
             Text("Find codes in Messages")
-            Text("Sign-in codes from texts this Mac receives. Needs Full Disk Access to read Messages.")
+            Text("Sign-in codes from texts this Mac receives. Needs Full Disk Access to read Messages.").foregroundStyle(.secondary)
         }
         if reader.status == .needsAccess {
             HStack {

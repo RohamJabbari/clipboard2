@@ -322,15 +322,15 @@ private struct GroupSafetySection: View {
                 KeyboardShortcuts.Recorder(for: .sendToGroup)
             } label: {
                 Text("Send selection to default group")
-                Text("⌥⌘C unless you choose another.")
+                Text("⌥⌘C unless you choose another.").foregroundStyle(.secondary)
             }
             Toggle(isOn: $prefs.confirmGroupSends) {
                 Text("Show a preview with Undo")
-                Text("Waits 3 seconds before the selection is sent, so you can stop it.")
+                Text("Waits 3 seconds before the selection is sent, so you can stop it.").foregroundStyle(.secondary)
             }
             Toggle(isOn: $prefs.blockSensitiveGroupSends) {
                 Text("Never send passwords, keys or codes")
-                Text("Checked on this Mac before anything leaves it. You can still send one on purpose.")
+                Text("Checked on this Mac before anything leaves it. You can still send one on purpose.").foregroundStyle(.secondary)
             }
         } header: {
             Text("Before anything is shared")

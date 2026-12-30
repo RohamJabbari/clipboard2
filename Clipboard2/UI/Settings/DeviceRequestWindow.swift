@@ -70,7 +70,8 @@ private struct DeviceRequestWindowContent: View {
         }
         .padding(20)
         .frame(width: 460, alignment: .leading)
-        .paper()
+        .look()
+        .wholePoints()
         .onChange(of: sync.deviceRequests.isEmpty) { _, none in
             if none { close() }
         }

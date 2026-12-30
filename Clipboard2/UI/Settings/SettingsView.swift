@@ -86,7 +86,7 @@ struct GeneralSettingsView: View {
             Section {
                 Toggle(isOn: $launchAtLogin) {
                     Text("Open at login")
-                    Text("Keeps your history recording from the moment you log in.")
+                    Text("Keeps your history recording from the moment you log in.").foregroundStyle(.secondary)
                 }
                 .onChange(of: launchAtLogin) { _, on in
                     LoginItem.setEnabled(on)
@@ -99,7 +99,7 @@ struct GeneralSettingsView: View {
                     KeyboardShortcuts.Recorder(for: .toggleQuickPanel)
                 } label: {
                     Text("Open the quick panel")
-                    Text("All other shortcuts are in the Shortcuts tab.")
+                    Text("All other shortcuts are in the Shortcuts tab.").foregroundStyle(.secondary)
                 }
             }
 
@@ -151,7 +151,7 @@ private struct TextFieldIconsSection: View {
         Section {
             Toggle(isOn: $prefs.pasteIcon) {
                 Text("Paste icon in text fields")
-                Text("Hover it to see your newest copies and paste one where you're typing.")
+                Text("Hover it to see your newest copies and paste one where you're typing.").foregroundStyle(.secondary)
             }
             LabeledContent {
                 Button("Reset Paste Icon Positions") {
@@ -161,7 +161,7 @@ private struct TextFieldIconsSection: View {
                 .disabled(prefs.pasteIconPositions.isEmpty)
             } label: {
                 Text("Position")
-                Text("Drag the icon to move it around a field; it stays there in that app. Double-click it to put it back.")
+                Text("Drag the icon to move it around a field; it stays there in that app. Double-click it to put it back.").foregroundStyle(.secondary)
             }
             ForEach(prefs.pasteIconHiddenApps, id: \.bundleID) { app in
                 hiddenRow(app, "Paste icon hidden in \(app.name)") {
@@ -221,7 +221,7 @@ struct HistorySettingsView: View {
                     }
                 } label: {
                     Text("Forget items after")
-                    Text("Counted from the last time you copied an item. Saved items never expire.")
+                    Text("Counted from the last time you copied an item. Saved items never expire.").foregroundStyle(.secondary)
                 }
                 LabeledContent {
                     Button("Clear History…", role: .destructive) { confirmClear = true }
@@ -342,13 +342,13 @@ struct AppearanceSettingsView: View {
                         .disabled(prefs.panelPositions.isEmpty)
                 } label: {
                     Text("Position")
-                    Text("Drag the panel by its top bar to move it; drag an edge to resize.")
+                    Text("Drag the panel by its top bar to move it; drag an edge to resize.").foregroundStyle(.secondary)
                 }
                 LabeledContent {
                     Button("Try It") { env.showQuickPanel() }
                 } label: {
                     Text("Preview")
-                    Text("With Reduce Motion it fades instead; with Reduce Transparency the glass turns solid.")
+                    Text("With Reduce Motion it fades instead.").foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Quick panel")
@@ -445,7 +445,7 @@ struct ShortcutsSettingsView: View {
             Section {
                 Toggle(isOn: $prefs.contextMenuEnabled) {
                     Text("\(prefs.contextMenuModifier.symbol)-right-click opens Clipboard2's menu")
-                    Text("Recent items, snippets, secrets and text actions, plus Cut, Copy and Paste — in any app. Plain right-clicks are untouched.")
+                    Text("Recent items, snippets, secrets and text actions, plus Cut, Copy and Paste — in any app. Plain right-clicks are untouched.").foregroundStyle(.secondary)
                 }
                 Picker("Modifier key", selection: $prefs.contextMenuModifier) {
                     ForEach(ContextMenuModifier.allCases) { Text($0.title).tag($0) }
@@ -466,7 +466,7 @@ struct ShortcutsSettingsView: View {
             KeyboardShortcuts.Recorder(for: name)
         } label: {
             Text(title)
-            Text(detail)
+            Text(detail).foregroundStyle(.secondary)
         }
     }
 }
@@ -482,7 +482,7 @@ struct QuickSlotsSection: View {
                 LabeledContent {
                     HStack(spacing: 8) {
                         Text(env.slots.title(for: n) ?? "Empty — pastes row \(n)")
-                            .foregroundStyle(env.slots.target(for: n) == nil ? .tertiary : .primary)
+                            .foregroundStyle(env.slots.target(for: n) == nil ? Look.faint : Look.ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)

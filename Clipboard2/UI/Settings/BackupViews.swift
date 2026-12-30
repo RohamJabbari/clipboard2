@@ -16,7 +16,7 @@ struct BackupRows: View {
             Button("Export…") { exporting = true }
         } label: {
             Text("Back up")
-            Text("History, saved items and snippets — and secrets, if you choose — in one encrypted file.")
+            Text("History, saved items and snippets — and secrets, if you choose — in one encrypted file.").foregroundStyle(.secondary)
         }
         .sheet(isPresented: $exporting) { ExportBackupSheet().paper() }
 
@@ -24,7 +24,7 @@ struct BackupRows: View {
             Button("Import…") { chooseBackup() }
         } label: {
             Text("Restore from a backup")
-            Text("Adds what's missing. Nothing already here is changed or removed.")
+            Text("Adds what's missing. Nothing already here is changed or removed.").foregroundStyle(.secondary)
         }
         .sheet(item: $importing) { ImportBackupSheet(file: $0).paper() }
     }

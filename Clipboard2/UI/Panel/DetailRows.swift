@@ -243,7 +243,7 @@ struct AddItemsView: View {
         let checked = form.checked.contains(item.id)
         return HStack(spacing: 8) {
             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(Look.faint))
             ClipIconView(item: item, size: 18)
             Text(item.displayTitle)
                 .lineLimit(1)

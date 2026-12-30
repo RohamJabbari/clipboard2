@@ -70,14 +70,14 @@ struct PasswordImportSection: View {
     }
 
     private var sources: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8, alignment: .leading)], spacing: 8) {
             ForEach(PasswordExportSource.allCases) { source in
                 Button {
                     center.choose(source)
                 } label: {
                     Text(source.title)
                         .underline(center.source == source)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.word(center.source == source ? Look.accent : Look.rest))
                 .accessibilityAddTraits(center.source == source ? .isSelected : [])

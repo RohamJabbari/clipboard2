@@ -717,7 +717,7 @@ struct FilePreviewView: View {
             if onClick != nil {
                 Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isPicked ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isPicked ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(Look.faint))
                     .accessibilityHidden(true)
             }
             Image(nsImage: FileIconCache.icon(for: url))

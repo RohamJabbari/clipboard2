@@ -220,7 +220,7 @@ struct SaveFormView: View {
                         if rows.isEmpty {
                             Text("No matches")
                                 .font(.callout)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Look.faint)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                         }
