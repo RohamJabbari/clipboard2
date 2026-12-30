@@ -2485,6 +2485,48 @@ struct SyncHardeningTests {
         #expect(await server.putAttempts[lower(overQuota.id)] == 2)
     }
 
+    // A write refused by the rate limit after its image went up: the retry doesn't upload it again.
+    @Test func aRateLimitedImageIsUploadedOnce() async throws {
+        let server = FakeSyncServer()
+        let user = try await FakeUser.make("alice", on: server)
+        let mac = try FakeDevice(user)
+        try await mac.engine.tick()
+        let image = try ingestImage(mac.store, seed: 11)
+        await server.setRateLimited(true)
+        let before = await server.registrations
+        for _ in 0..<3 {
+            await #expect(throws: SyncAPIError.self) { try await mac.engine.tick() }
+        }
+        await server.setRateLimited(false)
+        try await mac.engine.tick()
+        #expect(await server.registrations - before == 2)   // image and thumbnail, once
+        #expect(await server.item(space: user.personal, id: lower(image.id))?.blobIds.count == 2)
+    }
+
+    // A sync the rate limit keeps cutting short isn't "Synced", and waits longer each time.
+    @Test func aRateLimitedSyncShowsAndBacksOff() async throws {
+        let server = FakeSyncServer()
+        let mac = try await legacyMac(server, email: "a@x.at", username: "usera", linked: true)
+        await mac.settle()
+        #expect(mac.account.status == .idle)
+        await server.setRateLimited(true)
+        mac.store.ingest(.text("stuck here"))
+        var now = Date.now
+        mac.account.clock = { now }
+        var waits: [TimeInterval] = []
+        for _ in 0..<4 {
+            await mac.account.runTick()
+            #expect(mac.account.status == .waiting)
+            let until = try #require(mac.account.backoffUntil)
+            waits.append(until.timeIntervalSince(now).rounded())
+            now = until
+        }
+        #expect(waits == [1, 2, 4, 8])
+        await server.setRateLimited(false)
+        await mac.account.runTick()
+        #expect(mac.account.status == .idle && mac.account.rateLimits == 0)
+    }
+
     // Bug 4: retention while the session has ended must not become DELETEs later.
     @Test func retentionWhileTheSessionIsPausedSendsNoDelete() async throws {
         let server = FakeSyncServer()

@@ -208,6 +208,8 @@ private struct SyncStatusSection: View {
                     if sync.isSyncing {
                         ProgressView().controlSize(.small)
                         Text("Syncing…").foregroundStyle(.secondary)
+                    } else if sync.status == .waiting {
+                        Text("Waiting to sync…").foregroundStyle(.orange)
                     } else if let last = sync.lastSyncAt {
                         TimelineView(.periodic(from: .now, by: 30)) { _ in
                             Text(last.formatted(.relative(presentation: .named)))

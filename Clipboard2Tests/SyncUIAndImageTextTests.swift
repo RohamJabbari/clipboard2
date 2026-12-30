@@ -13,6 +13,8 @@ struct SyncIndicatorTests {
         #expect(SyncIndicator.synced(nil).title(now: now) == "Synced")
         #expect(SyncIndicator.syncing.title(now: now) == "Syncing…")
         #expect(SyncIndicator.offline.title(now: now) == "Offline")
+        #expect(SyncIndicator.waiting.title(now: now) == "Waiting to sync…")
+        #expect(SyncIndicator.waiting.tone == .warning && SyncIndicator.waiting.badge == nil)
         #expect(SyncIndicator.error("Your clock is off").title(now: now) == "Your clock is off")
         #expect(SyncIndicator.error("").title(now: now) == "Sync failed")
     }
