@@ -251,12 +251,7 @@ struct QuickPanelView: View {
                         if let first = model.entries.first?.id { proxy.scrollTo(first, anchor: .top) }
                     }
                     .onChange(of: model.selectedID) { _, id in
-                        guard let id else { return }
-                        if reduceMotion {
-                            proxy.scrollTo(id)
-                        } else {
-                            withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) }
-                        }
+                        if let id { proxy.glide(to: id) }
                     }
                 }
             }
@@ -681,12 +676,7 @@ struct FilterChips: View {
             }
             // A pill that opens near the trailing edge slides into view as it grows.
             .onChange(of: groupSelection) { _, id in
-                guard let id else { return }
-                if reduceMotion {
-                    proxy.scrollTo(id)
-                } else {
-                    withAnimation(ChipMotion.morph) { proxy.scrollTo(id) }
-                }
+                if let id { proxy.glide(to: id, ChipMotion.morph) }
             }
         }
     }

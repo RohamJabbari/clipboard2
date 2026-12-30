@@ -258,3 +258,11 @@ struct Nothing<Actions: View>: View {
 extension Nothing where Actions == EmptyView {
     init(title: String, text: String) { self.init(title: title, text: text) { EmptyView() } }
 }
+
+extension ScrollViewProxy {
+    /// Glides to a row, so the eye can follow the selection. At once with Reduce Motion.
+    func glide<ID: Hashable>(to id: ID, _ animation: Animation = .snappy(duration: 0.15)) {
+        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(calm ? nil : animation) { scrollTo(id) }
+    }
+}

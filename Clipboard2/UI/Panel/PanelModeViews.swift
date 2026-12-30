@@ -48,10 +48,7 @@ struct ActionMenuView: View {
                         .padding(8)
                     }
                     .onChange(of: model.actionSelection) { _, index in
-                        guard actions.indices.contains(index) else { return }
-                        if reduceMotion { proxy.scrollTo(actions[index].id) } else {
-                            withAnimation(.snappy(duration: 0.12)) { proxy.scrollTo(actions[index].id) }
-                        }
+                        if actions.indices.contains(index) { proxy.glide(to: actions[index].id) }
                     }
                 }
             }

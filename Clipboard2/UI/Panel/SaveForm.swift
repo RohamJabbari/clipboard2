@@ -227,7 +227,7 @@ struct SaveFormView: View {
                     }
                 }
                 .onChange(of: form.destination) {
-                    if let row = rows.first(where: { $0.destination == form.destination }) { proxy.scrollTo(row.id) }
+                    if let row = rows.first(where: { $0.destination == form.destination }) { proxy.glide(to: row.id) }
                 }
             }
             newFolder(side)

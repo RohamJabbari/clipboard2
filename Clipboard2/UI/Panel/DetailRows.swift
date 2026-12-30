@@ -154,7 +154,7 @@ struct FolderPickerView: View {
                     }
                 }
                 .onChange(of: form.selection) { _, index in
-                    if form.rows.indices.contains(index) { proxy.scrollTo(form.rows[index].id) }
+                    if form.rows.indices.contains(index) { proxy.glide(to: form.rows[index].id) }
                 }
             }
         }
@@ -219,7 +219,7 @@ struct AddItemsView: View {
                         }
                     }
                     .onChange(of: form.selection) { _, index in
-                        if shown.indices.contains(index) { proxy.scrollTo(shown[index].id) }
+                        if shown.indices.contains(index) { proxy.glide(to: shown[index].id) }
                     }
                 }
             }

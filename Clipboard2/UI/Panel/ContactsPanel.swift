@@ -219,7 +219,7 @@ struct PeopleListView: View {
                         .padding(.vertical, 6)
                     }
                     .onChange(of: model.peopleSelectionID) { _, id in
-                        if let id { proxy.scrollTo(id) }
+                        if let id { proxy.glide(to: id) }
                     }
                 }
             }
@@ -407,7 +407,7 @@ struct ContactPickerView: View {
                         }
                     }
                     .onChange(of: form.selection) { _, index in
-                        if shown.indices.contains(index) { proxy.scrollTo(shown[index].id) }
+                        if shown.indices.contains(index) { proxy.glide(to: shown[index].id) }
                     }
                 }
             }
