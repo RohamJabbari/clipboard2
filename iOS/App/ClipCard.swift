@@ -94,6 +94,8 @@ struct ClipCard: View {
     @Environment(AppModel.self) private var model
     let clip: MobileClip
     var query = ""
+    /// Leaves room for this button at the bottom; the row lays the real one over it.
+    var action: AppAction?
 
     var body: some View {
         ClipThumbnail(clip: clip) { image in
@@ -108,6 +110,7 @@ struct ClipCard: View {
                     Spacer(minLength: 0)
                     trailingMarkers
                 }
+                if let action { AppActionButton(action: action) {}.hidden() }
             }
         }
         .padding(Theme.Space.m)

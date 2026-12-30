@@ -106,7 +106,7 @@ struct CopiesView: View {
                       }) {
                 ChipBar(values: CopiesFilter.allCases, selection: $filter, title: \.title, symbol: \.symbol)
             } actions: {
-                PasteButton(supportedContentTypes: [.image, .url, .plainText]) { providers in
+                PasteButton(supportedContentTypes: [.image, .url, .plainText, .data]) { providers in
                     Task { await addPasted(providers) }
                 }
                 .labelStyle(.iconOnly)
@@ -233,18 +233,42 @@ struct ClipRow: View {
     let onOpen: () -> Void
     @State private var command: ClipCommand?
 
+    /// The app this item belongs in, on its card ("Add to Wallet").
+    private var action: AppAction? {
+        style == .card && selection?.isActive != true ? AppActions.main(of: clip) : nil
+    }
+
     var body: some View {
         Button(action: onOpen) {
             switch style {
-            case .card: ClipCard(clip: clip, query: query)
+            case .card: ClipCard(clip: clip, query: query, action: action)
             case .slim: SlimClipRow(clip: clip, query: query)
             }
         }
         .buttonStyle(CardPressStyle(scales: style == .card))
+        // Over the card, not in it: a button inside a button doesn't get its taps.
+        .overlay(alignment: .bottomLeading) {
+            if let action { AppActionButton(action: action) { command = .app(action) }.padding(Theme.Space.m) }
+        }
         .selectable(clip.id, in: selection)
         .modifier(RowPlacement(style: style))
         .clipRowActions(clip, canSend: model.canSend, selecting: selection?.isActive == true, command: $command)
         .clipCommands([clip], command: $command)
+    }
+}
+
+/// The other app an item belongs in, as a small button on its card.
+struct AppActionButton: View {
+    let action: AppAction
+    let perform: () -> Void
+
+    var body: some View {
+        Button(action.title, systemImage: action.symbol, action: perform)
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
     }
 }
 

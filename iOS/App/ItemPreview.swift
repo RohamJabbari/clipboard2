@@ -51,6 +51,15 @@ struct ItemPreview: View {
                     UploadStatusBanner(state: model.uploadState(of: current)) { model.retryUpload([current]) }
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let current, let action = AppActions.main(of: current) {
+                    Button(action.title, systemImage: action.symbol) { command = .app(action) }
+                        .buttonStyle(.prominent)
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, Theme.Space.l)
+                        .padding(.vertical, Theme.Space.s)
+                }
+            }
             .navigationTitle(current.map(\.previewTitle) ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

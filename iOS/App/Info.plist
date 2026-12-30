@@ -26,10 +26,20 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>rooz</string>
+		<string>comgooglemaps</string>
+		<string>whatsapp</string>
+	</array>
+	<key>NSContactsUsageDescription</key>
+	<string>Clipboard2 uses Contacts to add a contact, number or address you copied, when you tap Add to Contacts.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Softmaze Solutions GmbH</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Clipboard2 adds the pictures and videos you choose to Photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

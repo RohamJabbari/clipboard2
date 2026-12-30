@@ -83,6 +83,28 @@ itself through a small design system shared by the app and the share extension:
   Copy, Share (the system share sheet with the image or files themselves), Send to, Save to (a
   label and a place, personal or a group's), Delete after a confirmation. Folders rename and delete
   (their contents move up a level, like on the Mac).
+- **Other apps** (`AppActions`, `AppActionRunner`, `CalendarEvents`): an item that belongs in another
+  app says so. The best action is a button on its card and in its preview; all of them are at the top
+  of its menu. Which ones, the best first:
+
+  | Copied | Actions |
+  |---|---|
+  | Wallet pass (`.pkpass`, one or several) | Add to Wallet (opens in Wallet when it's there already), Rooz, Calendar |
+  | Calendar file or text (`.ics`, `.ical`) | Add to Rooz, Add to Calendar |
+  | Contact card (`.vcf`, `.vcard` or its text) | Add to Contacts (new, or into an existing contact) |
+  | A text with a date (up to 1000 characters) | Add to Rooz, Add to Calendar, with the first line as title and an address as place |
+  | A text with an address | Open in Maps, Google Maps |
+  | Phone number | Call, Send a message, WhatsApp (with a country code), Add to Contacts |
+  | Email address | Write an email, Add to Contacts |
+  | Parcel number (UPS; DHL; Austrian and German post) | Track with the carrier, only for numbers with a sure format or check digit |
+  | Link, pictures and videos, other files | Open Link, Save to Photos, Save to Files (menu only) |
+
+  Rooz, Google Maps and WhatsApp show only when installed (`LSApplicationQueriesSchemes`). A date counts
+  when it's still to come and has a time or a full date; "tomorrow at 3" only on the day it was copied.
+  Credentials get no actions. Wallet, Calendar, Contacts and Files add through the system's own sheets,
+  so nothing is added without a tap there; calendar access is never asked for. iOS has no reader for
+  `.ics`, so `ICSParser` is ours (time zones, Outlook's zone names, all-day, repeats, alerts). Not read:
+  `.pkpasses` bundles.
 - **Selecting** (`Selection`): Select in a tab's header (or Select in a row's menu) puts circles on
   the rows; a tap toggles, the title counts what's chosen, Select all and Cancel sit beside it, and
   a bar replaces the search field. In Copies and Saved the bar is the same commands for all of
@@ -103,7 +125,7 @@ itself through a small design system shared by the app and the share extension:
   join with a code, leave or delete, each confirmed.
 - **Sample data:** Debug builds launched with `-demo` show made-up items (`iOS/App/DemoData.swift`)
   and never sync; `-demoTab saved|auth|settings`, `-demoLocked`, `-demoFirstSync`, `-demoSignIn`,
-  `-demoEmpty` and `-demoSignedOut` pick the screen. Use it for screenshots, never real data.
+  `-demoEmpty` and `-demoSignedOut` pick the screen; `-demoFiles <folder>` adds each file in it as a clip. Use it for screenshots, never real data.
 
 `ClipContent` (what a text is) and `FolderCaption` moved from the Mac app to `Core/Clips`, so
 both platforms classify and caption alike.
@@ -364,6 +386,8 @@ and isn't needed because the action ships with the app. So:
   as sections, vault edits (stamping, last write wins, a push racing an edit, tombstones, refusals
   reported once, vaults from earlier builds), notes going into a site's origin, the login, secret
   and authenticator drafts (validation, kept fields, pasted links), deleting and renaming folders.
+- `AppActionsTests`: which apps each kind of item is offered to, parcel check digits, dates that count and
+  don't, the links handed to other apps, `.ics` files (folded lines, zones, all-day, repeats), Rooz's link.
 - `PushLaneTests` (against an in-memory server behind `SyncAPI`'s transport): a change pushed
   without a pull, a sync pushing before it pulls, a push not waiting for a long pull or a re-read,
   two pushes at once sending an item once, what counts as waiting. Also `UploadStateTests` and
