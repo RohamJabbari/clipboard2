@@ -58,7 +58,7 @@ extension AppModel {
             case .rooz(nil):
                 return try await addToRooz(clip)
             case .calendar(let event):
-                let events = try await event.map { [$0] } ?? self.events(of: clip)
+                let events = if let event { [event] } else { try await self.events(of: clip) }
                 if events.contains(where: \.losesRepeat) { warn("Calendar can't repeat this event the way it's written.") }
                 return .events(events)
             case .contacts(let detail):
