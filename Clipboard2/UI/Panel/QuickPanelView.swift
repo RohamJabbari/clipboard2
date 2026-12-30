@@ -4,7 +4,6 @@ import KeyboardShortcuts
 struct QuickPanelView: View {
     @Bindable var model: PanelViewModel
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     /// Files from Finder hovering over the list.
     @State private var listDropTargeted = false

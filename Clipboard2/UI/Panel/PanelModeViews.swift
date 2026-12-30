@@ -3,7 +3,6 @@ import SwiftUI
 /// ⌘K menu: paste variants, transforms, Claude actions and item actions for the selection.
 struct ActionMenuView: View {
     @Bindable var model: PanelViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var filterFocused: Bool
 
     var body: some View {
