@@ -162,6 +162,7 @@ final class AppEnvironment {
         monitor.onCapture = { [weak self] item in
             self?.sync.capturedLocally()
             self?.imageText.enqueue(item)
+            RoozOffer.offer(for: item)
         }
         monitor.onAuthenticatorLink = { [weak self] link in self?.authenticatorLinkFound(link, inImage: false) }
         imageText.onAuthenticatorLink = { [weak self] link in self?.authenticatorLinkFound(link, inImage: true) }
