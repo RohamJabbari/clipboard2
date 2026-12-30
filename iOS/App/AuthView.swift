@@ -277,7 +277,7 @@ private struct SiteHeading: View {
         SectionHeading(site.title)
             .overlay(alignment: .bottomTrailing) {
                 if !site.isMessages {
-                    AddMenu(source: site.source, spaceId: spaceId, editor: $editor)
+                    AddMenu(source: site.source, spaceId: spaceId, inHeading: true, editor: $editor)
                         .padding(.trailing, Theme.Space.edge)
                         .padding(.bottom, 4)   // on the site's line (paperHeader)
                 }
@@ -290,6 +290,8 @@ private struct AddMenu: View {
     @Environment(AppModel.self) private var model
     let source: AuthSource?
     let spaceId: String
+    /// Beside a site's name, in its size, instead of beside the page's title.
+    var inHeading = false
     @Binding var editor: AuthEditor?
 
     private var isMine: Bool { spaceId == model.personalSpaceId }
@@ -315,9 +317,9 @@ private struct AddMenu: View {
                 }
             } label: {
                 Text(source == nil ? "New" : "Add")
-                    .font(source == nil ? Theme.Font.word : Theme.Font.section)
+                    .font(inHeading ? Theme.Font.section : Theme.Font.word)
                     .foregroundStyle(Theme.accent)
-                    .frame(minWidth: 44, minHeight: source == nil ? 48 : 44, alignment: source == nil ? .trailing : .bottomTrailing)
+                    .frame(minWidth: 44, minHeight: inHeading ? 44 : 48, alignment: inHeading ? .bottomTrailing : .trailing)
                     .contentShape(.rect)
             }
             .accessibilityLabel(source.map { "Add to \($0.name)" } ?? "Add")
