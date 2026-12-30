@@ -39,6 +39,7 @@ struct SettingsView: View {
                 .tag(SettingsTab.sync)
         }
         .arrives(at: SettingsTab(stored: stored).flatMap(SettingsTab.allCases.firstIndex(of:)))
+        .background(Look.page)
         .frame(width: 720)
         .frame(minHeight: 480, idealHeight: 680)
     }
