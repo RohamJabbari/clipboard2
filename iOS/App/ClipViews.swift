@@ -106,7 +106,7 @@ struct CopiesView: View {
                       }) {
                 ChipBar(values: CopiesFilter.allCases, selection: $filter, title: \.title, symbol: \.symbol)
             } actions: {
-                PasteButton(supportedContentTypes: [.image, .url, .plainText, .data]) { providers in
+                PasteButton(supportedContentTypes: IncomingContentLoader.pasteTypes) { providers in
                     Task { await addPasted(providers) }
                 }
                 .labelStyle(.iconOnly)

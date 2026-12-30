@@ -1,6 +1,7 @@
 import EventKit
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import Clipboard2iOS
 
 // Which other apps an item belongs in, and what they're given (docs/features/ios.md → Other apps).
@@ -22,6 +23,14 @@ struct AppActionsTests {
         #expect(AppActions.actions(forFiles: ["Beach.heic", "Clip.mov"]).first == .savePhotos)
         #expect(AppActions.actions(forFiles: ["Report.pdf"]) == [.saveFiles])
         #expect(AppActions.actions(forFiles: ["a.pkpass", "b.pdf"]) == [.saveFiles])
+    }
+
+    /// iOS declares a pass both as a folder and as data; other apps copy either.
+    @Test func pastesPasses() throws {
+        for id in ["com.apple.pkpass", "com.apple.pkpass-data"] {
+            let type = try #require(UTType(id))
+            #expect(IncomingContentLoader.pasteTypes.contains { type.conforms(to: $0) })
+        }
     }
 
     @Test func textGoesWhereItBelongs() throws {
