@@ -405,7 +405,8 @@ export function buildApp(deps: Deps): FastifyInstance {
   // Fastify 5.12 treats `trustProxy: 1` as "trust nothing".)
   const hops = deps.trustProxyHops ?? limits.trustedProxyHops;
   const app = Fastify({ logger, bodyLimit: Math.ceil(limits.itemBytes * 1.4) + 64 * 1024, trustProxy: (_address: string, hop: number) => hop < hops });
-  const requests = new RateLimiter(limits.requestsPerMinute);
+  // Half a minute's worth after a refusal: room for a whole sync (one request per space, then uploads).
+  const requests = new RateLimiter(limits.requestsPerMinute, limits.requestsPerMinute / 2);
   // Devices poll /v1/heads every few seconds; it has its own per-session bucket so polling never
   // eats into the budget of the syncs it triggers (and several devices don't add up).
   const headPolls = new RateLimiter(limits.headsPerMinute);

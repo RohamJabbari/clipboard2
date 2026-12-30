@@ -34,7 +34,15 @@ export class Semaphore {
 export class RateLimiter {
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
 
-  constructor(private readonly perMinute: number) {}
+  /**
+   * `recovery`: how many requests a refused caller has when the wait it is told is over. The default
+   * of 1 suits single calls. A sync is many requests in a row and starts over when one is refused:
+   * told to come back for a single token it would be refused halfway again, forever.
+   */
+  constructor(
+    private readonly perMinute: number,
+    private readonly recovery = 1,
+  ) {}
 
   /** Returns 0 when allowed, otherwise the seconds to wait. */
   take(key: string, now = Date.now()): number {
@@ -44,7 +52,7 @@ export class RateLimiter {
     bucket.at = now;
     if (bucket.tokens < 1) {
       this.buckets.set(key, bucket);
-      return Math.ceil((1 - bucket.tokens) / rate / 1000);
+      return Math.ceil((Math.max(1, Math.min(this.recovery, this.perMinute)) - bucket.tokens) / rate / 1000);
     }
     bucket.tokens -= 1;
     this.buckets.set(key, bucket);
