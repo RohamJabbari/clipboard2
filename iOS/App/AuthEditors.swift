@@ -137,11 +137,15 @@ private struct SecretEditor: View {
     @ViewBuilder private var loginFields: some View {
         Group {
             if existing == nil {
-                Picker("Kind", selection: $draft.isLogin) {
-                    Text("Login").tag(true)
-                    Text("Secret").tag(false)
+                HStack(spacing: Theme.Space.xl) {
+                    ForEach([true, false], id: \.self) { isLogin in
+                        let on = draft.isLogin == isLogin
+                        Button(isLogin ? "Login" : "Secret") { withMotion(Motion.morph) { draft.isLogin = isLogin } }
+                            .buttonStyle(WordStyle(color: on ? Theme.ink : Theme.soft, font: Theme.Font.heading))
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                    }
                 }
-                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
             }
             Section {
                 TextField(draft.isLogin ? "Name (optional)" : "Name", text: $draft.name)
