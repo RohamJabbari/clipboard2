@@ -235,6 +235,8 @@ final class SyncAccount {
         case syncing
         /// The last tick couldn't reach the server.
         case offline
+        /// The server asked this Mac to slow down: the last sync didn't finish and starts again by itself.
+        case waiting
         case error(String)
         case signedOut
     }
@@ -244,6 +246,8 @@ final class SyncAccount {
     private(set) var notice: String?
     private(set) var isSyncing = false
     private(set) var isOffline = false
+    /// Syncs in a row the server's rate limit cut short; 0 once one finishes.
+    private(set) var rateLimits = 0
     private(set) var lastSyncAt: Date?
     private(set) var lastSyncError: String?
     private(set) var groups: [SyncGroup] = []
@@ -411,6 +415,7 @@ final class SyncAccount {
         case .signedIn:
             if isSyncing { return .syncing }
             if isOffline { return .offline }
+            if rateLimits > 0 { return .waiting }
             if let lastSyncError { return .error(lastSyncError) }
             return .idle
         }
@@ -816,6 +821,7 @@ final class SyncAccount {
         lastSyncAt = nil
         lastSyncError = nil
         isOffline = false
+        rateLimits = 0
         backoffUntil = nil
         resetHeads()
         prefs.syncDefaultGroupID = nil
@@ -1169,6 +1175,7 @@ final class SyncAccount {
                 engine.announcesArrivals = true   // from the second sync after signing in on
                 lastSyncAt = .now
                 isOffline = false
+                rateLimits = 0
                 lastSyncError = engine.problem
             } catch {
                 finishedTicks = startedTicks
@@ -1202,14 +1209,19 @@ final class SyncAccount {
                 return
             }
             if api.isRateLimited {
-                // Wait it out; the next tick starts with deletions, so nothing starves.
-                let seconds = max(1, api.retryAfter ?? 30)
+                // Wait it out. A tick starts over, and it needs a request per space before it uploads
+                // anything: cut short again and again, it waits longer each time (2, 4, … 60 s) even
+                // when told less, until enough of the budget is back for a whole one.
+                rateLimits += 1
+                let seconds = max(1, api.retryAfter ?? 30, rateLimits > 1 ? min(60, 1 << min(rateLimits - 1, 6)) : 0)
+                Log.sync.notice("Rate limited \(self.rateLimits) times in a row; syncing again in \(seconds) s")
                 backoffUntil = clock().addingTimeInterval(TimeInterval(seconds))
                 requestTick(after: .seconds(seconds))
                 return
             }
             isOffline = api.isNetwork
         }
+        rateLimits = 0
         headsFailures += 1   // offline or failing: poll less often until something works
         lastSyncError = error.localizedDescription
     }

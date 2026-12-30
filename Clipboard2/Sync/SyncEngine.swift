@@ -133,6 +133,11 @@ final class SyncEngine {
     private var accepted: [String: String] = [:]
     /// Items already logged as re-pushed unchanged (logged once each).
     private var repushLogged: Set<String> = []
+    /// Files and images already uploaded for an item whose own write hasn't gone through yet (a rate
+    /// limit, the network): the retry uses these blobs instead of uploading everything again.
+    private var uploadedBlobs: [String: (id: String, at: Date)] = [:]
+    /// The server drops blobs no item uses after a day; older ones than this are uploaded again.
+    static let uploadedBlobAge: TimeInterval = 60 * 60
     /// The server said this Mac's clock is off; cleared by the next accepted write.
     private(set) var clockSkew = false
     /// Refusals from the current tick worth showing.
@@ -536,15 +541,8 @@ final class SyncEngine {
         quietly {
             for meta in metas(inSpace: space.id) where !seen.contains(meta.localId) {
                 if space.isPersonal && meta.category == SyncCategory.history.rawValue {
-                    if let uuid = UUID(uuidString: meta.localId), let item = store.item(withID: uuid) {
-                        meta.detached = true
-                        meta.localStamp = Self.stamp(item)
-                        meta.fingerprint = ""
-                        meta.blobIds = []
-                        meta.fileBlobs = [:]
-                    } else {
-                        context.delete(meta)
-                    }
+                    meta.localStamp = ""
+                    detach(meta)
                 } else {
                     deleteLocal(meta.localId)
                     context.delete(meta)
@@ -554,6 +552,21 @@ final class SyncEngine {
             space.resyncSeen = []
             commitLocal()
         }
+    }
+
+    /// The server let go of a personal history item (it keeps the newest 200) that stays on this
+    /// Mac: the record stays too, so the item isn't sent, trimmed and sent again on every pass. It
+    /// goes up again once it changes from what the server had (copied again, pinned, labelled).
+    private func detach(_ meta: SyncMeta) {
+        guard let uuid = UUID(uuidString: meta.localId), let item = store.item(withID: uuid) else {
+            context.delete(meta)
+            return
+        }
+        meta.detached = true
+        if meta.localStamp.isEmpty { meta.localStamp = Self.stamp(item) }
+        meta.fingerprint = ""
+        meta.blobIds = []
+        meta.fileBlobs = [:]
     }
 
     /// Applies one server item: a newer upsert, a `user` tombstone or a `trimmed` one. `force`
@@ -574,7 +587,10 @@ final class SyncEngine {
             quietly {
                 if deleted == "trimmed" && isPersonal {
                     // The server only keeps the newest 200; this device keeps its longer history.
-                    if let meta { context.delete(meta) }
+                    if let meta {
+                        meta.remoteSeq = max(meta.remoteSeq, remote.seq)
+                        detach(meta)
+                    }
                 } else {
                     deleteLocal(remote.id)
                     if let meta { context.delete(meta) }
@@ -1599,9 +1615,9 @@ final class SyncEngine {
                 rejected[id] = Rejection(key: stamp, quota: false)   // image file missing: nothing to sync
                 return nil
             }
-            uploads.append((SyncCrypto.newID(), file))
+            uploads.append((uploadID(item: id, stamp: stamp, file: file), file))
             if let thumb = item.thumbnailFile.map(store.blobs.url(for:)), fm.fileExists(atPath: thumb.path) {
-                uploads.append((SyncCrypto.newID(), thumb))
+                uploads.append((uploadID(item: id, stamp: stamp, file: thumb), thumb))
             }
             blobIds = uploads.map(\.id)
         } else if item.kind == .file {
@@ -1613,7 +1629,7 @@ final class SyncEngine {
                 if let blob = fileBlobs[key] {
                     current[key] = blob
                 } else if current[key] == nil {
-                    let blob = SyncCrypto.newID()
+                    let blob = uploadID(item: id, stamp: stamp, file: file.upload)
                     uploads.append((blob, file.upload))
                     current[key] = blob
                 }
@@ -1657,9 +1673,20 @@ final class SyncEngine {
                        fingerprint: fingerprint, blobIds: [], rejectKey: fingerprint, localStamp: localStamp ?? "")
     }
 
+    private static func uploadKey(item: String, stamp: String, file: URL) -> String { "\(item)|\(stamp)|\(file.path)" }
+
+    /// The blob this file was already uploaded as for this version of the item, or a new id.
+    private func uploadID(item: String, stamp: String, file: URL) -> String {
+        guard let done = uploadedBlobs[Self.uploadKey(item: item, stamp: stamp, file: file)],
+              now().timeIntervalSince(done.at) < Self.uploadedBlobAge else { return SyncCrypto.newID() }
+        return done.id
+    }
+
     private func send(_ job: PushJob, spaceId: String, itemKey: Data) async throws {
         do {
             for upload in job.uploads {
+                let uploadKey = Self.uploadKey(item: job.id, stamp: job.rejectKey, file: upload.file)
+                if uploadedBlobs[uploadKey]?.id == upload.id { continue }
                 guard let sealed = try await Self.sealFile(at: upload.file, key: itemKey,
                                                            aad: SyncCrypto.AAD.blob(spaceId: spaceId, blobId: upload.id)) else {
                     Log.sync.notice("\(upload.file.lastPathComponent, privacy: .private) is gone; not syncing \(job.id, privacy: .public)")
@@ -1679,6 +1706,7 @@ final class SyncEngine {
                     Log.sync.notice("Blob \(upload.id, privacy: .public) is already on the server")
                 }
                 try checkActive()
+                uploadedBlobs[uploadKey] = (upload.id, now())
             }
             for documentID in job.documentUploads {
                 guard let data = origins?.documentData(documentID) else {
@@ -1707,6 +1735,7 @@ final class SyncEngine {
                                   ciphertext: ciphertext, blobIds: job.blobIds)
             let outcome = try await api.putItem(spaceId: spaceId, itemId: job.id, body)
             try checkActive()
+            forgetUploads(of: job)
             switch outcome {
             case .saved(let seq, let trimmed):
                 clockSkew = false
@@ -1722,6 +1751,7 @@ final class SyncEngine {
             save()
         } catch let error as SyncAPIError where error.isPermanentForItem {
             // Kept locally, retried once it changes (quota: also after a deletion or relaunch).
+            forgetUploads(of: job)
             Log.sync.notice("Server refused \(job.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             let quota = error.code == "quota_exceeded"
             rejected[job.id] = Rejection(key: job.rejectKey, quota: quota, message: quota ? error.errorDescription : nil)
@@ -1730,6 +1760,13 @@ final class SyncEngine {
             case "forbidden", "send_not_allowed": warn(error)
             default: break
             }
+        }
+    }
+
+    /// The item's write was answered for good: its uploads are used, or won't be.
+    private func forgetUploads(of job: PushJob) {
+        for upload in job.uploads {
+            uploadedBlobs[Self.uploadKey(item: job.id, stamp: job.rejectKey, file: upload.file)] = nil
         }
     }
 
@@ -1833,8 +1870,12 @@ final class SyncEngine {
     private func handleTrimmed(_ id: String, spaceId: String) {
         accepted[id] = nil
         quietly {
-            if spaceId != identity.personalSpaceId { deleteLocal(id) }
-            if let meta = meta(for: id) { context.delete(meta) }
+            if spaceId == identity.personalSpaceId {
+                if let meta = meta(for: id) { detach(meta) }
+            } else {
+                deleteLocal(id)
+                if let meta = meta(for: id) { context.delete(meta) }
+            }
             commitLocal()
         }
     }
