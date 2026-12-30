@@ -105,3 +105,30 @@ struct SheetSign: View {
         .background(Theme.page)
     }
 }
+
+/// One of a few values, picked from a menu: its name, and what's picked as a word. (A menu-style
+/// Picker always shows its value in the system's type.)
+struct MenuChoice<Value: Hashable>: View {
+    let name: String
+    @Binding var selection: Value
+    let values: [Value]
+    let title: (Value) -> String
+
+    var body: some View {
+        Menu {
+            Picker(name, selection: $selection) {
+                ForEach(values, id: \.self) { Text(title($0)).tag($0) }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline) {
+                Text(name).foregroundStyle(Theme.ink)
+                Spacer(minLength: Theme.Space.m)
+                Text(title(selection)).foregroundStyle(Theme.accent)
+            }
+            .font(Theme.Font.word)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(name)
+        .accessibilityValue(title(selection))
+    }
+}

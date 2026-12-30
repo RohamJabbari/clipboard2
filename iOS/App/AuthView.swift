@@ -279,6 +279,7 @@ private struct SiteHeading: View {
                 if !site.isMessages {
                     AddMenu(source: site.source, spaceId: spaceId, editor: $editor)
                         .padding(.trailing, Theme.Space.edge)
+                        .padding(.bottom, 4)   // on the site's line (paperHeader)
                 }
             }
     }
@@ -316,7 +317,7 @@ private struct AddMenu: View {
                 Text(source == nil ? "New" : "Add")
                     .font(source == nil ? Theme.Font.word : Theme.Font.section)
                     .foregroundStyle(Theme.accent)
-                    .frame(minWidth: 44, minHeight: source == nil ? 48 : 36, alignment: .trailing)
+                    .frame(minWidth: 44, minHeight: source == nil ? 48 : 44, alignment: source == nil ? .trailing : .bottomTrailing)
                     .contentShape(.rect)
             }
             .accessibilityLabel(source.map { "Add to \($0.name)" } ?? "Add")

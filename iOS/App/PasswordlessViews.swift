@@ -11,9 +11,8 @@ struct SessionWindowPicker: View {
     @Binding var acknowledgement: String
 
     var body: some View {
-        Picker("Stay signed in", selection: $window) {
-            ForEach(SessionWindow.presets, id: \.self) { Text($0.title).tag($0) }
-        }
+        MenuChoice(name: "Stay signed in", selection: $window, values: Array(SessionWindow.presets), title: \.title)
+            .listRowSeparator(.hidden, edges: .bottom)
         if window == .indefinitely {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Staying signed in indefinitely", systemImage: "exclamationmark.shield.fill")
@@ -33,6 +32,7 @@ struct SessionWindowPicker: View {
         } else {
             Text("After that, this iPhone signs out by itself and removes everything it synced.")
                 .font(.footnote).foregroundStyle(Theme.soft)
+                .listRowSeparator(.hidden, edges: .top)
         }
     }
 }

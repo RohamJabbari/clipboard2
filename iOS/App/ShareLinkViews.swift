@@ -57,9 +57,7 @@ struct ShareLinkSheet: View {
                     }
                 } else {
                     Section {
-                        Picker("Expires after", selection: $draft.expiry) {
-                            ForEach(ShareExpiry.allCases) { Text($0.title).tag($0) }
-                        }
+                        MenuChoice(name: "Expires after", selection: $draft.expiry, values: Array(ShareExpiry.allCases), title: \.title)
                         Toggle("One-time link", isOn: $draft.oneTime)
                     } footer: {
                         Text("Anyone with the link can open it in a browser\(draft.oneTime ? ", once" : ""). It's encrypted on this iPhone; the key is only in the link, never on the server.").paperFooter()

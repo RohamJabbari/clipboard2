@@ -98,8 +98,19 @@ enum SystemLook {
         let bar = UINavigationBarAppearance()
         bar.configureWithTransparentBackground()
         bar.backgroundColor = UIColor(Theme.page)
-        if let font = UIFont(name: "BarlowSemiCondensed-SemiBold", size: 19) { bar.titleTextAttributes = [.font: font] }
-        if let font = UIFont(name: "BarlowSemiCondensed-Bold", size: 38) { bar.largeTitleTextAttributes = [.font: font] }
+        if let font = UIFont(name: "BarlowSemiCondensed-SemiBold", size: 19) {
+            bar.titleTextAttributes = [.font: font]
+            for button in [bar.buttonAppearance, bar.doneButtonAppearance] {
+                for state in [button.normal, button.highlighted, button.disabled] { state.titleTextAttributes[.font] = font }
+            }
+        }
+        if let font = UIFont(name: "BarlowSemiCondensed-Bold", size: 38) {
+            // In line with the words below it (Theme.Space.edge; UIKit starts at 20).
+            let line = NSMutableParagraphStyle()
+            line.firstLineHeadIndent = 4
+            line.headIndent = 4
+            bar.largeTitleTextAttributes = [.font: font, .paragraphStyle: line]
+        }
         UINavigationBar.appearance().standardAppearance = bar
         // Clear at the top of a page: a colour there covers the large title.
         let top = UINavigationBarAppearance(barAppearance: bar)

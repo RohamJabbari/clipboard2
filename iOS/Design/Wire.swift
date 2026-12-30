@@ -98,30 +98,36 @@ private struct PullToSync: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content
-            .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, new in pull = new }
-            .onScrollPhaseChange { old, new in
-                if old == .interacting, new != .interacting, pull >= Self.distance, !working { run() }
-            }
-            .overlay(alignment: .top) {
-                let share = working ? 1 : min(1, pull / Self.distance)
-                Wire(share: working && !reduceMotion ? turn : share, showsRest: working)
-                    .frame(height: 30)
-                    .opacity(working ? 1 : Double(min(1, pull / 24)))
-                    .padding(.top, 8)
-                    .allowsHitTesting(false)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: working ? 46 : 0) }
-            .motion(Motion.morph, value: working)
-            .sensoryFeedback(.impact(weight: .medium), trigger: pull >= Self.distance) { _, whole in whole && !working }
-            .accessibilityAction(named: "Sync now") { run() }
+        // While it syncs, the wire has a strip of its own above the list. (An inset of the list
+        // would leave its first heading under the wire.)
+        VStack(spacing: 0) {
+            Color.clear.frame(height: working ? 46 : 0)
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, new in pull = new }
+                .onScrollPhaseChange { old, new in
+                    if old == .interacting, new != .interacting, pull >= Self.distance, !working { run() }
+                }
+        }
+        .background(Theme.page)
+        .overlay(alignment: .top) {
+            let share = working ? 1 : min(1, pull / Self.distance)
+            Wire(share: working && !reduceMotion ? turn : share, showsRest: working)
+                .frame(height: 30)
+                .opacity(working ? 1 : Double(min(1, pull / 24)))
+                .padding(.top, 8)
+                .allowsHitTesting(false)
+        }
+        .motion(Motion.morph, value: working)
+        .sensoryFeedback(.impact(weight: .medium), trigger: pull >= Self.distance) { _, whole in whole && !working }
+        .accessibilityAction(named: "Sync now") { run() }
     }
 
     private func run() {
         working = true
         turn = 0
-        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { turn = 1 }
         Task {
+            // An update of its own, or the strip would open and close with the wire.
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { turn = 1 }
             // Long enough to see that something happened.
             async let pause: Void? = try? Task.sleep(for: .milliseconds(700))
             await action()

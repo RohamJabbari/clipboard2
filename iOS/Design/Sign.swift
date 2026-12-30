@@ -98,16 +98,26 @@ extension ButtonStyle where Self == DimStyle {
 }
 
 /// Pastes without iOS asking: its own paste button, in the sign's colour, with the sign's tip
-/// beside it. (iOS ignores a tap on a paste button that is covered, clipped or see-through.)
+/// beside it. Only there while something can be pasted. (iOS ignores a tap on a paste button that is covered, clipped or see-through.)
 struct PasteSign: View {
     let paste: ([NSItemProvider]) -> Void
+    /// Only counts, so iOS doesn't tell the user that the app read the clipboard.
+    @State private var hasContent = UIPasteboard.general.numberOfItems > 0
 
     var body: some View {
-        HStack(spacing: 0) {
-            PasteControl(paste: paste).frame(width: 96, height: 52)
-            Tip().fill(Theme.sign).frame(width: 18, height: 52).accessibilityHidden(true)
+        Group {
+            if hasContent {
+                HStack(spacing: 0) {
+                    PasteControl(paste: paste).frame(width: 96, height: 52)
+                    Tip().fill(Theme.sign).frame(width: 18, height: 52).accessibilityHidden(true)
+                }
+            }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in look() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in look() }
     }
+
+    private func look() { hasContent = UIPasteboard.general.numberOfItems > 0 }
 
     private nonisolated struct Tip: Shape {
         func path(in rect: CGRect) -> Path {

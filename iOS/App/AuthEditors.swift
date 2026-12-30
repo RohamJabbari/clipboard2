@@ -125,9 +125,7 @@ private struct SecretEditor: View {
             TextField("Network name (SSID)", text: $draft.ssid)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Picker("Security", selection: $draft.security) {
-                ForEach(WiFiSecurity.allCases) { Text($0.title).tag($0) }
-            }
+            MenuChoice(name: "Security", selection: $draft.security, values: Array(WiFiSecurity.allCases), title: \.title)
             Toggle("Hidden network", isOn: $draft.hidden)
             if draft.security.needsPassword { valueField("Password") }
             TextField("Name (optional), e.g. Home", text: $draft.name)
@@ -242,12 +240,8 @@ private struct AuthenticatorEditor: View {
                 }
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
-                        Picker("Algorithm", selection: $draft.algorithm) {
-                            ForEach(OTPAlgorithm.allCases) { Text($0.title).tag($0) }
-                        }
-                        Picker("Digits", selection: $draft.digits) {
-                            ForEach(Array(TOTP.digitRange), id: \.self) { Text("\($0)").tag($0) }
-                        }
+                        MenuChoice(name: "Algorithm", selection: $draft.algorithm, values: Array(OTPAlgorithm.allCases), title: \.title)
+                        MenuChoice(name: "Digits", selection: $draft.digits, values: Array(TOTP.digitRange)) { "\($0)" }
                         Stepper("Every \(draft.period) seconds", value: $draft.period, in: 10...300, step: 5)
                     }
                 }

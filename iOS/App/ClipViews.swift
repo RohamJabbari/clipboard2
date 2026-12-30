@@ -145,7 +145,7 @@ struct CopiesView: View {
             }
         } else if isEmpty {
             EmptyState(title: "No copies yet",
-                       message: "What you copy on your Mac shows up here. Share something to Clipboard2, or paste it with the button below.")
+                       message: "What you copy on your Mac shows up here. Share something to Clipboard2, or copy something on this iPhone and paste it here.")
         }
     }
 
