@@ -122,6 +122,9 @@ export interface PasswordlessContext {
 }
 
 /** What the Origin routes (origin.ts) reuse, so both kinds of sign-in make and limit device requests alike. */
+/** What a sign-in request names the account by: an Origin sign-in, or a typed email or username. */
+export type RequestedBy = { limitsResetAt: number | null } | { identifier: string };
+
 export type PasswordlessHelpers = ReturnType<typeof registerPasswordless>;
 
 export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessContext) {
@@ -270,12 +273,12 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
   };
 
   /** The limits every unauthenticated request for an account shares (device requests, recoveries). */
-  const throttleRequest = async (request: FastifyRequest, kind: string, account: string, pub: Buffer) => {
+  const throttleRequest = async (request: FastifyRequest, kind: string, account: string, pub: Buffer, factor = 1) => {
     await bucket(
       [
-        { name: `${kind}:acct:${account}`, limit: limits.deviceRequestsPerAccount },
-        { name: `${kind}:ip:${request.ip}`, limit: limits.deviceRequestsPerIp },
-        { name: `${kind}:${pubKeyName(pub)}`, limit: limits.deviceRequestsPerDeviceKey },
+        { name: `${kind}:acct:${account}`, limit: limits.deviceRequestsPerAccount * factor },
+        { name: `${kind}:ip:${request.ip}`, limit: limits.deviceRequestsPerIp * factor },
+        { name: `${kind}:${pubKeyName(pub)}`, limit: limits.deviceRequestsPerDeviceKey * factor },
       ],
       limits.requestWindowMinutes,
     );
@@ -434,26 +437,31 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
 
   // MARK: New device requests
 
-  /** The limits, pauses and blocks every device request of an account goes through; the request's IP key. */
-  const guardDeviceRequest = async (request: FastifyRequest, uid: string | null, pub: Buffer, identifier?: string) => {
-    await throttleRequest(request, "device", uid ?? `id:${identifier!.toLowerCase()}`, pub);
+  /**
+   * The limits, pauses and blocks every device request of an account goes through; the request's IP key.
+   * After an Origin sign-in the count is its own, so a stranger who only knows the username can't use
+   * it up, and starts over when Origin's owner resets the person's limits. A pause or block ("This
+   * wasn't me") is not a limit: a reset leaves it.
+   */
+  const guardDeviceRequest = async (request: FastifyRequest, uid: string | null, pub: Buffer, by: RequestedBy) => {
+    if ("identifier" in by) await throttleRequest(request, "device", uid ?? `id:${by.identifier.toLowerCase()}`, pub);
+    else await throttleRequest(request, `origin-device:${by.limitsResetAt ?? 0}`, uid!, pub, limits.originRequestFactor);
     return uid ? refusePausedOrBlocked(uid, request, pub, "requests_paused_until") : hmac(`ip:${request.ip}`);
   };
 
   /**
    * Stores a pending request for `uid` (NULL for an unknown identifier: an answer that looks real).
-   * `viaOrigin`: the person signed in with Origin first (approvers are told).
+   * After an Origin sign-in, approvers are told so.
    */
   const createDeviceRequest = async (
     request: FastifyRequest,
     uid: string | null,
     device: { publicKey: Buffer; name?: string; platform?: string },
     windowMs: number | null,
-    viaOrigin: boolean,
-    identifier?: string,
+    by: RequestedBy,
   ) => {
     const pub = device.publicKey;
-    const ipKey = await guardDeviceRequest(request, uid, pub, identifier);
+    const ipKey = await guardDeviceRequest(request, uid, pub, by);
     const geo = ctx.geoOf(request);
     let newCountry = false;
     if (uid && geo?.country) {
@@ -480,7 +488,7 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
         newCountry,
         ipKey,
         windowMs,
-        viaOrigin,
+        !("identifier" in by),
         limits.deviceRequestMinutes,
       ],
     );
@@ -491,7 +499,7 @@ export function registerPasswordless(app: FastifyInstance, ctx: PasswordlessCont
     const body = deviceRequestBody.parse(request.body);
     // An unknown identifier gets a request too (uid NULL): it looks the same and simply never gets approved.
     const uid = await resolve(body.identifier);
-    return reply.status(201).send(await createDeviceRequest(request, uid, body.device, body.windowMs, false, body.identifier));
+    return reply.status(201).send(await createDeviceRequest(request, uid, body.device, body.windowMs, { identifier: body.identifier }));
   });
 
   interface DeviceRequestRow {

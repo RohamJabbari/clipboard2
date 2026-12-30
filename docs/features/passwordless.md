@@ -34,7 +34,7 @@ reasoning behind it.
 | New device | Identifier (email or username) → new device makes a P-256 key pair and a request → all signed-in devices of the account see it on their next heads poll → the approver picks the matching number out of 3 (button disabled for 3 s) → the approver wraps `AK` to the new device's public key. |
 | Number | `10 + (u32be(SHA-256("c2/number/v1" ‖ requestId ‖ devicePub)[0..4]) mod 90)`. Derived from the device's public key, so a server that swaps the key changes the number the approver must pick (see threat model). Decoys are made by the approver's client. |
 | "This wasn't me" | Denies, blocks that IP and that device key for the account for 30 days, and pauses new requests for the account for 1 hour. |
-| Limits | Requests expire after 5 minutes. Per 10 minutes: 5 requests per account, 10 per IP, 3 per device key. Polls 40/min per request. |
+| Limits | Requests expire after 5 minutes. Per 10 minutes: 5 requests per account, 10 per IP, 3 per device key; three times that, counted separately, after an Origin sign-in. Origin's owner can reset a person's count (People, "Reset sign-in limits"), which leaves "This wasn't me" pauses and blocks alone. Polls 40/min per request. |
 | New country | The approver sees "New location" when the request's country was never seen on that account's sessions. Location comes from load-balancer headers when `GEO_HEADERS=1` (never trusted otherwise); without it the approver sees "Location unknown". |
 | Session window | 1 hour, 1 day, 1 week, custom (15 min – 365 days), or indefinitely, chosen on the new device. The server sets a hard `expires_at` (no sliding) and deletes the session after it; the client wipes keys, sync state and synced data at the same moment. Indefinitely needs the typed phrase **I understand the risks and I wish to proceed** (checked by client and server). |
 | Changing a window | Any device can shorten any device's window. Only the device itself can lengthen its own (indefinitely again needs the phrase). |
@@ -111,7 +111,9 @@ tokens become an email-codes account exactly as if added in Settings → Email C
 3. The new device shows its number big, the window, and a countdown; it polls
    `POST /v1/auth/device-requests/:id/poll` every 2 s.
 4. Signed-in devices see `security` move in `GET /v1/heads`, fetch `GET /v1/device-requests`, and
-   show an inline card (Settings → Sync, top) plus a system notification. The card shows device
+   show an inline card (Settings → Sync, top) plus a system notification. A Mac also
+   shows the card in a floating window, without taking the keyboard focus; clicking the notification
+   brings it forward. The card shows device
    name, platform, approximate location, time, requested window, "New location" when it applies,
    three number buttons (disabled for 3 s), and **This wasn't me**.
 5. Picking a number: the approver's client checks it against the number it derives from `devPub`;

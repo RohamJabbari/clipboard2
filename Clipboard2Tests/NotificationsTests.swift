@@ -210,7 +210,8 @@ struct NotificationDiffTests {
 
     @Test func targetsSurviveTheNotification() {
         for target in [NotificationTarget.group("g"), .groupItem(spaceId: "g", entryID: "c-1", saved: true),
-                       .people(requestSpaceId: nil), .inbox(entryID: "k-2"), .authenticator(spaceId: "a")] {
+                       .people(requestSpaceId: nil), .inbox(entryID: "k-2"), .authenticator(spaceId: "a"),
+                       .deviceRequest, .syncSettings] {
             #expect(NotificationTarget(encoded: target.encoded) == target)
         }
     }
@@ -465,6 +466,8 @@ struct NotificationSourceTests {
         #expect(NotificationTarget.groupItem(spaceId: "g", entryID: "k-2", saved: true).entryID == "k-2")
         #expect(NotificationTarget.inbox(entryID: nil).entryID == nil)
         #expect(NotificationTarget.emailCode(id: "e").entryID == nil)
+        #expect(NotificationTarget.deviceRequest.entryID == nil)
+        #expect(NotificationTarget.syncSettings.entryID == nil)
     }
 }
 
@@ -575,6 +578,46 @@ struct OtherDeviceNotificationTests {
         #expect(heard.posted.first?.kind == .otherDevices)
         // The device that copied it isn't told.
         #expect(heardHere.posted.isEmpty)
+    }
+}
+
+@MainActor
+struct DeviceRequestNotificationTests {
+    @Test func aNewDeviceIsAnnouncedOnceWithItsName() async throws {
+        let server = FakeSyncServer()
+        let mac1 = try AccountHarness(server), mac2 = try AccountHarness(server)
+        await mac1.account.signUp(email: "a@x.at", username: "usera")
+        var asked: [String] = [], alerts: [String] = []
+        mac1.account.onDeviceRequest = { asked.append($0) }
+        mac1.account.onSecurityAlert = { alerts.append($0) }
+
+        await mac2.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@x.at")), window: .hour)
+        let name = try #require(await server.deviceRequests.values.first?.deviceName)
+        await mac1.account.refreshSecurity()
+        await mac1.account.refreshSecurity()
+        #expect(asked == [name])
+        #expect(alerts.isEmpty)
+
+        // Another try is another request.
+        mac2.account.cancelDeviceLogin()
+        for _ in 0..<200 where await server.deviceRequests.values.contains(where: { $0.status == "pending" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await mac2.account.signInWithOrigin(OriginGrant(accessToken: FakeSyncServer.originToken("a@x.at")), window: .hour)
+        await mac1.account.refreshSecurity()
+        #expect(asked == [name, name])
+        mac2.account.cancelDeviceLogin()
+    }
+
+    @Test func itsNotificationOpensTheNumbers() async throws {
+        let poster = FakePoster(state: .allowed)
+        let hub = NotificationHub(prefs: Preferences(defaults: UserDefaults(suiteName: "DeviceRequest-\(UUID())")!),
+                                  defaults: UserDefaults(suiteName: "DeviceRequestHub-\(UUID())")!, poster: poster)
+        hub.postDeviceRequest(from: "iPhone")
+        hub.postSecurityAlert("Someone started recovering your Sync account.")
+        for _ in 0..<200 where poster.posted.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(poster.posted.first { $0.target == .deviceRequest }?.title == "“iPhone” wants to sign in to Clipboard2")
+        #expect(poster.posted.contains { $0.target == .syncSettings })
     }
 }
 

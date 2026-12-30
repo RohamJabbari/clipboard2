@@ -277,7 +277,7 @@ struct SignInView: View {
                 Text(model.needsSignIn
                      ? "This iPhone still has your keys, so no other device is needed."
                      : recovering ? "Use this only if you lost every device that's signed in."
-                     : "A Mac or iPhone that's already signed in shows a request; you pick the number shown here.")
+                     : "Next, Clipboard2 on a Mac or iPhone that's already signed in asks to let this iPhone in; you pick the number shown here.")
             }
             .paperFooter()
         }
