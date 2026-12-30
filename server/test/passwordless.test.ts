@@ -42,11 +42,13 @@ const storage: BlobStorage = {
 /** Origin's introspection, faked: tokens map to identities; "down" makes it unreachable. */
 const originTokens = new Map<string, Identity | "down">();
 const originBlocks = new Map<string, "blocked" | "down">();
+/** When Origin's owner last reset a person's sign-in limits, by sub. */
+const originResets = new Map<string, number>();
 const fakeOrigin: OriginVerifier = originVerifier({
   post: async (_path, { sub }) => {
     const state = originBlocks.get(sub!);
     if (state === "down") throw new Error("connection refused");
-    return { state: state ?? "accepted" };
+    return { state: state ?? "accepted", sign_in_limits_reset_at: originResets.get(sub!) };
   },
   introspect: async (token) => {
     const who = originTokens.get(token);
@@ -1026,7 +1028,7 @@ describe("sign in with Origin", () => {
     expect(unacknowledged.status).toBe(400);
   });
 
-  it("rate-limits per token before asking Origin, and per account like other device requests", async () => {
+  it("rate-limits per token before asking Origin, and per account until Origin's owner resets the count", async () => {
     const token = randomBytes(32).toString("base64url");
     const statuses: number[] = [];
     for (let i = 0; i < 11; i++) statuses.push((await originSignIn(token, { ip: `10.0.2.${i}` })).res.status);
@@ -1035,10 +1037,19 @@ describe("sign in with Origin", () => {
 
     const sub = newSub();
     await trySignUpPasswordless("limited", { email: undefined, originAccessToken: originToken(sub) });
+    // A stranger who only knows the username uses up nothing of the person's own tries.
+    for (let i = 0; i < 6; i++) await requestLogin("limited", { ip: `10.0.4.${i}` });
     const results: number[] = [];
-    for (let i = 0; i < 6; i++) results.push((await originSignIn(originToken(sub), { ip: `10.0.3.${i}` })).res.status);
-    expect(results.slice(0, 5)).toEqual([201, 201, 201, 201, 201]);
-    expect(results[5]).toBe(429);
+    for (let i = 0; i < 16; i++) results.push((await originSignIn(originToken(sub), { ip: `10.0.3.${i}` })).res.status);
+    expect(results.slice(0, 15).every((s) => s === 201)).toBe(true);
+    expect(results[15]).toBe(429);
+
+    originResets.set(String(sub), 1_800_000_000);
+    expect((await originSignIn(originToken(sub), { ip: "10.0.3.20" })).res.status).toBe(201);
+    // "This wasn't me" is no limit: a reset doesn't end it.
+    await pool.query("UPDATE users SET requests_paused_until = now() + interval '1 hour' WHERE identity_sub = $1", [String(sub)]);
+    originResets.set(String(sub), 1_800_000_001);
+    expect((await originSignIn(originToken(sub), { ip: "10.0.3.21" })).res.status).toBe(429);
   });
 
   const link = (token: string, sub: number, extra: Record<string, unknown> = {}, who: Partial<Identity> = {}) =>

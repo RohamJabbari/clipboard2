@@ -47,6 +47,8 @@ export interface Limits {
   deviceRequestsPerAccount: number;
   deviceRequestsPerIp: number;
   deviceRequestsPerDeviceKey: number;
+  /** How many times those limits a person who signed in with Origin has: Origin already said who they are. */
+  originRequestFactor: number;
   devicePollsPerMinute: number;
   denyBlockDays: number;
   denyPauseMinutes: number;
@@ -100,6 +102,7 @@ export const limits = (): Limits => ({
   deviceRequestsPerAccount: int("RATE_DEVICE_REQUESTS_PER_ACCOUNT", 5),
   deviceRequestsPerIp: int("RATE_DEVICE_REQUESTS_PER_IP", 10),
   deviceRequestsPerDeviceKey: int("RATE_DEVICE_REQUESTS_PER_DEVICE_KEY", 3),
+  originRequestFactor: int("RATE_ORIGIN_REQUEST_FACTOR", 3),
   devicePollsPerMinute: int("RATE_DEVICE_POLLS_PER_MINUTE", 40),
   denyBlockDays: int("DENY_BLOCK_DAYS", 30),
   denyPauseMinutes: int("DENY_PAUSE_MINUTES", 60),
