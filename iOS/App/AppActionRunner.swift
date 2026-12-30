@@ -236,7 +236,7 @@ private struct AddOneByOne<Item, Editor: View>: View {
                 }
                 .navigationTitle("\(items.count) \(title)")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(Theme.Font.word) } }
             }
             .sheet(item: $editing) { item in
                 editor(items[item.id]) { wasAdded in

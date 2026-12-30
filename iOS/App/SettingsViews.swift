@@ -235,7 +235,7 @@ struct SignInView: View {
             .navigationTitle(model.needsSignIn ? "Sign In Again" : "Sign In")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Not Now") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Not Now") { dismiss() }.font(Theme.Font.word) }
             }
             .onChange(of: model.isSignedIn && !model.needsSignIn) { _, signedIn in
                 if signedIn { dismiss() }

@@ -73,10 +73,10 @@ private struct EditorForm<Content: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.font(Theme.Font.word) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { if save() { dismiss() } }
-                        .fontWeight(.semibold)
+                        .font(Theme.Font.word)
                         .disabled(problem != nil)
                 }
             }

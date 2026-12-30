@@ -64,10 +64,18 @@ private struct PaperList: ViewModifier {
             .listStyle(.plain)
             .listSectionSpacing(0)   // the headings bring their own space (paperHeader)
             .scrollContentBackground(.hidden)
+            .modifier(PlainTop())
             .background(Theme.page)
             .contentMargins(.horizontal, max(0, (width - Self.widest) / 2), for: .scrollContent)
             .environment(\.defaultMinListRowHeight, 52)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// Rows go under the top of the page without a trace: iOS 26 blurs them into a pale band there.
+private struct PlainTop: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) { content.scrollEdgeEffectHidden(true, for: .top) } else { content }
     }
 }
 
