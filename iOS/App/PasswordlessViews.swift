@@ -48,8 +48,10 @@ struct DeviceLoginWaitingSection: View {
         Titled("Waiting for Approval") {
             if progress.isWaiting {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("On a Mac or iPhone that's already signed in, open Settings and pick this number:")
+                    Text("Now open **Clipboard2** on your Mac or other iPhone that's signed in, and pick this number:")
                     BigNumber(number: progress.number)
+                    Text("Nothing there? In Clipboard2 on that device, open Settings (on a Mac: Settings → Sync). The number doesn't appear in your Origin account.")
+                        .font(.footnote).foregroundStyle(Theme.soft)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let left = max(0, Int(progress.expiresAt.timeIntervalSince(context.date)))
                         Text("\(left / 60):\(String(format: "%02d", left % 60)) left · stays signed in \(progress.window.title.lowercased())")

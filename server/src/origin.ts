@@ -30,6 +30,8 @@ export interface OriginVerifier {
   verify(accessToken: string): Promise<OriginUser | null>;
   /** Whether Clipboard2 is blocked for this Origin account. While Origin can't be reached, its last answer holds. */
   blocked(sub: string): Promise<boolean>;
+  /** When Origin's owner last reset this person's sign-in limits (Unix seconds); null when never, or when Origin can't be reached. */
+  limitsResetAt(sub: string): Promise<number | null>;
 }
 
 /** How long an answer about a block is used before Origin is asked again. */
@@ -55,6 +57,14 @@ export function originVerifier(identity: Pick<OriginIdentity, "introspect" | "po
         // Origin is down: nobody loses their clipboard over that.
       }
       return entry.blocked;
+    },
+    async limitsResetAt(sub) {
+      try {
+        const at = (await identity.post("access", { sub }, true)).sign_in_limits_reset_at;
+        return typeof at === "number" ? at : null;
+      } catch {
+        return null;
+      }
     },
     async verify(accessToken) {
       const who = await identity.introspect(accessToken);
@@ -157,12 +167,13 @@ export function registerOrigin(app: FastifyInstance, ctx: OriginContext) {
     if (!uid) return { status: "no_account", username: who.username };
 
     const pub = body.device.publicKey;
+    const by = { limitsResetAt: await ctx.origin!.limitsResetAt(who.sub) };
     if (!body.holdsAccountKey) {
-      const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs, true);
+      const ticket = await passwordless.createDeviceRequest(request, uid, body.device, body.windowMs, by);
       return reply.status(201).send({ status: "pending", ...ticket });
     }
     // The same limits, pauses and blocks as a request, then a session only the account key can open.
-    await passwordless.guardDeviceRequest(request, uid, pub);
+    await passwordless.guardDeviceRequest(request, uid, pub, by);
     return tx(pool, async (db) => {
       const session = await ctx.startSession(db, uid, body.device.name, {
         kind: "device",
