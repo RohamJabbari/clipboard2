@@ -126,7 +126,7 @@ struct RootView: View {
         .onAppear {
             #if DEBUG
             if let demo = DemoData.launch {
-                tabs.selected = demo.tab.index
+                tabs.open(demo.tab.index, sliding: false)
                 showSignIn = demo.showsSignIn
                 if demo.tab == .auth { Task { await model.authLock.show() } }
                 return
@@ -164,13 +164,15 @@ struct RootView: View {
 
     /// iPhone: the names of the pages stand under each first page (`TabNames`), not in a tab bar.
     private var pages: some View {
-        TabView(selection: $tabs.selected) {
+        TabView(selection: Binding { tabs.selected } set: { tabs.open($0) }) {
             ForEach(Tab.allCases) { tab in
                 screen(tab)
                     .toolbar(.hidden, for: .tabBar)
                     .tag(tab.index)
             }
         }
+        .sliding(tabs.slide) { TabNames(model: tabs) }
+        .sensoryFeedback(.selection, trigger: tabs.marked)
         .environment(tabs)
     }
 
@@ -179,7 +181,7 @@ struct RootView: View {
         NavigationSplitView(columnVisibility: $columns) {
             Paper {
                 ForEach(Tab.allCases) { tab in
-                    Button { tabs.selected = tab.index } label: {
+                    Button { tabs.open(tab.index, sliding: false) } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(tab.title)
                                 .font(.sign(28, relativeTo: .title))

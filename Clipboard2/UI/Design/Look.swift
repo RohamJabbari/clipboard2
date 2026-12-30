@@ -297,3 +297,38 @@ extension ScrollViewProxy {
         withAnimation(calm ? nil : animation) { scrollTo(id) }
     }
 }
+
+// MARK: - Going to another tab
+
+extension View {
+    /// What a tab shows comes in from the side its name is on. Short, because tabs are changed by key too.
+    func arrives(at place: Int?) -> some View { modifier(Arrives(place: place)) }
+}
+
+private struct Arrives: ViewModifier {
+    let place: Int?
+    @State private var x: CGFloat = 0
+    @State private var opacity = 1.0
+    @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: x)
+            .opacity(opacity)
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: place) { old, new in
+                guard let old, let new, !reduceMotion else { return }
+                x = (new > old ? 1 : -1) * min(width * 0.4, 180)
+                opacity = 0
+                // After the new tab is laid out, so that it starts from its side.
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 1)) {
+                        x = 0
+                        opacity = 1
+                    }
+                }
+            }
+    }
+}

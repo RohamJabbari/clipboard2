@@ -38,6 +38,7 @@ struct SettingsView: View {
                 .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath.icloud") }
                 .tag(SettingsTab.sync)
         }
+        .arrives(at: SettingsTab(stored: stored).flatMap(SettingsTab.allCases.firstIndex(of:)))
         .frame(width: 720)
         .frame(minHeight: 480, idealHeight: 680)
     }
