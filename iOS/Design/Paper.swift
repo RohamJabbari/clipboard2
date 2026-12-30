@@ -26,6 +26,7 @@ extension View {
             .listSectionSeparator(.hidden)
             // From the edge of the row, not from wherever its last word starts.
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             .listRowInsets(EdgeInsets(top: 12, leading: Theme.Space.edge, bottom: 12, trailing: Theme.Space.edge))
     }
 
@@ -59,6 +60,7 @@ private struct PaperList: ViewModifier {
     func body(content: Content) -> some View {
         content
             .listStyle(.plain)
+            .listSectionSpacing(0)   // the headings bring their own space (paperHeader)
             .scrollContentBackground(.hidden)
             .background(Theme.page)
             .contentMargins(.horizontal, max(0, (width - Self.widest) / 2), for: .scrollContent)
