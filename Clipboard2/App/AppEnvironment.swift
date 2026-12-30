@@ -206,7 +206,7 @@ final class AppEnvironment {
         if !Self.isRunningTests {
             originApprovalWindow = OriginApprovalWindowController(approvals: originApprovals, notifications: notifications)
             originApprovals.start()
-            deviceRequestWindow = DeviceRequestWindowController(sync: sync)
+            deviceRequestWindow = DeviceRequestWindowController(sync: sync, notifications: notifications)
         }
         emailCodes.onNewCode = { [weak self] code in
             guard let self else { return }
@@ -770,6 +770,7 @@ final class AppEnvironment {
     func open(_ target: NotificationTarget) {
         switch target {
         case .originRequest: originApprovalWindow?.open()
+        case .deviceRequest: deviceRequestWindow?.open()
         case .syncSettings: SettingsOpener.open(tab: .sync)
         default: panel.show { [weak self] in self?.panel.model.reveal(target) }
         }

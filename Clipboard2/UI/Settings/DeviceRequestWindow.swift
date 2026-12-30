@@ -9,10 +9,21 @@ final class DeviceRequestWindowController: NSObject, NSWindowDelegate {
     private let sync: SyncAccount
     private var window: NSWindow?
 
-    init(sync: SyncAccount) {
+    init(sync: SyncAccount, notifications: NotificationHub) {
         self.sync = sync
         super.init()
-        sync.onDeviceRequest = { [weak self] in self?.show() }
+        sync.onDeviceRequest = { [weak self] device in
+            notifications.postDeviceRequest(from: device)
+            self?.show()
+        }
+    }
+
+    /// The notification was clicked: the numbers, or Settings → Sync when the request is over.
+    func open() {
+        guard !sync.deviceRequests.isEmpty else { return SettingsOpener.open(tab: .sync) }
+        show()
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
     }
 
     private func show() {
@@ -33,6 +44,16 @@ final class DeviceRequestWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+    }
+}
+
+extension NotificationHub {
+    /// Always posted, like the other security alerts: clicking it opens the numbers.
+    func postDeviceRequest(from device: String) {
+        postAlways(AppNotification(kind: .contacts,
+                                   text: NotificationText(title: "“\(device)” wants to sign in to Clipboard2",
+                                                          body: "Click here, then pick the number it shows."),
+                                   target: .deviceRequest, urgency: .timeSensitive, threadID: "security"))
     }
 }
 
