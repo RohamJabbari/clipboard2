@@ -15,7 +15,7 @@ struct AuthSourceHeader: View {
         HStack(spacing: 7) {
             SourceIcon(source: heading.source, origin: heading.origin, size: 16)
             Text(heading.title)
-                .font(.caption.weight(.semibold))
+                .font(.sign(13.5, bold: false))
                 .foregroundStyle(heading.source == nil && heading.origin == nil ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -28,8 +28,7 @@ struct AuthSourceHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 2)
-        .background(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(alignment: .leading) { if isSelected { Look.mark.frame(width: 2) } }
         .padding(.top, isFirst ? 2 : 10)
         .padding(.bottom, 1)
         .contentShape(Rectangle())
@@ -125,7 +124,7 @@ struct PasswordPreview: View {
             HStack(spacing: 12) {
                 SourceIcon(source: source, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(ref.name).font(.title3.weight(.semibold)).lineLimit(2)
+                    Text(ref.name).font(.sign(21)).lineLimit(2)
                     if let source { Text(source.name).foregroundStyle(.secondary).lineLimit(1) }
                 }
             }

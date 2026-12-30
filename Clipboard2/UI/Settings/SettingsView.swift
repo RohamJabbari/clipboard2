@@ -13,28 +13,28 @@ struct SettingsView: View {
             get: { SettingsTab(stored: stored) ?? .general },
             set: { stored = $0.rawValue }
         )) {
-            GeneralSettingsView()
+            GeneralSettingsView().paper()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
-            HistorySettingsView()
+            HistorySettingsView().paper()
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
                 .tag(SettingsTab.history)
-            AppearanceSettingsView()
+            AppearanceSettingsView().paper()
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
                 .tag(SettingsTab.appearance)
-            ShortcutsSettingsView()
+            ShortcutsSettingsView().paper()
                 .tabItem { Label("Shortcuts", systemImage: "command") }
                 .tag(SettingsTab.shortcuts)
-            SnippetsSettingsView()
+            SnippetsSettingsView().paper()
                 .tabItem { Label("Snippets", systemImage: "text.badge.star") }
                 .tag(SettingsTab.snippets)
-            SecretsSettingsView()
+            SecretsSettingsView().paper()
                 .tabItem { Label("Auth", systemImage: "key") }
                 .tag(SettingsTab.secrets)
-            ActionsSettingsView()
+            ActionsSettingsView().paper()
                 .tabItem { Label("Actions", systemImage: "wand.and.stars") }
                 .tag(SettingsTab.actions)
-            SyncSettingsView()
+            SyncSettingsView().paper()
                 .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath.icloud") }
                 .tag(SettingsTab.sync)
         }
@@ -68,12 +68,8 @@ struct GeneralSettingsView: View {
             if !axTrusted {
                 Section {
                     HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.orange)
-                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Clipboard2 can't paste for you yet").font(.headline)
+                            Text("Clipboard2 can't paste for you yet").font(.sign(18))
                             Text("Allow Accessibility and Return pastes straight into your app. Until then, items are copied and you press ⌘V yourself.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -81,7 +77,7 @@ struct GeneralSettingsView: View {
                         }
                         Spacer()
                         Button("Set Up…") { env.showPermissions() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.sign)
                     }
                     .padding(.vertical, 4)
                 }
@@ -90,7 +86,7 @@ struct GeneralSettingsView: View {
             Section {
                 Toggle(isOn: $launchAtLogin) {
                     Text("Open at login")
-                    Text("Keeps your history recording from the moment you log in.")
+                    Text("Keeps your history recording from the moment you log in.").foregroundStyle(.secondary)
                 }
                 .onChange(of: launchAtLogin) { _, on in
                     LoginItem.setEnabled(on)
@@ -103,7 +99,7 @@ struct GeneralSettingsView: View {
                     KeyboardShortcuts.Recorder(for: .toggleQuickPanel)
                 } label: {
                     Text("Open the quick panel")
-                    Text("All other shortcuts are in the Shortcuts tab.")
+                    Text("All other shortcuts are in the Shortcuts tab.").foregroundStyle(.secondary)
                 }
             }
 
@@ -136,7 +132,7 @@ struct GeneralSettingsView: View {
                     .padding(.top, 6)
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .task {
             while !Task.isCancelled {
                 axTrusted = AXPermission.isTrusted
@@ -155,7 +151,7 @@ private struct TextFieldIconsSection: View {
         Section {
             Toggle(isOn: $prefs.pasteIcon) {
                 Text("Paste icon in text fields")
-                Text("Hover it to see your newest copies and paste one where you're typing.")
+                Text("Hover it to see your newest copies and paste one where you're typing.").foregroundStyle(.secondary)
             }
             LabeledContent {
                 Button("Reset Paste Icon Positions") {
@@ -165,7 +161,7 @@ private struct TextFieldIconsSection: View {
                 .disabled(prefs.pasteIconPositions.isEmpty)
             } label: {
                 Text("Position")
-                Text("Drag the icon to move it around a field; it stays there in that app. Double-click it to put it back.")
+                Text("Drag the icon to move it around a field; it stays there in that app. Double-click it to put it back.").foregroundStyle(.secondary)
             }
             ForEach(prefs.pasteIconHiddenApps, id: \.bundleID) { app in
                 hiddenRow(app, "Paste icon hidden in \(app.name)") {
@@ -225,7 +221,7 @@ struct HistorySettingsView: View {
                     }
                 } label: {
                     Text("Forget items after")
-                    Text("Counted from the last time you copied an item. Saved items never expire.")
+                    Text("Counted from the last time you copied an item. Saved items never expire.").foregroundStyle(.secondary)
                 }
                 LabeledContent {
                     Button("Clear History…", role: .destructive) { confirmClear = true }
@@ -288,7 +284,7 @@ struct HistorySettingsView: View {
                 Hint("Passwords and anything an app marks as private are always skipped, whichever app they come from.")
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .onChange(of: prefs.maxItems) { env.runMaintenance() }
         .onChange(of: prefs.maxAgeMinutes) { env.runMaintenance() }
         .confirmationDialog("Clear clipboard history?", isPresented: $confirmClear) {
@@ -346,19 +342,19 @@ struct AppearanceSettingsView: View {
                         .disabled(prefs.panelPositions.isEmpty)
                 } label: {
                     Text("Position")
-                    Text("Drag the panel by its top bar to move it; drag an edge to resize.")
+                    Text("Drag the panel by its top bar to move it; drag an edge to resize.").foregroundStyle(.secondary)
                 }
                 LabeledContent {
                     Button("Try It") { env.showQuickPanel() }
                 } label: {
                     Text("Preview")
-                    Text("With Reduce Motion it fades instead; with Reduce Transparency the glass turns solid.")
+                    Text("With Reduce Motion it fades instead.").foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Quick panel")
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .onChange(of: prefs.appearance) { env.applyAppearance() }
     }
 }
@@ -373,13 +369,13 @@ private struct OriginTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 ZStack(alignment: alignment) {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    Rectangle()
                         .fill(Color.primary.opacity(0.05))
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.separator),
+                    Rectangle()
+                        .strokeBorder(selected ? AnyShapeStyle(Look.mark) : AnyShapeStyle(.separator),
                                       lineWidth: selected ? 2 : 1)
-                    RoundedRectangle(cornerRadius: origin == .center ? 3 : 4, style: .continuous)
-                        .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary.opacity(0.6)))
+                    Rectangle()
+                        .fill(selected ? AnyShapeStyle(Look.mark) : AnyShapeStyle(.secondary.opacity(0.6)))
                         .frame(width: panelSize.width, height: panelSize.height)
                         .padding(5)
                 }
@@ -449,7 +445,7 @@ struct ShortcutsSettingsView: View {
             Section {
                 Toggle(isOn: $prefs.contextMenuEnabled) {
                     Text("\(prefs.contextMenuModifier.symbol)-right-click opens Clipboard2's menu")
-                    Text("Recent items, snippets, secrets and text actions, plus Cut, Copy and Paste — in any app. Plain right-clicks are untouched.")
+                    Text("Recent items, snippets, secrets and text actions, plus Cut, Copy and Paste — in any app. Plain right-clicks are untouched.").foregroundStyle(.secondary)
                 }
                 Picker("Modifier key", selection: $prefs.contextMenuModifier) {
                     ForEach(ContextMenuModifier.allCases) { Text($0.title).tag($0) }
@@ -462,7 +458,7 @@ struct ShortcutsSettingsView: View {
 
             QuickSlotsSection()
         }
-        .formStyle(.grouped)
+        .paperForm()
     }
 
     private func shortcut(_ name: KeyboardShortcuts.Name, _ title: String, _ detail: String) -> some View {
@@ -470,7 +466,7 @@ struct ShortcutsSettingsView: View {
             KeyboardShortcuts.Recorder(for: name)
         } label: {
             Text(title)
-            Text(detail)
+            Text(detail).foregroundStyle(.secondary)
         }
     }
 }
@@ -486,7 +482,7 @@ struct QuickSlotsSection: View {
                 LabeledContent {
                     HStack(spacing: 8) {
                         Text(env.slots.title(for: n) ?? "Empty — pastes row \(n)")
-                            .foregroundStyle(env.slots.target(for: n) == nil ? .tertiary : .primary)
+                            .foregroundStyle(env.slots.target(for: n) == nil ? Look.faint : Look.ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)

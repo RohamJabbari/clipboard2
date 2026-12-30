@@ -24,6 +24,7 @@ struct SnippetsSettingsView: View {
                     }
                 }
                 .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
                 Divider()
                 HStack(spacing: 0) {
                     Button {
@@ -45,7 +46,7 @@ struct SnippetsSettingsView: View {
                     .accessibilityLabel("Delete snippet")
                     Spacer()
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 .padding(6)
             }
             .frame(width: 200)
@@ -56,11 +57,8 @@ struct SnippetsSettingsView: View {
                 SnippetEditor(snippet: snippet)
                     .id(snippet.id)
             } else {
-                ContentUnavailableView {
-                    Label("No Snippet Selected", systemImage: "text.badge.star")
-                } description: {
-                    Text("Snippets show up in the quick panel when you search or pick the Snippets filter.")
-                } actions: {
+                Nothing(title: "No Snippet Selected",
+                        text: "Snippets show up in the quick panel when you search or pick the Snippets filter.") {
                     Button("New Snippet") { selection = env.snippets.create().id }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,7 +100,7 @@ private struct SnippetEditor: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .onChange(of: snippet.name) { env.snippets.didEdit(snippet) }
         .onChange(of: snippet.keyword) { env.snippets.didEdit(snippet) }
         .onChange(of: snippet.body) { env.snippets.didEdit(snippet) }
@@ -118,7 +116,7 @@ struct ActionsSettingsView: View {
             AISettingsSections()
             TransformRulesSection()
         }
-        .formStyle(.grouped)
+        .paperForm()
     }
 }
 
@@ -227,10 +225,10 @@ struct AISettingsSections: View {
                         switch testState {
                         case .idle: EmptyView()
                         case .running: ProgressView().controlSize(.small)
-                        case .ok: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        case .ok: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Look.done)
                         case .failed(let message):
                             Label(message, systemImage: "xmark.octagon.fill")
-                                .foregroundStyle(.red)
+                                .foregroundStyle(Look.danger)
                                 .lineLimit(3)
                         }
                     }
@@ -255,7 +253,7 @@ struct AISettingsSections: View {
                         HStack {
                             TextField("Name", text: $prompt.name, prompt: Text("Prompt name"))
                                 .labelsHidden()
-                                .font(.headline)
+                                .font(.sign(18))
                             Button {
                                 let id = prompt.id   // see appTransforms: never read the binding mid-mutation
                                 prefs.customPrompts.removeAll { $0.id == id }
@@ -332,14 +330,14 @@ struct AISettingsSections: View {
                             .disabled(keyInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     if replacingKey {
-                        Button("Cancel") { replacingKey = false }
+                        Button("Cancel", role: .cancel) { replacingKey = false }
                     }
                 }
             }
             if let detectError {
                 LabeledContent("Provider") {
                     HStack {
-                        Text(detectError).foregroundStyle(.orange).lineLimit(2)
+                        Text(detectError).foregroundStyle(Look.careful).lineLimit(2)
                         Menu("Choose…") {
                             ForEach(AIProviderKind.apiProviders) { option in
                                 Button(option.title) { save(keyInput, as: option) }
@@ -518,7 +516,7 @@ struct SubscriptionAccountRow: View {
         if let error = account.openError {
             Text("Couldn't open the browser (\(error)). Copy the link and paste it into your browser's address bar.")
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(Look.careful)
         } else {
             Text("No browser window? Copy the link and paste it into your browser's address bar.")
                 .font(.caption)
@@ -546,10 +544,10 @@ struct SubscriptionAccountRow: View {
                 Text("Waiting for browser…").foregroundStyle(.secondary)
             }
         case .signedIn(let name):
-            Label(name ?? "Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            Label(name ?? "Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(Look.done)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Look.careful)
                 .lineLimit(2)
         }
     }
@@ -562,9 +560,9 @@ struct SubscriptionAccountRow: View {
                 .help("Installs \(account.cli.toolName) (no admin rights needed), then signs you in")
         case .signedOut, .failed:
             Button("Sign in with \(account.cli.serviceName)") { account.signIn() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
         case .signingIn:
-            Button("Cancel") { account.cancelSignIn(); Task { await account.refresh() } }
+            Button("Cancel", role: .cancel) { account.cancelSignIn(); Task { await account.refresh() } }
         case .signedIn:
             Button("Sign Out") { Task { await account.signOut() } }
         case .checking, .installing:
@@ -602,7 +600,6 @@ struct SecretsSettingsView: View {
                 }
                 ForEach(env.secrets.secrets) { ref in
                     HStack {
-                        Image(systemName: "key.fill").foregroundStyle(.tint).accessibilityHidden(true)
                         TextField("Name", text: Binding(
                             get: { ref.name },
                             set: { env.secrets.rename(ref, to: $0) }
@@ -623,7 +620,7 @@ struct SecretsSettingsView: View {
                         } label: {
                             Image(systemName: revealed[ref.id] == nil ? "eye" : "eye.slash")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.word)
                         .help(revealed[ref.id] == nil ? "Show value (Touch ID)" : "Hide value")
                         .accessibilityLabel(revealed[ref.id] == nil ? "Show \(ref.name)" : "Hide \(ref.name)")
                         if let slot = env.slots.slot(for: .secret(ref.id)) {
@@ -638,7 +635,7 @@ struct SecretsSettingsView: View {
                         } label: {
                             Image(systemName: "trash")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.word)
                         .accessibilityLabel("Delete \(ref.name)")
                     }
                 }
@@ -683,26 +680,28 @@ struct SecretsSettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .onDisappear { revealed = [:] }
         .sheet(item: $editing) { ref in
             VStack(alignment: .leading, spacing: 14) {
-                Text("New value for “\(ref.name)”").font(.headline)
+                Text("New value for “\(ref.name)”").font(.sign(18))
                 SecureField("Value", text: $editValue)
                 HStack {
                     Spacer()
-                    Button("Cancel") { editing = nil }
+                    Button("Cancel", role: .cancel) { editing = nil }
                         .keyboardShortcut(.cancelAction)
                     Button("Save") {
                         env.secrets.setValue(editValue, for: ref)
                         editing = nil
                     }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(editValue.isEmpty)
                 }
             }
             .padding(20)
             .frame(width: 360)
+            .paper()
         }
         .confirmationDialog("Delete “\(confirmDelete?.name ?? "")”?", isPresented: Binding(
             get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }

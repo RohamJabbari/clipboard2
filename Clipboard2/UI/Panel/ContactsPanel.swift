@@ -122,17 +122,13 @@ final class AddContactState {
 
 // MARK: - Views
 
-/// The Contacts chip. Selected it grows into a pill with **Inbox · People**, like a group's.
+/// The Contacts chip. Selected it grows **Inbox · People**, like a group.
 struct ContactsChip: View {
     let selected: Bool
     @Binding var showsPeople: Bool
     let onSelect: () -> Void
     var pendingRequests = 0
-    @Namespace private var segmentSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-    private let tint = Color.blue
 
     var body: some View {
         HStack(spacing: 0) {
@@ -144,11 +140,10 @@ struct ContactsChip: View {
                                               removal: .opacity.animation(ChipMotion.labelsOut)))
             }
         }
-        .font(.callout.weight(.medium))
+        .font(.sign(15, bold: false))
         .lineLimit(1)
         .fixedSize()
-        .background { shape.fill(tint.opacity(selected ? 0.16 : 0.13)) }
-        .clipShape(shape)
+        .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Contacts")
     }
@@ -159,22 +154,14 @@ struct ContactsChip: View {
             onSelect()
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "person.crop.circle").imageScale(.small)
-                Text("Contacts")
+                Text("Contacts").marked(selected)
                 if pendingRequests > 0 && !selected {
                     Text("\(pendingRequests)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .background(Capsule().fill(Color.red))
+                        .foregroundStyle(Look.danger)
                         .accessibilityLabel("\(pendingRequests) contact requests")
                 }
             }
-            .padding(.leading, 10)
-            .padding(.trailing, selected ? 4 : 10)
-            .padding(.vertical, 4)
-            .foregroundStyle(tint)
-            .contentShape(Rectangle())
+            .chipWord(selected: selected, opens: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Contacts filter")
@@ -183,39 +170,12 @@ struct ContactsChip: View {
 
     private var segments: some View {
         HStack(spacing: 0) {
-            Rectangle()
-                .fill(tint.opacity(0.3))
-                .frame(width: 1, height: 13)
-                .padding(.trailing, 3)
-                .accessibilityHidden(true)
-            segment("Inbox", people: false)
-            segment(pendingRequests > 0 ? "People · \(pendingRequests)" : "People", people: true)
+            ChipSegment(title: "Inbox", active: !showsPeople) { showsPeople = false }
+            ChipSegment(title: pendingRequests > 0 ? "People · \(pendingRequests)" : "People", active: showsPeople) {
+                showsPeople = true
+            }
         }
-        .padding(.vertical, 2)
-        .padding(.trailing, 2)
-    }
-
-    private func segment(_ label: String, people isPeople: Bool) -> some View {
-        let active = showsPeople == isPeople
-        return Button {
-            showsPeople = isPeople
-        } label: {
-            Text(label)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .foregroundStyle(active ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
-                .background {
-                    if active {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(tint)
-                            .matchedGeometryEffect(id: "highlight", in: segmentSpace)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isPeople ? "People" : "Inbox")
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .padding(.trailing, 8)
     }
 }
 
@@ -227,28 +187,23 @@ struct PeopleListView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(model.people.isEmpty && !model.query.isEmpty ? "No matches" : "People")
-                    .font(.caption.weight(.semibold))
+                    .font(.sign(13.5, bold: false))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     model.beginAddContact()
                 } label: {
-                    Label("Add Contact", systemImage: "person.crop.circle.badge.plus")
-                        .font(.callout)
+                    Text("Add Contact")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 .help("Add someone by username or with a contact code (⌘N)")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             Hairline()
             if model.people.isEmpty && model.query.isEmpty {
-                ContentUnavailableView {
-                    Label("No Contacts Yet", systemImage: "person.crop.circle")
-                } description: {
-                    Text("Add someone by their username or a contact code to send them items.")
-                }
-                .pinnedEmptyState()
+                Nothing(title: "No Contacts Yet", text: "Add someone by their username or a contact code to send them items.")
+                    .pinnedEmptyState()
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -264,7 +219,7 @@ struct PeopleListView: View {
                         .padding(.vertical, 6)
                     }
                     .onChange(of: model.peopleSelectionID) { _, id in
-                        if let id { proxy.scrollTo(id) }
+                        if let id { proxy.glide(to: id) }
                     }
                 }
             }
@@ -299,41 +254,27 @@ private struct PeopleRowView: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: symbol)
-                .font(.system(size: 17))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.blue))
-                .frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name)
                     .lineLimit(1)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 if let subtitle {
                     Text(subtitle)
                         .font(.caption)
                         .lineLimit(1)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                 }
             }
             Spacer(minLength: 4)
             buttons
+                .buttonStyle(isSelected ? .word(Look.signInk) : .word)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var symbol: String {
-        switch row {
-        case .incoming: "person.crop.circle.badge.plus"
-        case .outgoing: "clock"
-        case .contact: "person.crop.circle.fill"
-        }
     }
 
     private var subtitle: String? {
@@ -353,9 +294,9 @@ private struct PeopleRowView: View {
                 .controlSize(.small)
             Button("Accept") { model.accept(request) }
                 .controlSize(.small)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
         case .outgoing(let request):
-            Button("Cancel") { model.dismiss(request) }
+            Button("Cancel", role: .cancel) { model.dismiss(request) }
                 .controlSize(.small)
         case .contact(let contact):
             Button("Send…") { model.beginSendItems(to: contact) }
@@ -366,8 +307,8 @@ private struct PeopleRowView: View {
             } label: {
                 Image(systemName: "person.crop.circle.badge.minus")
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .buttonStyle(.plain)
+            .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.secondary))
             .help("Remove \(contact.name)… (asks first)")
             .accessibilityLabel("Remove \(contact.name)")
         }
@@ -382,7 +323,7 @@ struct PersonPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(row.name, systemImage: "person.crop.circle.fill")
-                .font(.title2.weight(.semibold))
+                .font(.sign(24))
                 .foregroundStyle(.primary)
             switch row {
             case .incoming(let request):
@@ -392,7 +333,7 @@ struct PersonPreview: View {
                 HStack {
                     Button("Decline") { model.dismiss(request) }
                     Button("Accept") { model.accept(request) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.sign)
                         .help("Return")
                 }
             case .outgoing(let request):
@@ -407,7 +348,7 @@ struct PersonPreview: View {
                 }
                 HStack {
                     Button("Send…") { model.beginSendItems(to: contact) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.sign)
                         .help("Return")
                     Button("Show Inbox") { model.showInbox() }
                 }
@@ -417,13 +358,11 @@ struct PersonPreview: View {
                         Text("Remove \(contact.name)? Everything you've sent each other is deleted, for both of you.")
                             .fixedSize(horizontal: false, vertical: true)
                         HStack {
-                            Button("Cancel") { model.cancelRemove() }
+                            Button("Cancel", role: .cancel) { model.cancelRemove() }
                                 .keyboardShortcut(.cancelAction)
                             Button("Remove Contact", role: .destructive) { model.remove(contact) }
                         }
                     }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.red.opacity(0.08)))
                 } else {
                     Button("Remove Contact…", role: .destructive) { model.askToRemove(contact) }
                         .help("⌫")
@@ -446,7 +385,7 @@ struct ContactPickerView: View {
         let shown = form.shown
         VStack(alignment: .leading, spacing: 10) {
             Label(form.count == 1 ? "Send to Contact" : "Send \(form.count) Items to Contact", systemImage: "paperplane")
-                .font(.headline)
+                .font(.sign(18))
             TextField("Search contacts", text: $form.query)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
@@ -469,7 +408,7 @@ struct ContactPickerView: View {
                         }
                     }
                     .onChange(of: form.selection) { _, index in
-                        if shown.indices.contains(index) { proxy.scrollTo(shown[index].id) }
+                        if shown.indices.contains(index) { proxy.glide(to: shown[index].id) }
                     }
                 }
             }
@@ -479,6 +418,7 @@ struct ContactPickerView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(form.checked.isEmpty ? "Send" : "Send to \(form.checked.count)") { model.submitContactPicker(adding: false) }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.recipients(adding: false).isEmpty)
             }
@@ -494,28 +434,23 @@ struct ContactPickerView: View {
                 form.toggle(contact)
             } label: {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? AnyShapeStyle(.white) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(Look.faint))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(checked ? "Untick \(contact.name)" : "Tick \(contact.name)")
-            Image(systemName: "person.crop.circle.fill")
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.blue))
             Text(contact.name)
                 .lineLimit(1)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
             Spacer(minLength: 4)
             if let date = model.lastExchange[contact.id] {
                 Text(date.shortRelative)
                     .font(.caption)
-                    .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(selected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: selected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(checked ? [.isButton, .isSelected] : .isButton)
@@ -531,7 +466,7 @@ struct AddContactView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Add Contact", systemImage: "person.crop.circle.badge.plus")
-                .font(.headline)
+                .font(.sign(18))
             if let preview = form.preview {
                 Text("Add \(preview.name) as a contact? You'll be able to send each other items.")
                     .fixedSize(horizontal: false, vertical: true)
@@ -547,23 +482,24 @@ struct AddContactView: View {
             }
             if let error = form.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 if form.busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { model.resetMode() }
+                Button("Cancel", role: .cancel) { model.resetMode() }
                 Button(form.preview != nil ? "Add Contact"
                        : AddContactState.isCode(form.text) ? "Continue" : "Send Request") { model.submitAddContact() }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.busy || (form.preview == nil && form.text.trimmingCharacters(in: .whitespaces).isEmpty))
             }
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Or give them a code").font(.callout.weight(.medium))
+                    Text("Or give them a code").font(.sign(15, bold: false))
                     Text("Whoever enters it becomes your contact. It works once, for 7 days.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

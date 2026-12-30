@@ -78,9 +78,6 @@ private struct ActionToastView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(text)
                     .font(.body.weight(.medium))
@@ -94,14 +91,12 @@ private struct ActionToastView: View {
             }
             ForEach(actions.indices, id: \.self) { index in
                 Button(actions[index].title, action: actions[index].run)
-                    .buttonStyle(.borderless)
-                    .fontWeight(actions[index].isPrimary ? .semibold : .regular)
+                    .buttonStyle(.word(actions[index].isPrimary ? Look.accent : Look.rest))
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, detail == nil ? 10 : 8)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+        .bubble()
         .fixedSize()
     }
 }

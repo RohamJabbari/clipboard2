@@ -26,15 +26,12 @@ struct KeepOpenButton: View {
         Button {
             isPinned.toggle()
         } label: {
-            Label(isPinned ? "Kept Open" : "Keep Open", systemImage: isPinned ? "pin.fill" : "pin")
-                .labelStyle(.titleAndIcon)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(isPinned ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Capsule(style: .continuous)
-                    .fill(isPinned ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)))
-                .contentShape(Capsule(style: .continuous))
+            Text(isPinned ? "Kept Open" : "Keep Open")
+                .font(.sign(14, bold: false))
+                .foregroundStyle(isPinned ? Look.accent : Look.soft)
+                .underline(isPinned)
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize()

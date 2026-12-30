@@ -30,14 +30,7 @@ struct DetailLabelRow: View {
                 Text("Label").foregroundStyle(.secondary)
                 if let label, !label.isEmpty {
                     Button { model.beginLabel(entry) } label: {
-                        Label(label, systemImage: "tag.fill")
-                            .labelStyle(.titleAndIcon)
-                            .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .foregroundStyle(.tint)
-                            .background(Color.accentColor.opacity(0.12), in: Capsule())
-                            .contentShape(Capsule())
+                        chip(label)
                     }
                     .buttonStyle(.plain)
                     .help("Edit label (⌘L)")
@@ -57,14 +50,10 @@ struct DetailLabelRow: View {
     }
 
     private func chip(_ label: String) -> some View {
-        Label(label, systemImage: "tag.fill")
-            .labelStyle(.titleAndIcon)
+        Text(label)
             .lineLimit(1)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
             .foregroundStyle(.tint)
-            .background(Color.accentColor.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
     }
 }
 
@@ -115,15 +104,11 @@ struct FolderChip: View {
     var body: some View {
         if let path {
             Button(action: action) {
-                Label(path, systemImage: "folder.fill")
-                    .labelStyle(.titleAndIcon)
+                Text(path)
                     .lineLimit(1)
                     .truncationMode(.head)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .foregroundStyle(.blue)
-                    .background(Color.blue.opacity(0.12), in: Capsule())
-                    .contentShape(Capsule())
+                    .foregroundStyle(.tint)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Move to another folder (⌘⇧M)")
@@ -144,7 +129,7 @@ struct FolderPickerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Move to Folder", systemImage: "folder")
-                .font(.headline)
+                .font(.sign(18))
             Text(form.count == 1 ? "Choose where it goes in Saved." : "Choose where the \(form.count) items go in Saved.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -154,7 +139,7 @@ struct FolderPickerView: View {
                         ForEach(Array(form.rows.enumerated()), id: \.element.id) { index, row in
                             if let section = row.section {
                                 Text(section)
-                                    .font(.caption.weight(.semibold))
+                                    .font(.sign(13.5, bold: false))
                                     .foregroundStyle(.secondary)
                                     .padding(.top, index == 0 ? 0 : 8)
                                     .padding(.horizontal, 8)
@@ -169,7 +154,7 @@ struct FolderPickerView: View {
                     }
                 }
                 .onChange(of: form.selection) { _, index in
-                    if form.rows.indices.contains(index) { proxy.scrollTo(form.rows[index].id) }
+                    if form.rows.indices.contains(index) { proxy.glide(to: form.rows[index].id) }
                 }
             }
         }
@@ -178,33 +163,20 @@ struct FolderPickerView: View {
 
     private func rowView(_ row: FolderPickerState.Row, selected: Bool) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol(row))
-                .frame(width: 18)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.blue))
             Text(row.title)
                 .lineLimit(1)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
             Spacer()
         }
         .padding(.leading, 8 + CGFloat(row.level) * 16)
         .padding(.trailing, 8)
         .padding(.vertical, 5)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: selected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func symbol(_ row: FolderPickerState.Row) -> String {
-        switch row.kind {
-        case .topLevel: "bookmark"
-        case .folder: "folder"
-        case .newFolder: "folder.badge.plus"
-        }
-    }
 }
 
 /// Add Items: search and tick recent history; Return saves the ticked ones here.
@@ -218,10 +190,10 @@ struct AddItemsView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let contact = form.contact {
                 Label("Send to \(contact.name)", systemImage: "paperplane")
-                    .font(.headline)
+                    .font(.sign(18))
             } else {
                 Label(form.folder.map { "Add to “\($0.name)”" } ?? "Add to Saved", systemImage: "plus.circle")
-                    .font(.headline)
+                    .font(.sign(18))
             }
             TextField("Search history", text: $form.query)
                 .textFieldStyle(.roundedBorder)
@@ -247,7 +219,7 @@ struct AddItemsView: View {
                         }
                     }
                     .onChange(of: form.selection) { _, index in
-                        if shown.indices.contains(index) { proxy.scrollTo(shown[index].id) }
+                        if shown.indices.contains(index) { proxy.glide(to: shown[index].id) }
                     }
                 }
             }
@@ -258,6 +230,7 @@ struct AddItemsView: View {
                 Spacer()
                 let verb = form.contact == nil ? "Add" : "Send"
                 Button(form.checked.isEmpty ? verb : "\(verb) \(form.checked.count)", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.checked.isEmpty)
             }
@@ -270,22 +243,19 @@ struct AddItemsView: View {
         let checked = form.checked.contains(item.id)
         return HStack(spacing: 8) {
             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : checked ? AnyShapeStyle(.tint) : AnyShapeStyle(Look.faint))
             ClipIconView(item: item, size: 18)
             Text(item.displayTitle)
                 .lineLimit(1)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
             Spacer(minLength: 4)
             Text(item.lastCopiedAt.shortRelative)
                 .font(.caption)
-                .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: selected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(checked ? [.isButton, .isSelected] : .isButton)

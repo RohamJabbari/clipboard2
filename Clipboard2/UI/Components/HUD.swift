@@ -79,11 +79,11 @@ private struct HUDView: View {
     let symbol: String
 
     var body: some View {
-        Label(text, systemImage: symbol)
-            .font(.title3.weight(.medium))
+        Text(text)
+            .font(.sign(20))
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
-            .background(.regularMaterial, in: Capsule())
+            .bubble()
             .fixedSize()
     }
 }
@@ -93,10 +93,6 @@ private struct ProgressHUDView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: progress.symbol)
-                .font(.title2)
-                .foregroundStyle(.tint)
-                .symbolEffect(.pulse, options: .repeating)
             VStack(alignment: .leading, spacing: 6) {
                 Text(progress.title)
                     .font(.body.weight(.medium))
@@ -118,7 +114,7 @@ private struct ProgressHUDView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .frame(width: 340)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .bubble()
         .accessibilityElement(children: .combine)
     }
 }

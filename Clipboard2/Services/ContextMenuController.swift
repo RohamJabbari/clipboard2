@@ -228,7 +228,7 @@ final class ContextMenuController: NSObject {
             if clip.label == nil, case .sensitive(let kind) = content, kind.isConfident {
                 title = SensitiveText.masked(clip.text, kind: kind)
             }
-            let symbol = clip.isPinned ? "tag" : clip.kind.isTextual ? ContentBadge.symbol(for: content) : clip.kind.symbol
+            let symbol = clip.isPinned ? "tag" : clip.kind.isTextual ? content.symbol : clip.kind.symbol
             let menuItem = item(String(title.prefix(60)), symbol: symbol) { [weak self] in
                 self?.inTarget { controller in controller.env.paste.paste(clip, into: controller.target) }
             }

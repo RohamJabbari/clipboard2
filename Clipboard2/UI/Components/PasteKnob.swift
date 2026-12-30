@@ -345,10 +345,10 @@ private struct PasteKnobGlyph: View {
     var body: some View {
         Image(systemName: "list.clipboard")
             .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(Look.mark)
             .frame(width: 20, height: 20)
-            .background(.regularMaterial, in: Circle())
-            .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
+            .background(Look.page, in: Circle())
+            .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.5))
             .frame(width: PasteKnobPlacement.size, height: PasteKnobPlacement.size)
             .accessibilityHidden(true)
     }

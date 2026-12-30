@@ -64,7 +64,7 @@ nonisolated struct PanelSpring: Equatable, Sendable {
 /// Everything is in screen points (bottom-left origin) except `pill`, which is in the panel's own
 /// coordinates.
 nonisolated struct PanelGeometry: Equatable, Sendable {
-    static let cornerRadius: CGFloat = 22
+    static let cornerRadius: CGFloat = 12
     /// Room around the panel for the drawn shadow (the window itself has none: a window-server
     /// shadow can't follow a shape that changes every frame).
     static let shadowMargin: CGFloat = 44

@@ -13,7 +13,7 @@ struct NotificationsSection: View {
             if hub.permission == .denied {
                 HStack {
                     Label("Notifications are off in System Settings", systemImage: "bell.slash")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.careful)
                     Spacer()
                     Button("Open System Settings…") { NotificationHub.openSystemSettings() }
                 }

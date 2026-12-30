@@ -33,6 +33,9 @@ final class DeviceRequestWindowController: NSObject, NSWindowDelegate {
             let window = NSWindow(contentViewController: hosting)
             window.title = "Clipboard2 Sync"
             window.styleMask = [.titled, .closable]
+            // Paper up to the edge, like the other windows.
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = Look.paper
             window.isReleasedWhenClosed = false
             window.level = .floating
             window.delegate = self
@@ -67,6 +70,8 @@ private struct DeviceRequestWindowContent: View {
         }
         .padding(20)
         .frame(width: 460, alignment: .leading)
+        .look()
+        .wholePoints()
         .onChange(of: sync.deviceRequests.isEmpty) { _, none in
             if none { close() }
         }

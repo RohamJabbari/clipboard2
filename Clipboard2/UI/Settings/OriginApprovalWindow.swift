@@ -55,6 +55,7 @@ final class OriginApprovalWindowController: NSObject, NSWindowDelegate {
         window.title = "Sign-in Request"
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
+        window.backgroundColor = Look.paper
         window.isReleasedWhenClosed = false
         window.level = .floating
         window.delegate = self
@@ -91,6 +92,8 @@ private struct OriginApprovalWindowContent: View {
         if let prompt = approvals.prompt {
             OriginApprovalView(approvals: approvals, prompt: prompt)
                 .frame(width: 400)
+                .look()
+                .wholePoints()
         }
     }
 }

@@ -68,14 +68,14 @@ private struct StyleBar: View {
                         .frame(width: 26, height: 22)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 .help("\(style.title) (\(style.shortcut))")
                 .accessibilityLabel(style.title)
             }
             Spacer()
             Text("Edits are saved to this item")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Look.faint)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)

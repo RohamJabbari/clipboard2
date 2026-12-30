@@ -23,7 +23,7 @@ struct UpdateStatusRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 notesLink
             case .available(let version, let infoOnly):
                 Button { updates.installNow() } label: {
@@ -32,7 +32,7 @@ struct UpdateStatusRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 if !infoOnly { notesLink }
             case .downloading(let fraction):
                 ProgressView(value: fraction ?? 0).progressViewStyle(.linear).frame(width: 80)
@@ -115,7 +115,7 @@ struct UpdatesSection: View {
             ProgressView().controlSize(.small)
             Text("Checking…").foregroundStyle(.secondary)
         case .upToDate:
-            Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(Look.done)
                 .help(updates.lastCheck.map { "Checked \($0.formatted(.relative(presentation: .named)))" } ?? "")
         case .available(let version, _):
             Text("\(version) available").foregroundStyle(.secondary)
@@ -133,7 +133,7 @@ struct UpdatesSection: View {
             Label("\(version) ready", systemImage: "arrow.down.circle.fill").foregroundStyle(.tint)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Look.careful)
                 .lineLimit(1)
                 .help(message)
         case .idle:
@@ -148,7 +148,7 @@ struct UpdatesSection: View {
         switch updates.phase {
         case .ready:
             Button("Restart to Update") { updates.installNow() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
         case .available(_, let infoOnly):
             Button(infoOnly ? "Learn More" : "Update") { updates.installNow() }
         default:

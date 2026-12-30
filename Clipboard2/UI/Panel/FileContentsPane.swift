@@ -67,10 +67,10 @@ struct FileContentsPane: View {
     @ViewBuilder
     private var buttons: some View {
         if isEditing {
-            Button("Cancel") { model.cancelFileEdit() }
+            Button("Cancel", role: .cancel) { model.cancelFileEdit() }
                 .controlSize(.small)
             Button("Save as New Copy") { model.saveFileEdit() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
                 .controlSize(.small)
                 .help("Keeps the edited text as a new item (⌘S)")
         } else {
@@ -80,7 +80,7 @@ struct FileContentsPane: View {
             }
             if model.hasPendingRename(item, url: url) {
                 Button(model.renamesInPlace(item) ? "Rename" : "Keep Renamed Copy") { model.renameFile() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                     .controlSize(.small)
                     .help("Return")
             }
@@ -161,7 +161,6 @@ struct FileContentsPane: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(14)
     }
 

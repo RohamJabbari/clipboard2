@@ -83,10 +83,10 @@ extension SyncAccount {
 extension SyncIndicator.Tone {
     var color: Color {
         switch self {
-        case .ok: .green
+        case .ok: Look.done
         case .busy: .secondary
-        case .warning: .orange
-        case .problem: .red
+        case .warning: Look.careful
+        case .problem: Look.danger
         }
     }
 }
@@ -126,7 +126,7 @@ struct SyncStatusRow: View {
             Spacer(minLength: 8)
             if indicator.offersSyncNow {
                 Button("Sync Now") { sync.syncNow() }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     .controlSize(.small)
             }
         }
@@ -144,16 +144,13 @@ struct ContactRequestsRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
             Text(requests.count == 1 ? "\(requests[0].name) wants to add you as a contact"
                                      : "\(requests.count) contact requests")
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
             Button("Review…", action: review)
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 .controlSize(.small)
         }
         .font(.callout)

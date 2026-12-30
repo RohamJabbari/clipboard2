@@ -18,8 +18,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
-    MARKETING_VERSION: "1.15.0"
-    CURRENT_PROJECT_VERSION: "45"
+    MARKETING_VERSION: "1.16.0"
+    CURRENT_PROJECT_VERSION: "47"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and
@@ -55,9 +55,15 @@ targets:
         buildPhase: resources
       # Platform-neutral code shared with the iOS app (docs/features/ios.md).
       - path: Core
+      # The look's shapes and type, shared with the iOS app (Clipboard2/UI/Design/Look.swift).
+      - path: iOS/Design/Shapes.swift
+      - path: iOS/Design/Fonts
+        buildPhase: resources
     info:
       path: Clipboard2/Info.plist
       properties:
+        # Barlow, the type of the headings and buttons: at the top of Resources.
+        ATSApplicationFontsPath: .
         CFBundleDisplayName: Clipboard2
         CFBundleName: Clipboard2
         CFBundleShortVersionString: $(MARKETING_VERSION)

@@ -4,20 +4,6 @@ import UniformTypeIdentifiers
 // Buttons. Only the next step has a face, a sign pointing right, one per screen. Every other
 // button is a word in the colour of what it does.
 
-/// The board on Austrian hiking paths: it points to the next step.
-nonisolated struct SignShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let tip = min(rect.height * 0.36, 26)
-        return Path { path in
-            path.addLines([
-                CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX - tip, y: rect.minY), CGPoint(x: rect.maxX, y: rect.midY),
-                CGPoint(x: rect.maxX - tip, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
-            ])
-            path.closeSubpath()
-        }
-    }
-}
-
 /// The one main button of a screen. It moves a little the way it points when pressed.
 struct SignStyle: ButtonStyle {
     var wide = true

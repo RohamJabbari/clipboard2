@@ -156,8 +156,6 @@ private struct SecretEditor: View {
                         .autocorrectionDisabled()
                 }
                 valueField(draft.isLogin ? "Password" : "Secret")
-            }
-            Section {
                 TextField("Websites, e.g. example.com", text: $draft.sites)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -228,9 +226,7 @@ private struct AuthenticatorEditor: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-            }
-            if existing == nil {
-                Section {
+                if existing == nil {
                     TextField("Setup key or otpauth:// link", text: $draft.key, axis: .vertical)
                         .font(.body.monospaced())
                         .textInputAutocapitalization(.characters)
@@ -239,9 +235,13 @@ private struct AuthenticatorEditor: View {
                             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                             if OTPAuthURI.isSecretLink(trimmed) { error = draft.useLink(trimmed) }
                         }
-                } footer: {
+                }
+            } footer: {
+                if existing == nil {
                     Text("The letters and digits the site shows next to its QR code, or a copied otpauth:// link.").paperFooter()
                 }
+            }
+            if existing == nil {
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
                         MenuChoice(name: "Algorithm", selection: $draft.algorithm, values: Array(OTPAlgorithm.allCases), title: \.title)

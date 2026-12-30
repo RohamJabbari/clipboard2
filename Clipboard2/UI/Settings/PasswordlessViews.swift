@@ -46,7 +46,7 @@ struct SessionWindowPicker: View {
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
             if !acknowledgement.isEmpty && !SessionWindow.isAcknowledged(acknowledgement) {
-                Text("Type it exactly as shown.").font(.caption).foregroundStyle(.orange)
+                Text("Type it exactly as shown.").font(.caption).foregroundStyle(Look.careful)
             }
         } else {
             Text("After that, this Mac signs out by itself and removes everything it synced.")
@@ -61,7 +61,7 @@ struct IndefiniteRiskText: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Staying signed in indefinitely", systemImage: "exclamationmark.shield.fill")
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(Look.careful)
             VStack(alignment: .leading, spacing: 4) {
                 Text("• If this Mac is lost or stolen, it keeps full access to your synced data until you sign it out from another device (Settings → Sync → Devices → Sign Out).")
                 Text("• Anyone who can use this Mac while it's unlocked can read your synced items and secrets, approve new devices, and delete your account.")
@@ -135,15 +135,15 @@ struct DeviceLoginWaitingSection: View {
                 .frame(maxWidth: .infinity)
                 HStack {
                     Spacer()
-                    Button("Cancel") { sync.cancelDeviceLogin() }
+                    Button("Cancel", role: .cancel) { sync.cancelDeviceLogin() }
                 }
             default:
-                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.orange)
+                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(Look.careful)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
                     Button("Start Again") { sync.dismissDeviceLogin() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.sign)
                 }
             }
         } header: {
@@ -189,7 +189,7 @@ struct RecoveryWaitingSection: View {
                     Button("Stop Recovery") { sync.cancelRecoveryHere() }
                 }
             } else {
-                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.orange)
+                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(Look.careful)
                 HStack {
                     Spacer()
                     Button("OK") { sync.dismissRecovery() }
@@ -229,7 +229,7 @@ struct SecurityAlertsSection: View {
                 if sync.emailReleased {
                     Label("Another account verified your email address, so it was moved there. Verify or change your email under Account.",
                           systemImage: "envelope.badge.shield.half.filled")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.careful)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
@@ -248,7 +248,7 @@ struct DeviceRequestCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("“\(request.deviceName ?? "Unnamed device")” wants to sign in", systemImage: "laptopcomputer.and.arrow.down")
-                .font(.headline)
+                .font(.sign(18))
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(PasswordlessText.platform(request.platform)) · \(PasswordlessText.location(country: request.country, city: request.city) ?? "Location unknown") · \(Date(syncMillis: request.createdAt).formatted(date: .omitted, time: .shortened))")
                 Text("Asks to stay signed in: \(SessionWindow(milliseconds: request.windowMs).title.lowercased())")
@@ -256,7 +256,7 @@ struct DeviceRequestCard: View {
             .font(.caption).foregroundStyle(.secondary)
             if request.newCountry == true {
                 Label("New location: this account has never signed in from there.", systemImage: "globe.badge.chevron.backward")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(Look.careful)
             }
             Text("Only approve if you are signing in yourself right now. Pick the number shown on that device:")
                 .font(.callout)
@@ -265,14 +265,13 @@ struct DeviceRequestCard: View {
                 NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: request.id, devicePublicKey: request.devicePublicKey)) { pick in
                     run { try await sync.approve(request, picked: pick) }
                 }
-                .buttonStyle(.bordered)
-                .font(.title2.weight(.semibold))
+                .buttonStyle(.word(size: 24))
                 .disabled(busy)
                 Spacer()
                 Button("Not Now") { run { try await sync.deny(request, block: false) } }
                 Button("This Wasn't Me", role: .destructive) { run { try await sync.deny(request, block: true) } }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
         }
         .padding(.vertical, 4)
     }
@@ -295,7 +294,7 @@ private struct AccountRecoveryBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Someone is recovering your account", systemImage: "exclamationmark.octagon.fill")
-                .font(.headline).foregroundStyle(.red)
+                .font(.sign(18)).foregroundStyle(Look.danger)
             Text("On “\(recovery.deviceName ?? "a device")” (\(PasswordlessText.location(country: recovery.country, city: recovery.city) ?? "location unknown")), started \(Date(syncMillis: recovery.createdAt).formatted(date: .abbreviated, time: .shortened)). \(recovery.approvals) of \(recovery.needed) contacts approved. It completes \(Date(syncMillis: recovery.releaseAt).formatted(date: .abbreviated, time: .shortened)) unless you stop it.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
@@ -307,10 +306,8 @@ private struct AccountRecoveryBanner: View {
                         do { try await sync.cancel(recovery) } catch { self.error = error.localizedDescription }
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
         }
         .padding(.vertical, 4)
     }
@@ -324,7 +321,7 @@ private struct RecoveryHelpCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("\(help.name) is recovering their account", systemImage: "person.badge.key.fill").font(.headline)
+            Label("\(help.name) is recovering their account", systemImage: "person.badge.key.fill").font(.sign(18))
             Text("On “\(help.deviceName ?? "a device")”, \(PasswordlessText.location(country: help.country, city: help.city) ?? "location unknown"). Call or meet \(help.name) and ask for the number on their new device. Never approve because of a message alone: that's how account takeovers work.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
@@ -332,13 +329,12 @@ private struct RecoveryHelpCard: View {
                 NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: help.id, devicePublicKey: help.devicePublicKey)) { pick in
                     run { try await sync.approve(help, picked: pick) }
                 }
-                .buttonStyle(.bordered)
-                .font(.title2.weight(.semibold))
+                .buttonStyle(.word(size: 24))
                 .disabled(busy)
                 Spacer()
                 Button("Decline", role: .destructive) { run { try await sync.deny(help) } }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
         }
         .padding(.vertical, 4)
     }
@@ -365,9 +361,9 @@ private struct RecoveryInvitationRow: View {
             HStack {
                 Spacer()
                 Button("Decline") { run { try await sync.decline(invitation) } }
-                Button("Accept") { run { try await sync.accept(invitation) } }.buttonStyle(.borderedProminent)
+                Button("Accept") { run { try await sync.accept(invitation) } }.buttonStyle(.sign)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
         }
     }
 
@@ -395,12 +391,12 @@ struct RecoverySection: View {
             if sync.needsRecoveryWarning {
                 Label("If you lose this Mac, your synced data is gone: it's your only device and recovery isn't set up.",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let setup = sync.recoverySetup, !choosing {
                 LabeledContent("Recovery") {
-                    Text(statusText(setup)).foregroundStyle(setup.status == "active" ? Color.green : Color.orange)
+                    Text(statusText(setup)).foregroundStyle(setup.status == "active" ? Look.done : Look.careful)
                 }
                 ForEach(setup.contacts) { contact in
                     LabeledContent(contact.name) {
@@ -411,7 +407,7 @@ struct RecoverySection: View {
                     Spacer()
                     if confirmRemove {
                         Text("Remove recovery?").font(.caption)
-                        Button("Cancel") { confirmRemove = false }
+                        Button("Cancel", role: .cancel) { confirmRemove = false }
                         Button("Remove", role: .destructive) {
                             confirmRemove = false
                             run { try await sync.removeRecovery() }
@@ -440,7 +436,7 @@ struct RecoverySection: View {
                 }
                 HStack {
                     Spacer()
-                    Button("Cancel") { choosing = false }
+                    Button("Cancel", role: .cancel) { choosing = false }
                     Button("Set Up") {
                         let chosen = candidates.filter { picked.contains($0.id) }
                         run {
@@ -448,7 +444,7 @@ struct RecoverySection: View {
                             choosing = false
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                     .disabled(picked.isEmpty || picked.count > 2 || busy)
                 }
             } else {
@@ -458,7 +454,7 @@ struct RecoverySection: View {
                     Button("Set Up Recovery…") { begin() }
                 }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
         } header: {
             Text("Recovery")
         }
@@ -515,7 +511,7 @@ struct PasswordlessAccountRows: View {
                 TextField("Username", text: $confirmName)
                 HStack {
                     Spacer()
-                    Button("Cancel") { deleting = false }
+                    Button("Cancel", role: .cancel) { deleting = false }
                     Button("Delete Account", role: .destructive) {
                         let name = confirmName
                         Task { if await sync.deletePasswordlessAccount(confirm: name) { deleting = false } }
@@ -529,7 +525,7 @@ struct PasswordlessAccountRows: View {
                 }
             }
         }
-        if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+        if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
     }
 
     private func verify() {
@@ -573,7 +569,7 @@ struct DeviceWindowRow: View {
                 }
                 HStack {
                     Spacer()
-                    Button("Cancel") { editing = false }
+                    Button("Cancel", role: .cancel) { editing = false }
                     Button("Save") {
                         let (window, ack) = (window, acknowledgement)
                         Task {
@@ -585,12 +581,12 @@ struct DeviceWindowRow: View {
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                     .disabled(!window.canStart(acknowledgement: acknowledgement)
                               || !SessionExpiry.canChange(current: device.expiresAt, to: window.expiry(from: .now), isThisDevice: device.isCurrent))
                 }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
         }
     }
 

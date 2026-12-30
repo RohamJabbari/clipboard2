@@ -4,7 +4,6 @@ import KeyboardShortcuts
 struct QuickPanelView: View {
     @Bindable var model: PanelViewModel
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     /// Files from Finder hovering over the list.
     @State private var listDropTargeted = false
@@ -15,19 +14,18 @@ struct QuickPanelView: View {
     @ViewBuilder
     private var listDropHighlight: some View {
         if listDropTargeted {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.08))
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5)
-                Label(model.groupFilter.flatMap(env.sync.groupName(for:)).map { "Add to \($0)" } ?? "Add to History",
-                      systemImage: "plus.circle.fill")
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule(style: .continuous))
+            ZStack(alignment: .bottom) {
+                Look.page.opacity(0.7)
+                Text(model.groupFilter.flatMap(env.sync.groupName(for:)).map { "Add to \($0)" } ?? "Add to History")
+                    .font(.sign(16))
+                    .foregroundStyle(Look.signInk)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 24)
+                    .frame(height: 32)
+                    .background(Look.sign, in: SignShape())
+                    .padding(.bottom, 18)
             }
-            .padding(6)
+            .dropFrame(true)
             .allowsHitTesting(false)
             .transition(.opacity)
             .accessibilityHidden(true)
@@ -67,7 +65,6 @@ struct QuickPanelView: View {
                 Hairline(vertical: true)
                 detailPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.primary.opacity(0.025))
             }
             Hairline()
             HintBar(entry: model.selectedEntry, mode: model.mode, notice: model.notice,
@@ -88,6 +85,7 @@ struct QuickPanelView: View {
                     people: model.showsPeople)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .look()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
         .onAppear { searchFocused = true }
         .onChange(of: model.focusToken) {
@@ -140,44 +138,20 @@ struct QuickPanelView: View {
 
     private var searchBar: some View {
         HStack(spacing: 12) {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 13, weight: .semibold))
-                .rotationEffect(.degrees(90))
-                .foregroundStyle(.tertiary)
-                .frame(width: 14, height: 24)
-                .overlay(WindowDragArea())
-                .help("Drag to move")
-                .accessibilityHidden(true)
-                .padding(.trailing, -4)
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
             TextField(model.filter.searchPrompt, text: $model.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 21, weight: .regular))
+                .font(.sign(23, bold: false))
                 .focused($searchFocused)
                 .accessibilityLabel(model.filter.searchPrompt)
             if model.filter == .copies, let target = model.targetRef {
                 OnlyFromAppToggle(app: target, isOn: $model.onlyThisApp)
             }
             if let target = model.targetRef {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.turn.down.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                    Image(nsImage: AppIconCache.icon(for: target.bundleID))
-                        .resizable()
-                        .frame(width: 15, height: 15)
-                    Text(target.name)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .padding(.leading, 7)
-                .padding(.trailing, 9)
-                .padding(.vertical, 4)
-                .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+                Text("into \(target.name)")
+                    .font(.sign(14, bold: false))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 .help("Pastes into \(target.name)")
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Pastes into \(target.name)")
@@ -197,38 +171,27 @@ struct QuickPanelView: View {
             if model.showsPeople {
                 PeopleListView(model: model)
             } else if model.isAuthLocked {
-                ContentUnavailableView {
-                    Label("Auth Is Locked", systemImage: "lock.fill")
-                } description: {
-                    Text("Unlock with Touch ID or your password to see passwords, secrets and codes. Leaving Auth locks it again.")
-                } actions: {
+                Nothing(title: "Auth Is Locked",
+                        text: "Unlock with Touch ID or your password to see passwords, secrets and codes. Leaving Auth locks it again.") {
                     Button("Unlock") { model.unlockAuth() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.sign)
                         .keyboardShortcut(.defaultAction)
                 }
                 .pinnedEmptyState()
             } else if model.entries.isEmpty && model.isSavedView && model.query.isEmpty {
-                ContentUnavailableView {
-                    Label("Nothing Saved Yet", systemImage: "bookmark")
-                } description: {
-                    Text("Use Save… (⌘S) to keep an item forever.")
-                }
-                .pinnedEmptyState()
+                Nothing(title: "Nothing Saved Yet", text: "Use Save… (⌘S) to keep an item forever.")
+                    .pinnedEmptyState()
             } else if model.filter == .groups && model.groupFilter == nil {
                 NoGroupsView()
                     .pinnedEmptyState()
             } else if model.entries.isEmpty && model.meCards.isEmpty && model.emptyOrigins.isEmpty {
                 let inbox = model.filter == .inbox && model.groupFilter == nil
-                ContentUnavailableView {
-                    Label(model.query.isEmpty ? (inbox ? "Your Inbox Is Empty" : "Nothing Here Yet") : "No Matches",
-                          systemImage: model.query.isEmpty ? (inbox ? "tray.and.arrow.down" : model.filter.symbol) : "magnifyingglass")
-                } description: {
-                    Text(model.query.isEmpty
-                         ? (inbox ? "What your contacts send you shows up here."
-                            : model.isAuthView ? "Secrets and authenticator codes show up here."
-                            : "Items appear as you copy them.")
-                         : "Try fewer letters or another filter.")
-                }
+                Nothing(title: model.query.isEmpty ? (inbox ? "Your Inbox Is Empty" : "Nothing Here Yet") : "No Matches",
+                        text: model.query.isEmpty
+                            ? (inbox ? "What your contacts send you shows up here."
+                               : model.isAuthView ? "Secrets and authenticator codes show up here."
+                               : "Items appear as you copy them.")
+                            : "Try fewer letters or another filter.")
                 .pinnedEmptyState()
             } else {
                 ScrollViewReader { proxy in
@@ -287,12 +250,7 @@ struct QuickPanelView: View {
                         if let first = model.entries.first?.id { proxy.scrollTo(first, anchor: .top) }
                     }
                     .onChange(of: model.selectedID) { _, id in
-                        guard let id else { return }
-                        if reduceMotion {
-                            proxy.scrollTo(id)
-                        } else {
-                            withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) }
-                        }
+                        if let id { proxy.glide(to: id) }
                     }
                 }
             }
@@ -645,8 +603,9 @@ struct QuickPanelView: View {
 
 // MARK: - Filter chips
 
-/// Copies · Saved · Auth · Contacts · Groups. Under Groups, a second row switches between the
-/// groups; the selected group's pill grows its Copies | Saved segments.
+/// Copies · Saved · Auth · Contacts · Groups, as words with the wire's bend over the open one.
+/// Under Groups, a second row switches between the groups; the open group grows its
+/// Copies | Saved words.
 struct FilterChips: View {
     @Binding var selection: PanelFilter
     @Binding var groupSelection: String?
@@ -690,6 +649,7 @@ struct FilterChips: View {
             }
             Spacer(minLength: 0)
         }
+        .markedRow()
         .animation(reduceMotion ? nil : ChipMotion.morph, value: selection)
         .animation(reduceMotion ? nil : ChipMotion.morph, value: contactsShowPeople)
     }
@@ -708,18 +668,14 @@ struct FilterChips: View {
                     }
                     Spacer(minLength: 0)
                 }
+                .markedRow(Look.group)
                 // The morph runs however the selection changes: a click or ⇥.
                 .animation(reduceMotion ? nil : ChipMotion.morph, value: groupSelection)
                 .animation(reduceMotion ? nil : ChipMotion.morph, value: groupShowsSaved)
             }
             // A pill that opens near the trailing edge slides into view as it grows.
             .onChange(of: groupSelection) { _, id in
-                guard let id else { return }
-                if reduceMotion {
-                    proxy.scrollTo(id)
-                } else {
-                    withAnimation(ChipMotion.morph) { proxy.scrollTo(id) }
-                }
+                if let id { proxy.glide(to: id, ChipMotion.morph) }
             }
         }
     }
@@ -733,12 +689,10 @@ enum ChipMotion {
     static let labelsIn = Animation.easeOut(duration: 0.2).delay(0.08)
     /// On the way back they go first, quickly, so the pill closes on its own name.
     static let labelsOut = Animation.easeIn(duration: 0.1)
-    static let tint = Color.purple
 }
 
 /// A sync group in the filter row. Unselected it's a compact chip; selected it grows into one
-/// pill — the group, then **Copies · Saved** — with the active segment filled and its highlight
-/// sliding between them. Also a drop target: drop a row or a file on it to share it.
+/// line — the group, then **Copies · Saved** — with the active one underlined. Also a drop target: drop a row or a file on it to share it.
 struct GroupChip: View {
     let group: SyncGroup
     let selected: Bool
@@ -746,10 +700,7 @@ struct GroupChip: View {
     var dropModel: PanelViewModel?
     let onSelect: () -> Void
     @State private var dropTargeted = false
-    @Namespace private var segmentSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     var body: some View {
         let pill = HStack(spacing: 0) {
@@ -761,15 +712,12 @@ struct GroupChip: View {
                                               removal: .opacity.animation(ChipMotion.labelsOut)))
             }
         }
-        .font(.callout.weight(.medium))
+        .font(.sign(15, bold: false))
         .lineLimit(1)
         .fixedSize()
-        .background { background }
-        // The segments are revealed by the growing pill, never drawn outside it.
-        .clipShape(shape)
-        .overlay {
-            if dropTargeted { shape.strokeBorder(ChipMotion.tint.opacity(0.8), lineWidth: 1.5) }
-        }
+        // The segments are revealed as the word grows, never drawn outside it.
+        .clipped()
+        .dropFrame(dropTargeted, color: Look.group)
         .scaleEffect(dropTargeted && !reduceMotion ? 1.06 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(group.name) group")
@@ -793,15 +741,9 @@ struct GroupChip: View {
             guard !selected else { return }
             onSelect()
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "person.2.fill").imageScale(.small)
-                Text(group.name)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, selected ? 4 : 10)
-            .padding(.vertical, 4)
-            .foregroundStyle(ChipMotion.tint)
-            .contentShape(Rectangle())
+            Text(group.name)
+                .marked(selected)
+                .chipWord(selected: selected, color: Look.group, opens: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(group.name) filter")
@@ -810,59 +752,53 @@ struct GroupChip: View {
 
     private var segments: some View {
         HStack(spacing: 0) {
-            Rectangle()
-                .fill(ChipMotion.tint.opacity(0.3))
-                .frame(width: 1, height: 13)
-                .padding(.trailing, 3)
-                .accessibilityHidden(true)
-            segment("Copies", saved: false)
-            segment("Saved", saved: true)
+            ChipSegment(title: "Copies", active: !showsSaved, color: Look.group) { showsSaved = false }
+                .accessibilityLabel("\(group.name) copies")
+            ChipSegment(title: "Saved", active: showsSaved, color: Look.group) { showsSaved = true }
+                .accessibilityLabel("\(group.name) saved")
         }
-        .padding(.vertical, 2)
-        .padding(.trailing, 2)
-    }
-
-    private func segment(_ title: String, saved: Bool) -> some View {
-        let active = showsSaved == saved
-        return Button {
-            showsSaved = saved
-        } label: {
-            Text(title)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .foregroundStyle(active ? AnyShapeStyle(.white) : AnyShapeStyle(ChipMotion.tint))
-                .background {
-                    if active {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(ChipMotion.tint)
-                            .matchedGeometryEffect(id: "highlight", in: segmentSpace)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(group.name) \(title.lowercased())")
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-    }
-
-    @ViewBuilder
-    private var background: some View {
-        if dropTargeted {
-            shape.fill(ChipMotion.tint.opacity(0.16))
-        } else {
-            shape.fill(ChipMotion.tint.opacity(selected ? 0.16 : 0.13))
-        }
+        .padding(.trailing, 8)
     }
 }
 
-/// One tab in the filter row. Sync groups are tinted, so shared items read as shared everywhere.
+extension View {
+    /// A word of the filter row: ink when it's the open one, with room above it for the mark.
+    func chipWord(selected: Bool, color: Color = Look.ink, opens: Bool = false) -> some View {
+        padding(.leading, 10)
+            .padding(.trailing, selected && opens ? 6 : 10)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+            .foregroundStyle(selected ? color : Look.soft)
+            .contentShape(Rectangle())
+    }
+}
+
+/// One of the two words an open group or Contacts grows ("Copies  Saved").
+struct ChipSegment: View {
+    let title: String
+    let active: Bool
+    var color = Look.ink
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .underline(active)
+                .foregroundStyle(active ? color : Look.soft)
+                .padding(.horizontal, 6)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// One word of the filter row. Put the row in `markedRow` to draw the mark over the open one.
 struct FilterChip: View {
     let title: String
-    var symbol: String?
-    var tint: Color?
     let selected: Bool
-    /// Something droppable is hovering over this chip.
-    var dropHighlighted = false
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -872,46 +808,15 @@ struct FilterChip: View {
                 withAnimation(.snappy(duration: 0.15)) { action() }
             }
         } label: {
-            HStack(spacing: 5) {
-                if let symbol {
-                    Image(systemName: symbol).imageScale(.small)
-                }
-                Text(title)
-            }
-            .font(.callout.weight(selected ? .semibold : .medium))
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .foregroundStyle(foreground)
-            .background { background }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .scaleEffect(dropHighlighted && !reduceMotion ? 1.06 : 1)
+            Text(title)
+                .font(.sign(15, bold: false))
+                .lineLimit(1)
+                .marked(selected)
+                .chipWord(selected: selected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title) filter")
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var foreground: AnyShapeStyle {
-        if dropHighlighted { return AnyShapeStyle(tint ?? .accentColor) }
-        if let tint { return selected ? AnyShapeStyle(.white) : AnyShapeStyle(tint) }
-        return selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
-    }
-
-    @ViewBuilder
-    private var background: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        if dropHighlighted {
-            let color = tint ?? .accentColor
-            shape.fill(color.opacity(0.16))
-                .overlay(shape.strokeBorder(color.opacity(0.8), lineWidth: 1.5))
-        } else if let tint {
-            shape.fill(selected ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.13)))
-        } else if selected {
-            shape.fill(.background)
-                .shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.08)))
-        }
     }
 }
 
@@ -922,7 +827,7 @@ struct SectionHeading: View {
 
     var body: some View {
         Text(title)
-            .font(.caption.weight(.semibold))
+            .font(.sign(13.5, bold: false))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
@@ -989,7 +894,7 @@ struct PanelRow: View {
                     .font(.system(size: 10, weight: .semibold))
                     .rotationEffect(.degrees(disclosure == .expanded ? 90 : 0))
                     .opacity(disclosure == .leaf ? 0 : 1)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                     .frame(width: 10)
                     .padding(.trailing, -4)
                     .accessibilityHidden(true)
@@ -997,52 +902,40 @@ struct PanelRow: View {
             if showsCheckmark {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(Look.faint))
                     .transition(.scale.combined(with: .opacity))
                     .accessibilityHidden(true)
             }
-            ContentBadge(kind: badgeKind, isSelected: isSelected)
             VStack(alignment: .leading, spacing: 2) {
                 Text(SearchHighlight.text(title, query: query, onAccent: isSelected))
                     .font(.system(size: 13.5))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 subtitleLine
             }
             Spacer(minLength: 4)
             if let badge, sharing == nil {
-                Label(badge.text, systemImage: badge.symbol)
-                    .labelStyle(.titleAndIcon)
-                    .font(.caption2)
+                Text(badge.text)
+                    .font(.caption)
                     .lineLimit(1)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                    .background(Capsule().strokeBorder(isSelected ? AnyShapeStyle(.white.opacity(0.6)) : AnyShapeStyle(.quaternary)))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.secondary))
                     .help(badge.help)
                     .accessibilityHidden(true)
             }
             if case .clip(let item) = entry, item.isPinned {
                 Image(systemName: item.label == nil ? "bookmark.fill" : "tag.fill")
                     .font(.caption)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
             }
             if case .folder(let folder) = entry {
                 folderTrailing(folder)
             }
+            if case .clip(let item) = entry { ContentPicture(item: item) }
             if let shortcut, shortcut.isSlot || isSelected || hovering || commandHeld {
-                Text("⌘\(shortcut.number)")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(isSelected ? AnyShapeStyle(.white.opacity(0.6))
-                                          : shortcut.isSlot ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
-                    }
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white)
+                KeyCap("⌘\(shortcut.number)", selected: isSelected)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk)
                                      : shortcut.isSlot ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .help(shortcut.isSlot ? "Quick slot ⌘\(shortcut.number)" : "⌘\(shortcut.number) pastes this row")
                     .accessibilityHidden(true)
@@ -1051,7 +944,8 @@ struct PanelRow: View {
         .padding(.leading, CGFloat(depth) * Self.indentPerLevel)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background { rowBackground }
+        .rowFill(selected: isSelected && !dropHighlighted, hovering: hovering)
+        .dropFrame(dropHighlighted)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
@@ -1059,18 +953,6 @@ struct PanelRow: View {
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityHint(entry.folder == nil ? "Double-click or press Return to paste"
                            : disclosure == .expanded ? "Click or press Return to collapse" : "Click or press Return to expand")
-    }
-
-    @ViewBuilder
-    private var rowBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        if dropHighlighted {
-            shape.fill(Color.accentColor.opacity(0.16))
-                .overlay(shape.strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5))
-        } else {
-            shape.fill(isSelected ? AnyShapeStyle(Color.accentColor)
-                       : hovering ? AnyShapeStyle(Color.primary.opacity(0.05)) : AnyShapeStyle(.clear))
-        }
     }
 
     private var fullAccessibilityLabel: String {
@@ -1085,30 +967,16 @@ struct PanelRow: View {
     @ViewBuilder
     private func folderTrailing(_ folder: ClipFolder) -> some View {
         if let label = folder.label {
-            Label(label, systemImage: "tag.fill")
-                .labelStyle(.titleAndIcon)
-                .font(.caption2)
+            Text(label)
+                .font(.caption)
                 .lineLimit(1)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                .background(Capsule().strokeBorder(isSelected ? AnyShapeStyle(.white.opacity(0.6)) : AnyShapeStyle(.quaternary)))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.secondary))
                 .accessibilityHidden(true)
         }
         Image(systemName: "chevron.right")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.tertiary))
+            .font(.sign(13.5, bold: false))
+            .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(Look.faint))
             .accessibilityHidden(true)
-    }
-
-    private var badgeKind: ContentBadge.Kind {
-        switch entry {
-        case .clip(let item): .clip(item)
-        case .snippet: .snippet
-        case .secret: .secret
-        case .folder: .folder
-        case .authenticator, .authenticatorSuggestion, .emailCode: .authenticator
-        }
     }
 
     /// A confidently recognised credential, hidden in the list until selected and revealed.
@@ -1135,41 +1003,26 @@ struct PanelRow: View {
     private var subtitleLine: some View {
         HStack(spacing: 4) {
             if let folderCaption {
-                Image(systemName: "folder.fill")
-                    .imageScale(.small)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.blue))
                 Text(folderCaption)
                     .fontWeight(.semibold)
                 Text("·")
             }
             if let sharing {
-                Image(systemName: "person.2.fill")
-                    .imageScale(.small)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.purple))
                 Text(sharing.person.map { "\($0) in \(sharing.group)" } ?? sharing.group)
                     .fontWeight(.semibold)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.purple))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(Look.group))
                 Text("·")
             } else if let hiddenKind {
-                Image(systemName: "eye.slash.fill")
-                    .imageScale(.small)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.orange))
                 Text("Hidden \(hiddenKind.inlineName)")
                     .fontWeight(.semibold)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.orange))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(Look.careful))
                 Text("·")
-            }
-            if case .clip(let item) = entry, item.label == nil, let bundleID = item.sourceBundleID {
-                Image(nsImage: AppIconCache.icon(for: bundleID))
-                    .resizable()
-                    .frame(width: 12, height: 12)
-                    .accessibilityHidden(true)
             }
             Text(subtitle)
         }
         .font(.caption)
         .lineLimit(1)
-        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+        .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
     }
 
     private var subtitle: String {
@@ -1346,15 +1199,7 @@ struct HintBar: View {
                 UpdateFooterButton(update: update, action: onUpdate)
             } else if let tip, mode == .browse, selectionCount == nil, !syncIndicator.isVisible {
                 Button(action: onNextTip) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "lightbulb")
-                        Text(tip).lineLimit(1).truncationMode(.tail)
-                        Image(systemName: "chevron.right").imageScale(.small)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.1), in: Capsule())
-                    .contentShape(Capsule())
+                    Text(tip).lineLimit(1).truncationMode(.tail).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
@@ -1379,11 +1224,7 @@ struct HintBar: View {
 
     private func hint(_ key: String, _ label: String) -> some View {
         HStack(spacing: 4) {
-            Text(key)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            KeyCap(key)
             Text(label)
         }
         .fixedSize()
@@ -1400,7 +1241,7 @@ struct UpdateFooterButton: View {
         case .none:
             EmptyView()
         case .available(let version):
-            pill("Update available", systemImage: "arrow.down.circle")
+            word("Update available")
                 .help("Clipboard2 \(version) is out. Click to update; your history stays.")
         case .downloading:
             HStack(spacing: 5) {
@@ -1410,24 +1251,16 @@ struct UpdateFooterButton: View {
             .fixedSize()
             .help("Downloading the new version")
         case .ready(let version):
-            pill("Restart to Update", systemImage: "arrow.clockwise.circle")
+            word("Restart to Update")
                 .help("Clipboard2 \(version) is ready. Relaunches in a second; your history stays.")
         }
     }
 
-    private func pill(_ title: String, systemImage: String) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.titleAndIcon)
-                .fontWeight(.medium)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                .contentShape(Capsule())
-                .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
+    private func word(_ title: String) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.word)
+            .controlSize(.small)
+            .fixedSize()
     }
 }
 
@@ -1438,11 +1271,7 @@ struct IncomingDownloadsBanner: View {
 
     var body: some View {
         if let first = downloads.first {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .symbolEffect(.pulse, options: .repeating)
+            Group {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text("Receiving \(first.name)")
@@ -1457,7 +1286,7 @@ struct IncomingDownloadsBanner: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    .font(.callout.weight(.medium))
+                    .font(.sign(15, bold: false))
                     if let fraction = first.fraction {
                         ProgressView(value: fraction)
                             .animation(.smooth(duration: 0.2), value: fraction)
@@ -1469,22 +1298,19 @@ struct IncomingDownloadsBanner: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
             .transition(.move(edge: .top).combined(with: .opacity))
             .accessibilityElement(children: .combine)
         }
     }
 }
 
-/// A 1-pt separator that sits quietly on glass.
+/// A 1-pt line on the paper.
 struct Hairline: View {
     var vertical = false
 
     var body: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.08))
+            .fill(Look.line)
             .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
             .accessibilityHidden(true)
     }

@@ -116,12 +116,11 @@ final class QuickPanelController: NSObject, NSWindowDelegate {
     private var lastDropAt: Date?
     private let quickLook = QuickLookPreview()
 
-    // View tree: root → [shadowView (our own layers), morphView → shell (material) → hosting].
+    // View tree: root → [shadowView (our own layers), morphView → shell (paper) → hosting].
     private var root: PanelRootView?
     private var shadowView: NSView?
     private var morphView: NSView?
     private var shell: NSView?
-    private var shellKind: ShellKind?
     private var hosting: NSView?
     private let maskLayer = CALayer()
     private let ambientShadow = CALayer()
@@ -164,8 +163,6 @@ final class QuickPanelController: NSObject, NSWindowDelegate {
             return (from + (to - from) * s, (to - from) * ds)
         }
     }
-
-    private enum ShellKind: Equatable { case glass, vibrancy, solid }
 
     private static let signposter = OSSignposter(logger: Log.panel)
 
@@ -316,7 +313,6 @@ final class QuickPanelController: NSObject, NSWindowDelegate {
             phase = .opening
         case .hidden:
             phase = .opening
-            updateShellIfNeeded()
             let screen = ScreenLocator.screen(forActiveWindowOf: target?.processIdentifier)
             layout(for: openingGeometry(on: screen))
             setInitialState()
@@ -902,65 +898,25 @@ final class QuickPanelController: NSObject, NSWindowDelegate {
         self.shadowView = shadowView
         self.morphView = morphView
         self.hosting = hosting
-        updateShellIfNeeded()
+        makeShell(around: hosting, in: morphView)
         return panel
     }
 
-    /// Liquid Glass on macOS 26, vibrancy before that, and a solid surface with Reduce Transparency.
-    private func updateShellIfNeeded() {
-        guard let morphView, let hosting else { return }
-        let kind: ShellKind
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            kind = .solid
-        } else if #available(macOS 26.0, *) {
-            kind = .glass
-        } else {
-            kind = .vibrancy
-        }
-        guard kind != shellKind else { return }
-        shellKind = kind
-        shell?.removeFromSuperview()
-        hosting.removeFromSuperview()
-
-        let shell: NSView
-        switch kind {
-        case .glass:
-            if #available(macOS 26.0, *) {
-                let glass = NSGlassEffectView()
-                glass.cornerRadius = Self.cornerRadius
-                glass.contentView = hosting
-                shell = glass
-            } else {
-                fallthrough
-            }
-        case .vibrancy:
-            let effect = NSVisualEffectView()
-            effect.material = .popover
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = Self.cornerRadius
-            effect.layer?.cornerCurve = .continuous
-            effect.layer?.masksToBounds = true
-            effect.addSubview(hosting)
-            shell = effect
-        case .solid:
-            let box = NSBox()
-            box.boxType = .custom
-            box.borderWidth = 1
-            box.borderColor = .separatorColor
-            box.fillColor = .windowBackgroundColor
-            box.cornerRadius = Self.cornerRadius
-            box.contentViewMargins = .zero
-            box.wantsLayer = true
-            box.layer?.cornerCurve = .continuous
-            box.contentView = hosting
-            shell = box
-        }
+    /// One sheet of paper with a thin edge, under the resize handles.
+    private func makeShell(around hosting: NSView, in morphView: NSView) {
+        let shell = NSBox()
+        shell.boxType = .custom
+        shell.borderWidth = 1
+        shell.borderColor = .separatorColor
+        shell.fillColor = Look.paper
+        shell.cornerRadius = Self.cornerRadius
+        shell.contentViewMargins = .zero
+        shell.wantsLayer = true
+        shell.layer?.cornerCurve = .continuous
+        shell.contentView = hosting
         shell.frame = morphView.bounds
         shell.autoresizingMask = [.width, .height]
         hosting.frame = shell.bounds
-        // Under the resize handles.
         morphView.addSubview(shell, positioned: .below, relativeTo: nil)
         self.shell = shell
     }
