@@ -1,48 +1,43 @@
 import SwiftUI
 
-/// A short confirmation ("Copied", "Password copied"): the Mac's `ActionToast`, a material
-/// capsule with a tinted symbol and a hairline edge. It slides in above the content, gives a
-/// success haptic, and VoiceOver reads it.
+/// A short confirmation ("Copied", "Password copied"): a dark strip with a few words. It slides in
+/// above the content, gives a haptic, and VoiceOver reads it.
 struct ToastView: View {
     let text: String
-    var symbol = "checkmark.circle.fill"
+    var isWarning = false
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            Image(systemName: symbol)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        Text(text)
+            .font(Theme.Font.word)
+            .foregroundStyle(Theme.page)
+            .lineLimit(3)
+            .padding(.leading, 20)
+            .padding(.trailing, 32)
+            .padding(.vertical, 13)
+            .background(isWarning ? Theme.Tint.danger : Theme.ink, in: SignShape())
     }
 }
 
 private struct ToastModifier: ViewModifier {
     let message: String?
-    let symbol: String
+    let isWarning: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .topLeading) {
                 if let message {
-                    ToastView(text: message, symbol: symbol)
-                        .padding(.bottom, Theme.Space.m)
-                        .padding(.horizontal, Theme.Space.l)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    ToastView(text: message, isWarning: isWarning)
+                        .padding(.top, Theme.Space.s)
+                        .padding(.trailing, Theme.Space.edge)
+                        // It comes in from the edge the way a sign points.
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                         .allowsHitTesting(false)
                         .id(message)
                 }
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.quick, value: message)
-            .sensoryFeedback(.success, trigger: message) { _, new in new != nil }
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.morph, value: message)
+            .sensoryFeedback(isWarning ? .warning : .success, trigger: message) { _, new in new != nil }
             .onChange(of: message) { _, new in
                 if let new { UIAccessibility.post(notification: .announcement, argument: new) }
             }
@@ -50,7 +45,7 @@ private struct ToastModifier: ViewModifier {
 }
 
 extension View {
-    func toast(_ message: String?, symbol: String = "checkmark.circle.fill") -> some View {
-        modifier(ToastModifier(message: message, symbol: symbol))
+    func toast(_ message: String?, isWarning: Bool = false) -> some View {
+        modifier(ToastModifier(message: message, isWarning: isWarning))
     }
 }

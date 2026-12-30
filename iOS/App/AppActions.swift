@@ -42,7 +42,7 @@ nonisolated enum AppAction: Hashable, Identifiable, Sendable {
         case .whatsApp: "Open in WhatsApp"
         case .mail: "Write an email"
         case .track(let parcel): "Track with \(parcel.carrier.name)"
-        case .openLink: "Open Link"
+        case .openLink: "Open link"
         case .savePhotos: "Save to Photos"
         case .saveFiles: "Save to Files"
         }

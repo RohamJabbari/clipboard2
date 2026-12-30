@@ -367,7 +367,7 @@ describe("share links", () => {
 
 describe("share page", () => {
   const CSP =
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
   const expectPageHeaders = (headers: Record<string, unknown>) => {
     expect(headers["content-security-policy"]).toBe(CSP);
@@ -404,6 +404,16 @@ describe("share page", () => {
       expect(res.headers["content-type"]).toBe(type);
       expectPageHeaders(res.headers);
       expect(res.body).toBe(readFileSync(new URL(`../public/${name}`, import.meta.url), "utf8"));
+    }
+  });
+
+  it("serves its fonts itself, for the page only", async () => {
+    for (const weight of [600, 700]) {
+      const res = await app.inject({ method: "GET", url: `/s/fonts/barlow-${weight}.woff2` });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toBe("font/woff2");
+      expectPageHeaders(res.headers);
+      expect(res.rawPayload.subarray(0, 4).toString()).toBe("wOF2");
     }
   });
 

@@ -27,27 +27,26 @@ private struct SMSSetupPage: View {
                         .frame(maxWidth: .infinity)
                 }
                 Text(step.title)
-                    .font(.title2.weight(.bold))
+                    .font(Theme.Font.heading)
                     .accessibilityAddTraits(.isHeader)
                 Text(step.text)
                 if step.picture == .openShortcuts {
                     Button {
                         openURL(Self.shortcutsURL)
                     } label: {
-                        Label("Open Shortcuts", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
+                        Text("Open Shortcuts")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.word)
                 }
                 if let older = step.older, !SMSSetupStep.hasNewEditor {
-                    Label { Text(older) } icon: { Image(systemName: "info.circle") }
+                    Text(older)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.soft)
                         .accessibilityLabel(Text("On this iOS: ") + Text(older))
                 }
                 if step.picture == nil { SMSSetupTest() }
             }
-            .padding(Theme.Space.l)
+            .padding(Theme.Space.edge)
         }
         .scrollDismissesKeyboard(.interactively)
     }
@@ -74,10 +73,8 @@ private struct SMSSetupTest: View {
                 LabeledContent("Site", value: match?.domain ?? "Unknown")
             }
         }
-        .padding(Theme.Space.m)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         Text("Then text yourself something like “Your PIN is 4821”: it should appear in Auth. iPhone also suggests codes above the keyboard; this puts them in Auth, under their site.")
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.soft)
     }
 }

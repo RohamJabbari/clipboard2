@@ -18,17 +18,6 @@ enum CopiesFilter: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String? {
-        switch self {
-        case .all: nil
-        case .text: "text.alignleft"
-        case .links: "link"
-        case .images: "photo"
-        case .files: "doc"
-        case .saved: "bookmark.fill"
-        }
-    }
-
     func includes(_ clip: MobileClip) -> Bool {
         switch self {
         case .all: clip.isInCopies
@@ -76,7 +65,8 @@ struct DaySection: Identifiable {
 }
 
 
-/// Copies: history, newest first, as cards. Tap opens the preview; swipe saves, shares or deletes.
+/// Copies: history, newest first. The newest stands large on top. Tap opens an item; swipe saves,
+/// shares or deletes; pull down syncs.
 struct CopiesView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSignIn: Bool
@@ -99,38 +89,41 @@ struct CopiesView: View {
 
     var body: some View {
         let clips = clips
+        // The one most likely wanted: the last copy.
+        let newest = filter == .all && search.isEmpty ? clips.first?.id : nil
         NavigationStack {
-            TabScreen(title: "Copies", search: $search, prompt: "Search copies", selection: selection,
+            TabScreen(title: "Copies", search: $search, prompt: "Search", selection: selection,
                       selectionActions: {
                           ClipCommand.selectionActions(canSend: model.canSend, selected: selection.count, command: $selectionCommand)
                       }) {
-                ChipBar(values: CopiesFilter.allCases, selection: $filter, title: \.title, symbol: \.symbol)
+                Choices(values: CopiesFilter.allCases, selection: $filter, title: \.title)
             } actions: {
-                PasteButton(supportedContentTypes: IncomingContentLoader.pasteTypes) { providers in
-                    Task { await addPasted(providers) }
-                }
-                .labelStyle(.iconOnly)
-                .buttonBorderShape(.circle)
+                EmptyView()
+            } sign: {
+                PasteSign { providers in Task { await addPasted(providers) } }
             } content: {
                 List {
-                    StatusCards(showSignIn: $showSignIn)
-                    ForEach(DaySection.group(clips)) { section in
-                        Section {
-                            ForEach(section.clips) { clip in
-                                ClipRow(clip: clip, query: search) {
-                                    previewing = PreviewRequest(clips: clips, startId: clip.id)
+                    Group {
+                        StatusNotes(showSignIn: $showSignIn)
+                        ForEach(DaySection.group(clips)) { section in
+                            Section {
+                                ForEach(section.clips) { clip in
+                                    ClipRow(clip: clip, query: search, style: clip.id == newest ? .newest : .copy) {
+                                        previewing = PreviewRequest(clips: clips, startId: clip.id)
+                                    }
                                 }
+                            } header: {
+                                SectionHeading(section.title)
                             }
-                        } header: {
-                            SectionHeading(section.title)
                         }
                     }
+                    .paperRow()
                 }
-                .listStyle(.plain)
-                .listSectionSeparator(.hidden)
-                .canvasBackground()
+                .paper()
+                .pullToSync { await model.syncNow() }
+                .scrollDismissesKeyboard(.immediately)
                 .overlay { overlay(isEmpty: clips.isEmpty) }
-                .motion(Motion.morph, value: filter)
+                .motion(Motion.morph, value: clips.map(\.id))
                 .selectionAvailable(clips.map(\.id))
             }
             .clipSelection(selection, command: $selectionCommand)
@@ -142,17 +135,17 @@ struct CopiesView: View {
         if isLoading && isEmpty {
             SkeletonList().padding(.top, Theme.Space.l).frame(maxHeight: .infinity, alignment: .top)
         } else if isEmpty && !search.isEmpty {
-            EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No results",
+            EmptyState(title: "No results",
                        message: "Nothing in \(filter == .all ? "Copies" : filter.title) matches “\(search)”.")
         } else if isEmpty && filter != .all {
-            EmptyState(symbol: filter.symbol ?? "doc.on.clipboard", title: "No \(filter.title.lowercased()) yet",
+            EmptyState(title: "No \(filter.title.lowercased()) yet",
                        message: "Copies of this kind show up here.") {
                 Button("Show all") { withMotion(Motion.morph) { filter = .all } }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.word)
             }
         } else if isEmpty {
-            EmptyState(symbol: "doc.on.clipboard", title: "No copies yet",
-                       message: "What you copy on your Mac shows up here. Share something to Clipboard2, or paste it with the button above.")
+            EmptyState(title: "No copies yet",
+                       message: "What you copy on your Mac shows up here. Share something to Clipboard2, or copy something on this iPhone and paste it here.")
         }
     }
 
@@ -165,7 +158,7 @@ struct CopiesView: View {
 
 /// Above the list: sign in (again), and a sync problem the user has to act on. Transient ones
 /// (rate limits, the network) are retried quietly and never show here.
-private struct StatusCards: View {
+private struct StatusNotes: View {
     @Environment(AppModel.self) private var model
     @Binding var showSignIn: Bool
 
@@ -174,125 +167,70 @@ private struct StatusCards: View {
             Button {
                 showSignIn = true
             } label: {
-                StatusCard(symbol: "arrow.triangle.2.circlepath", tint: Theme.accent,
-                           title: model.needsSignIn ? "Sign in again to keep syncing" : "Sign in to sync with your Mac",
-                           detail: "Your copies, saved items and passwords, end-to-end encrypted.", chevron: true)
+                StatusNote(title: model.needsSignIn ? "Sign in again to keep syncing" : "Sign in to sync with your Mac",
+                           detail: "Your copies, saved items and passwords, end-to-end encrypted.", color: Theme.accent)
             }
-            .buttonStyle(CardPressStyle())
-            .cardRow()
+            .buttonStyle(.dim)
         }
         if let error = model.errorMessage {
-            StatusCard(symbol: "exclamationmark.icloud.fill", tint: Theme.Tint.warning, title: "Sync needs your attention", detail: error)
-                .cardRow()
+            StatusNote(title: "Sync needs your attention", detail: error, color: Theme.Tint.warning)
         }
     }
 }
 
-/// A notice as a card: badge, title, a line, and a chevron when it's tappable.
-struct StatusCard: View {
-    let symbol: String
-    let tint: Color
+/// A notice as words in its colour.
+struct StatusNote: View {
     let title: String
-    var detail: String?
-    var chevron = false
+    let detail: String
+    let color: Color
 
     var body: some View {
-        HStack(spacing: Theme.Space.m) {
-            ContentBadge(kind: .symbol(symbol, tint))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-            if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Theme.Font.rowTitle).foregroundStyle(color)
+            Text(detail).font(Theme.Font.rowSubtitle).foregroundStyle(Theme.soft)
         }
-        .padding(Theme.Space.m)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(tint.opacity(0.2)))
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A clip in a list: a card (Copies) or a slim row (Saved). Tap opens the preview; swipes and
-/// long-press carry the clip's commands (ClipActions). While the tab is selecting, a tap selects.
+/// A clip in a list: the newest copy large, others as a row (Copies), or on one line (Saved). Tap
+/// opens it; swipes and long-press carry the clip's commands (ClipActions). While the tab is
+/// selecting, a tap selects.
 struct ClipRow: View {
-    enum Style { case card, slim }
+    enum Style { case newest, copy, slim }
 
     @Environment(AppModel.self) private var model
     @Environment(SelectionModel.self) private var selection: SelectionModel?
     let clip: MobileClip
     var query = ""
-    var style = Style.card
+    var style = Style.copy
     let onOpen: () -> Void
     @State private var command: ClipCommand?
 
-    /// The app this item belongs in, on its card ("Add to Wallet").
+    /// The app this item belongs in, as a word under it ("Add to Wallet").
     private var action: AppAction? {
-        style == .card && selection?.isActive != true ? AppActions.main(of: clip) : nil
+        style != .slim && selection?.isActive != true ? AppActions.main(of: clip) : nil
     }
 
     var body: some View {
-        Button(action: onOpen) {
-            switch style {
-            case .card: ClipCard(clip: clip, query: query, action: action)
-            case .slim: SlimClipRow(clip: clip, query: query)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onOpen) {
+                switch style {
+                case .newest, .copy: ClipCard(clip: clip, query: query, isNewest: style == .newest)
+                case .slim: SlimClipRow(clip: clip, query: query)
+                }
+            }
+            .buttonStyle(.dim)
+            .previewSource(clip.id)
+            if let action {
+                Button(action.title) { command = .app(action) }.buttonStyle(.word)
             }
         }
-        .buttonStyle(CardPressStyle(scales: style == .card))
-        // Over the card, not in it: a button inside a button doesn't get its taps.
-        .overlay(alignment: .bottomLeading) {
-            if let action { AppActionButton(action: action) { command = .app(action) }.padding(Theme.Space.m) }
-        }
         .selectable(clip.id, in: selection)
-        .modifier(RowPlacement(style: style))
         .clipRowActions(clip, canSend: model.canSend, selecting: selection?.isActive == true, command: $command)
         .clipCommands([clip], command: $command)
-    }
-}
-
-/// The other app an item belongs in, as a small button on its card.
-struct AppActionButton: View {
-    let action: AppAction
-    let perform: () -> Void
-
-    var body: some View {
-        Button(action.title, systemImage: action.symbol, action: perform)
-            .font(.subheadline.weight(.medium))
-            .lineLimit(1)
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-    }
-}
-
-/// Cards sit on the canvas; slim rows are the list's own rows.
-private struct RowPlacement: ViewModifier {
-    let style: ClipRow.Style
-
-    func body(content: Content) -> some View {
-        switch style {
-        case .card: content.cardRow()
-        case .slim: content
-        }
-    }
-}
-
-/// A card that gives a little when pressed (a slim row only dims).
-struct CardPressStyle: ButtonStyle {
-    var scales = true
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && scales ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .motion(Motion.quick, value: configuration.isPressed)
     }
 }
 
@@ -301,47 +239,41 @@ struct CardPressStyle: ButtonStyle {
 struct SendSheet: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
-    let badge: ContentBadge.Kind
     let targets: [SendTarget]
     let send: ([SendTarget]) async -> Void
     @State private var selection: Set<String> = []
     @State private var working = false
 
     var body: some View {
+        let names = SendTargetPicker.summary(of: selection, in: targets)
         NavigationStack {
             SendTargetPicker(targets: targets, selection: $selection)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    HStack(spacing: Theme.Space.m) {
-                        ContentBadge(kind: badge, size: 32)
-                        Text(title)
-                            .font(.subheadline)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(Theme.Space.m)
-                    .card()
-                    .padding(.horizontal, Theme.Space.l)
-                    .padding(.vertical, Theme.Space.s)
-                    .background(Theme.canvas)
+                    Text(title)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.soft)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.Space.edge)
+                        .padding(.vertical, Theme.Space.s)
+                        .background(Theme.page)
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let names {
+                        SheetSign(title: "Send to \(names)", working: working) {
+                            working = true
+                            Task {
+                                await send(targets.filter { selection.contains($0.id) })
+                                working = false
+                                dismiss()
+                            }
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .motion(Motion.morph, value: names == nil)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if working {
-                            ProgressView()
-                        } else {
-                            Button("Send") {
-                                working = true
-                                Task {
-                                    await send(targets.filter { selection.contains($0.id) })
-                                    working = false
-                                    dismiss()
-                                }
-                            }
-                            .fontWeight(.semibold)
-                            .disabled(selection.isEmpty)
-                        }
-                    }
                 }
         }
         .interactiveDismissDisabled(working)

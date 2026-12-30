@@ -9,31 +9,35 @@ const $ = (id) => document.getElementById(id);
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif", "image/avif", "image/bmp", "image/tiff"]);
 
 const MESSAGES = {
-  expired: ["This link expired", "Ask the sender for a new one.", "warning", "!"],
-  opened: ["This link was already opened", "It worked once and is gone now. Ask the sender to share it again.", "warning", "!"],
-  notFound: ["Nothing here", "This link doesn't exist, or it expired a while ago.", "", "?"],
-  noKey: ["This link is incomplete", "Its key is missing. Copy the whole link, including everything after #.", "danger", "!"],
-  damaged: ["Couldn't decrypt this", "The link is damaged or incomplete. Copy the whole link and try again.", "danger", "!"],
-  unsupported: ["Can't show this item", "It was shared from a newer Clipboard2. Update the app to open it.", "", "?"],
-  rateLimited: ["Too many tries", "Wait a minute, then reload the page.", "warning", "…"],
-  offline: ["You're offline", "Check your connection, then reload the page.", "", "…"],
-  failed: ["Something went wrong", "The server couldn't be reached. Try again in a moment.", "danger", "!"],
+  expired: ["This link expired", "Ask the sender for a new one.", "warning"],
+  opened: ["This link was already opened", "It worked once and is gone now. Ask the sender to share it again.", "warning"],
+  notFound: ["Nothing here", "This link doesn't exist, or it expired a while ago.", "quiet"],
+  noKey: ["This link is incomplete", "Its key is missing. Copy the whole link, including everything after #.", "danger"],
+  damaged: ["Couldn't decrypt this", "The link is damaged or incomplete. Copy the whole link and try again.", "danger"],
+  unsupported: ["Can't show this item", "It was shared from a newer Clipboard2. Update the app to open it.", "quiet"],
+  rateLimited: ["Too many tries", "Wait a minute, then reload the page.", "warning"],
+  offline: ["You're offline", "Check your connection, then reload the page.", "quiet"],
+  failed: ["Something went wrong", "The server couldn't be reached. Try again in a moment.", "danger"],
 };
 
 // MARK: States
 
 function show(id) {
   for (const section of ["loading", "gate", "message", "item"]) $(section).hidden = section !== id;
+  setWire(id === "loading" ? "loading" : "");
+}
+
+/** The wire runs while something loads, and takes the colour of what went wrong. */
+function setWire(state) {
+  $("wire").setAttribute("class", `wire ${state}`.trim());
 }
 
 function showMessage(name) {
-  const [title, text, tone, glyph] = MESSAGES[name];
+  const [title, text, tone] = MESSAGES[name];
   $("message-title").textContent = title;
   $("message-text").textContent = text;
-  const icon = $("message-icon");
-  icon.textContent = glyph;
-  icon.className = tone ? `icon ${tone}` : "icon";
   show("message");
+  setWire(tone);
 }
 
 // MARK: Building blocks
@@ -45,15 +49,17 @@ function el(tag, className, text) {
   return node;
 }
 
-function button(label, onClick, primary = false) {
-  const node = el("button", primary ? "button primary" : "button", label);
+/** A word, or the page's one sign for the next step. */
+function button(label, onClick, sign = false) {
+  const node = el("button", sign ? "sign" : "word", label);
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
 }
 
 /** Copy with a short "Copied" on the button itself. */
-function copyButton(value, label = "Copy") {
+function copyButton(value, sign = false) {
+  const label = "Copy";
   const node = button(label, async () => {
     try {
       await navigator.clipboard.writeText(value);
@@ -66,7 +72,7 @@ function copyButton(value, label = "Copy") {
       node.textContent = label;
       node.classList.remove("done");
     }, 1500);
-  });
+  }, sign);
   return node;
 }
 
@@ -76,16 +82,16 @@ function actions(...buttons) {
   return row;
 }
 
-/** A labelled value; secrets in monospace with a Copy button. */
-function field(label, value, { secret = false, copy = false } = {}) {
+/** A labelled value; secrets in monospace, with Copy as a word or as the page's sign. */
+function field(label, value, { secret = false, copy = false, sign = false } = {}) {
   const box = el("div", "field");
   box.append(el("span", "label", label), el("span", secret ? "value secret" : "value", value));
-  if (copy) box.append(actions(copyButton(value)));
+  if (copy) box.append(actions(copyButton(value, sign)));
   return box;
 }
 
 function saveLink(blob, name) {
-  const link = el("a", "button primary", "Save");
+  const link = el("a", "sign", "Save");
   link.href = URL.createObjectURL(blob);
   link.download = name;
   return link;
@@ -110,17 +116,17 @@ const str = (value) => (typeof value === "string" ? value : "");
 function renderText(header) {
   const text = str(header.text);
   const share = navigator.share ? button("Share", () => navigator.share({ text }).catch(() => {})) : null;
-  return [el("p", "kind", "Text"), el("div", "text", text), actions(copyButton(text), share)];
+  return [el("p", "kind", "Text"), el("div", "text", text), actions(copyButton(text, true), share)];
 }
 
 function renderSecret(header) {
-  return [el("p", "kind", "Secret"), el("h2", "", str(header.name) || "Secret"), field("Value", str(header.value), { secret: true, copy: true })];
+  return [el("p", "kind", "Secret"), el("h2", "", str(header.name) || "Secret"), field("Value", str(header.value), { secret: true, copy: true, sign: true })];
 }
 
 function renderPassword(header) {
   const nodes = [el("p", "kind", "Password"), el("h2", "", str(header.name) || "Password")];
   if (header.username) nodes.push(field("Username", str(header.username), { copy: true }));
-  nodes.push(field("Password", str(header.password), { secret: true, copy: true }));
+  nodes.push(field("Password", str(header.password), { secret: true, copy: true, sign: true }));
   const sites = Array.isArray(header.urls) ? header.urls.filter((u) => typeof u === "string" && u) : [];
   if (sites.length) {
     const box = el("div", "field");
@@ -140,13 +146,13 @@ function renderWifi(header) {
   nodes.push(field("Network name", str(header.ssid), { copy: true }));
   nodes.push(field("Security", security === "none" ? "None" : security));
   if (header.hidden === true) nodes.push(field("Hidden network", "Yes"));
-  if (security !== "none" && header.password) nodes.push(field("Password", str(header.password), { secret: true, copy: true }));
+  if (security !== "none" && header.password) nodes.push(field("Password", str(header.password), { secret: true, copy: true, sign: true }));
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(str(header.qr))) {
     const qr = el("div", "qr");
     const image = el("img");
     image.src = "data:image/png;base64," + header.qr;
     image.alt = "Join QR code";
-    qr.append(image, el("p", "muted", "Scan with a phone camera to join"));
+    qr.append(image, el("p", "soft", "Scan with a phone camera to join"));
     nodes.push(qr);
   }
   return nodes;

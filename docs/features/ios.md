@@ -47,35 +47,33 @@ SwiftData models, `AuthSource.of(SecretRef)`, `CodeBatch.make(for: Authenticator
 
 ## Design (`iOS/Design`)
 
-The iPhone app is the Mac app's sibling: the same look, adapted to touch. Every screen styles
-itself through a small design system shared by the app and the share extension:
+The look all of the apps share, first made for Gipfel (`docs/design/look.md` in the origin
+repository): large words on paper. No cards, boxes or icons beside words; space, type size and a
+thin line set things apart. The app and the share extension style themselves through it:
 
-- **Theme:** spacing, the Mac's corner radii (chips 8, rows 10, cards 14, panel 22), the system
-  accent (the Mac has none of its own; blue, like the icon), and the Mac's tints per kind of item:
-  links and folders blue, email and phone teal, JSON and commands indigo, credentials orange,
-  groups purple, authenticators green, text messages mint. The icon's sky-to-indigo gradient is
-  only for hero moments (sign-in, first sync, locked Auth). Light and dark come from the grouped
-  system colours (canvas, cards on it, hairline edges).
-- **Components:** `ContentBadge` (the Mac's tinted tile: a colour shows its swatch, a link a
-  chain, code braces, a credential a shield, images their thumbnail, files a symbol for their
-  type), `SourceIcon` (a site's letter on the Mac's stable colour), `FilterChip`/`ChipBar` (the
-  Mac panel's chips), cards and card rows, `SectionHeading` ("Today", a site), `EmptyState`,
-  `SkeletonRow`, `ToastView` (the Mac's `ActionToast`, with a success haptic and a VoiceOver
-  announcement), `CountdownRing` (red for the last 5 s), `TagLabel`, `TileLabel`, `BrandMark`,
-  the prominent button, and `SearchHighlight` (matches in yellow, like the Mac).
-- **Motion:** `Motion.quick` and `Motion.morph` (the Mac's chip spring), always through
-  `.motion(_:value:)` or `withMotion`, which turn into no animation with Reduce Motion.
-- **Tab layout** (`TabScreen`): every list tab (Copies, Saved, Auth) has its name and filter chips
-  fixed at the top and its search field at the bottom, just above the tab bar. A plain stack, so
-  it holds in portrait, landscape and after rotating (the chips used to sit in a `safeAreaInset`
+- **Theme:** paper and charcoal, soft text, the icon's blue for the sign, and one colour for each
+  thing a word can do (blue go or open, violet groups, green done, amber careful, red delete).
+  Headings, tabs and buttons in Barlow Semi Condensed (shipped in `Fonts/`, OFL), all else in the
+  system's type.
+- **Buttons** (`Sign`): one sign per screen, pointing right, for the next step (`.sign`,
+  `.smallSign`; `PasteSign` is iOS's own paste button in that shape). Everything else is a word
+  (`.word`, `.word(color)`), at least 44 pt to touch.
+- **The wire** (`Wire`): the app's one ornament, a wire that bends into a paperclip. It shows how
+  far something is (first sync, pulling to sync, a code's time) and its bend marks the open tab.
+- **Pages** (`Paper`, `Titled`, `SheetSign`): lists and forms as lines on the page, and the sign
+  at the bottom of a sheet, above the keyboard.
+- **Motion:** `Motion.quick`, `.morph` and `.fade`, always through `.motion(_:value:)` or
+  `withMotion`, which turn into no animation with Reduce Motion. The mark slides between tabs and
+  can be dragged along them; an item grows out of its row and closes by dragging down (iOS 18).
+- **Tab layout** (`TabScreen`): every list tab (Copies, Saved, Auth) has its name and filters
+  fixed at the top and its search line at the bottom, just above the tabs. A plain stack, so
+  it holds in portrait, landscape and after rotating (the filters used to sit in a `safeAreaInset`
   and ended up over the first row after a rotation). Settings has neither.
-- **Screens:** Copies as cards grouped by day, with filter chips (All, Text, Links, Images, Files,
-  Saved), type-aware text (a link shows its site, code is monospaced, a colour its swatch, a
-  credential stays hidden), images as a wide thumbnail, files by name, size and type. Saved has one
-  slim row per folder or item. Saved and Auth show "Me" and each group as sections, with chips
-  (All, Me, each group) to pick one. Auth groups cards by site within them, with large monospaced
-  codes and a ring; locked, it shows the mark and one Unlock button. Settings starts with the
-  account and sync status. On iPad the sections sit in a sidebar.
+- **Screens:** Copies grouped by day, the newest one large, with filters as words (All, Text,
+  Links, Images, Files, Saved); a link shows its site, code is monospaced, a colour its swatch, a
+  credential stays hidden. Saved has one slim row per folder or item. Saved and Auth show "Me" and
+  each group as sections, with a word for each to pick one. Auth has large codes over a line that
+  runs out; locked, it shows the wire and one Unlock sign. On iPad the sections sit in a sidebar.
 - **Items** (`ClipActions`, `ItemPreview`): a tap opens the preview, full screen: images, PDFs and
   other files in QuickLook (zoom, every page), text in full and selectable, a link with its address
   and Open; swipe for the next item. Every item has the same commands in its long-press menu, the

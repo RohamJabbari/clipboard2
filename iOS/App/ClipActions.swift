@@ -55,14 +55,13 @@ enum ClipCommand: Hashable, Identifiable {
         }
     }
 
+    /// Behind a swipe, with white words on it.
     var tint: Color {
         switch self {
-        case .copy, .select, .retry, .app: Theme.accent
-        case .share, .shareLink: Theme.Tint.link
-        case .send: Theme.Tint.group
-        case .save: Theme.Tint.saved
-        case .unsave: Theme.Tint.warning
-        case .delete: Theme.Tint.danger
+        case .save, .unsave: Color(light: 0x3F7D56, dark: 0x3A6B4B)
+        case .send: Color(light: 0x6C5894, dark: 0x5D4C80)
+        case .delete: Color(light: 0xB24A45, dark: 0x93403B)
+        default: Color(light: 0x2F6DB5, dark: 0x2F5C92)
         }
     }
 
@@ -89,7 +88,7 @@ enum ClipCommand: Hashable, Identifiable {
     /// The selection bar's buttons: each sets `command` for what's selected (off while nothing is).
     static func selectionActions(canSend: Bool, selected: Int, command: Binding<ClipCommand?>) -> [SelectionAction] {
         forSelection(canSend: canSend).map { item in
-            SelectionAction(title: item.shortTitle, symbol: item.symbol, isDestructive: item == .delete, isEnabled: selected > 0) {
+            SelectionAction(title: item.shortTitle, isDestructive: item == .delete, isEnabled: selected > 0) {
                 command.wrappedValue = item
             }
         }
@@ -171,17 +170,17 @@ extension View {
         swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !selecting {
                 ForEach([clip.isSaved ? ClipCommand.unsave : .save, canSend ? .send : .share]) { action in
-                    Button { command.wrappedValue = action } label: { Label(action.shortTitle, systemImage: action.symbol) }
+                    Button { command.wrappedValue = action } label: { Text(action.shortTitle) }
                         .tint(action.tint)
                 }
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if !selecting {
-                Button { command.wrappedValue = .delete } label: { Label(ClipCommand.delete.title, systemImage: ClipCommand.delete.symbol) }
-                    .tint(Theme.Tint.danger)
+                Button { command.wrappedValue = .delete } label: { Text(ClipCommand.delete.title) }
+                    .tint(ClipCommand.delete.tint)
                 if canSend {
-                    Button { command.wrappedValue = .share } label: { Label(ClipCommand.share.shortTitle, systemImage: ClipCommand.share.symbol) }
+                    Button { command.wrappedValue = .share } label: { Text(ClipCommand.share.shortTitle) }
                         .tint(ClipCommand.share.tint)
                 }
             }
@@ -233,7 +232,7 @@ private struct ClipCommandsModifier: ViewModifier {
                 case .share(let items): ShareSheet(items: items).presentationDetents([.medium, .large]).ignoresSafeArea()
                 case .shareLink(let draft): ShareLinkSheet(draft: draft)
                 case .send:
-                    SendSheet(title: ClipSummary.title(clips), badge: ClipSummary.badge(clips), targets: model.sendTargets) {
+                    SendSheet(title: ClipSummary.title(clips), targets: model.sendTargets) {
                         await model.send(clips, to: $0)
                         onFinished()
                     }
@@ -281,10 +280,6 @@ enum ClipSummary {
     static func title(_ clips: [MobileClip]) -> String {
         clips.count == 1 ? clips[0].listTitle : "\(clips.count) items"
     }
-
-    static func badge(_ clips: [MobileClip]) -> ContentBadge.Kind {
-        clips.count == 1 ? clips[0].badgeKind : .symbol("square.stack.fill", Theme.accent)
-    }
 }
 
 /// The system share sheet: other apps, AirDrop, Save to Files, with the items themselves.
@@ -314,21 +309,31 @@ struct SaveSheet: View {
         let destinations = model.saveDestinations
         let chosen = destination ?? current(in: destinations)
         NavigationStack {
-            Form {
+            Paper {
                 if single != nil {
                     Section {
                         TextField("Label (optional)", text: $label)
                             .submitLabel(.done)
                     } footer: {
-                        Text("A label names the item in Saved and on your Mac.")
+                        Text("A label names the item in Saved and on your Mac.").paperFooter()
                     }
                 }
-                Section("Location") {
+                Titled("Where") {
                     NavigationLink {
                         SaveDestinationPicker(destinations: destinations,
                                               selection: Binding(get: { chosen }, set: { destination = $0 }))
                     } label: {
-                        PickerRow(title: chosen.title, subtitle: chosen.isGroup ? "Group" : nil, badge: chosen.badge, isSelected: false)
+                        LabeledContent(chosen.title, value: chosen.isGroup ? "Group" : "")
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SheetSign(title: "Save", working: working) {
+                    working = true
+                    Task {
+                        await model.save(clips, to: chosen, label: single == nil ? nil : label)
+                        onSaved()
+                        dismiss()
                     }
                 }
             }
@@ -336,21 +341,6 @@ struct SaveSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if working {
-                        ProgressView()
-                    } else {
-                        Button("Save") {
-                            working = true
-                            Task {
-                                await model.save(clips, to: chosen, label: single == nil ? nil : label)
-                                onSaved()
-                                dismiss()
-                            }
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
             }
         }
         .presentationDetents([.medium, .large])

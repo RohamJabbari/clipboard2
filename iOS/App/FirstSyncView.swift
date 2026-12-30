@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Right after signing in: the first sync on its own screen, with a progress bar and a
-/// percentage (docs/features/ios.md → Sign-in). An error shows with Try Again.
+/// Right after signing in: the first sync on its own screen, the wire drawing itself across it as
+/// it goes on, with a percentage (docs/features/ios.md → Sign-in). An error shows with Try again.
 struct FirstSyncView: View {
     @Environment(AppModel.self) private var model
     let state: AppModel.FirstSync
@@ -9,83 +9,41 @@ struct FirstSyncView: View {
     private var failed: Bool { state.error != nil }
 
     var body: some View {
-        VStack(spacing: Theme.Space.xl) {
+        VStack(alignment: .leading, spacing: 0) {
             Spacer()
-            ZStack {
-                Circle()
-                    .fill(failed ? AnyShapeStyle(Theme.Tint.warning) : AnyShapeStyle(Theme.brandGradient))
-                    .frame(width: 120, height: 120)
-                    .opacity(0.14)
-                if failed {
-                    ContentBadge(kind: .symbol("exclamationmark.icloud.fill", Theme.Tint.warning), size: 80)
-                } else {
-                    BrandMark(size: 80, symbol: "arrow.triangle.2.circlepath.icloud.fill")
-                        .symbolEffect(.pulse, isActive: true)
-                }
-            }
-            VStack(spacing: Theme.Space.s) {
-                Text(failed ? "Sync Stopped" : "Setting Up Clipboard2")
-                    .font(.title2.bold())
-                Text("Downloading your copies, saved items and passwords. This happens once; after that, only changes sync.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            progress
-            if let error = state.error {
-                VStack(spacing: Theme.Space.m) {
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(Theme.Tint.danger)
-                        .multilineTextAlignment(.center)
-                    Button("Try Again") {
-                        Task { await model.runFirstSync() }
-                    }
-                    .buttonStyle(.prominent)
-                    Button("Skip for Now") { model.skipFirstSync() }
-                        .fontWeight(.medium)
-                }
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-            Spacer()
-        }
-        .padding(Theme.Space.xxl)
-        .frame(maxWidth: 480)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
-        .motion(Motion.morph, value: state.error)
-    }
-
-    /// A thick rounded bar on a card, the status line and the percentage under it.
-    private var progress: some View {
-        VStack(spacing: Theme.Space.s) {
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.neutralFill)
-                    Capsule()
-                        .fill(failed ? AnyShapeStyle(Theme.Tint.warning) : AnyShapeStyle(Theme.brandGradient))
-                        .frame(width: max(10, geometry.size.width * state.fraction))
-                        .motion(.easeOut(duration: 0.25), value: state.fraction)
-                }
-            }
-            .frame(height: 10)
-            HStack {
-                Text(state.progress.status)
-                    .lineLimit(1)
-                Spacer()
+            Wire(share: state.fraction, color: failed ? Theme.Tint.danger : Theme.mark)
+                .motion(.easeOut(duration: 0.4), value: state.fraction)
+                .padding(.bottom, Theme.Space.xxl)
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
                 Text("\(state.percent) %")
-                    .fontWeight(.semibold)
+                    .font(Theme.Font.heroNumber)
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(state.percent)))
                     .motion(Motion.quick, value: state.percent)
+                Text(failed ? "Sync stopped" : state.progress.status)
+                    .font(Theme.Font.rowTitle)
+                    .lineLimit(1)
+                Text(state.error ?? "Your copies, saved items and passwords come here once. After that, only changes sync.")
+                    .font(.callout)
+                    .foregroundStyle(failed ? Theme.Tint.danger : Theme.soft)
+                if failed {
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        Button("Try again") { Task { await model.runFirstSync() } }
+                            .buttonStyle(.sign)
+                        Button("Skip for now") { model.skipFirstSync() }
+                            .buttonStyle(.word)
+                    }
+                    .padding(.top, Theme.Space.l)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .frame(maxWidth: 480, alignment: .leading)
+            .padding(.horizontal, Theme.Space.edge)
+            .accessibilityElement(children: .contain)
+            Spacer()
         }
-        .padding(Theme.Space.l)
-        .card()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Sync progress")
-        .accessibilityValue("\(state.percent) percent, \(state.progress.status)")
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Theme.page)
+        .motion(Motion.morph, value: state.error)
     }
 }

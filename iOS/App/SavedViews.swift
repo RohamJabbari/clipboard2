@@ -1,49 +1,48 @@
 import SwiftUI
 
 /// Which spaces a tab shows: everything (in sections), only yours, or one group. Saved's and
-/// Auth's chips.
+/// Auth's filters.
 struct SpaceFilter: Hashable, Identifiable {
     var id: String
     var title: String
-    var symbol: String
 
-    static let all = SpaceFilter(id: "all", title: "All", symbol: "square.grid.2x2")
+    static let all = SpaceFilter(id: "all", title: "All")
 
     static func me(_ personalSpaceId: String) -> SpaceFilter {
-        SpaceFilter(id: personalSpaceId, title: SpaceSections.meTitle, symbol: "person")
+        SpaceFilter(id: personalSpaceId, title: SpaceSections.meTitle)
     }
 
     /// All, Me, then each group by name.
     static func chips(personalSpaceId: String, spaces: [MobileSpace]) -> [SpaceFilter] {
         [.all, .me(personalSpaceId)] + spaces.filter { $0.kind == .group }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .map { SpaceFilter(id: $0.id, title: $0.name, symbol: "person.2") }
+            .map { SpaceFilter(id: $0.id, title: $0.name) }
     }
 
     func includes<Item>(_ section: SpaceSection<Item>) -> Bool { self == .all || section.spaceId == id }
 }
 
-/// A space's heading in a list: "Me", or a group with its badge. Above the sites or items in it,
-/// so a step stronger than their headings.
+/// A space's heading in a list: "Me", or a group. A step stronger than the sites or items in it.
 struct SpaceHeading<Item>: View {
     let section: SpaceSection<Item>
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            ContentBadge(kind: section.isMe ? .symbol("person.fill", Theme.accent) : .group, size: 24)
-            Text(section.title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .textCase(nil)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        Text(section.title)
+            .font(Theme.Font.heading)
+            .foregroundStyle(section.isMe ? Theme.ink : Theme.Tint.group)
+            .lineLimit(1)
+            .padding(.horizontal, Theme.Space.edge)
+            .padding(.top, Theme.Space.xl)
+            .padding(.bottom, Theme.Space.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.page)
+            .textCase(nil)
+            .listRowInsets(EdgeInsets())
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Saved: one slim row per item, under "Me" and each group (chips pick one). Folders open in
+/// Saved: one slim row per item, under "Me" and each group (words at the top pick one). Folders open in
 /// place; tap an item for its preview.
 struct SavedView: View {
     @Environment(AppModel.self) private var model
@@ -58,14 +57,16 @@ struct SavedView: View {
     var body: some View {
         let chips = SpaceFilter.chips(personalSpaceId: model.personalSpaceId, spaces: model.store.state.spaces)
         NavigationStack(path: $path) {
-            TabScreen(title: "Saved", search: $search, prompt: "Search saved", selection: selection,
+            TabScreen(title: "Saved", search: $search, prompt: "Search", selection: selection,
                       selectionActions: {
                           ClipCommand.selectionActions(canSend: model.canSend, selected: selection.count, command: $selectionCommand)
                       }) {
                 if chips.count > 2 {
-                    ChipBar(values: chips, selection: $filter, title: \.title, symbol: \.symbol)
+                    Choices(values: chips, selection: $filter, title: \.title)
                 }
             } actions: {
+                EmptyView()
+            } sign: {
                 EmptyView()
             } content: {
                 SavedList(folderId: nil, filter: filter, search: search, previewing: $previewing)
@@ -119,7 +120,7 @@ struct SavedList: View {
             if case .clip(let clip) = entry { return clip }
             return nil
         }
-        List {
+        Paper {
             ForEach(sections) { section in
                 Section {
                     ForEach(section.items) { entry in
@@ -133,12 +134,13 @@ struct SavedList: View {
                         }
                     }
                 } header: {
-                    if folderId == nil { SpaceHeading(section: section) }
+                    // Only yours: nothing to tell apart.
+                    if folderId == nil, sections.count > 1 { SpaceHeading(section: section) }
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .canvasBackground()
+        .scrollDismissesKeyboard(.immediately)
+        .motion(Motion.morph, value: sections.flatMap(\.items).map(\.id))
         .overlay {
             if sections.isEmpty { emptyState }
         }
@@ -147,10 +149,10 @@ struct SavedList: View {
 
     @ViewBuilder private var emptyState: some View {
         if !search.isEmpty {
-            EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No results",
+            EmptyState(title: "No results",
                        message: "Nothing saved matches “\(search)”.")
         } else {
-            EmptyState(symbol: "bookmark", title: folderId == nil ? "Nothing saved yet" : "Empty folder",
+            EmptyState(title: folderId == nil ? "Nothing saved yet" : "Empty folder",
                        message: "Swipe right on a copy and tap Save to keep it here.")
         }
     }
@@ -179,7 +181,7 @@ struct SavedList: View {
     }
 }
 
-/// A folder as a slim row: opens it; long-press or swipe renames or deletes it (its items move
+/// A folder as a row: opens it; long-press or swipe renames or deletes it (its items move
 /// up a level, like on the Mac).
 struct FolderRow: View {
     @Environment(AppModel.self) private var model
@@ -198,12 +200,12 @@ struct FolderRow: View {
     var body: some View {
         let upload = model.uploadState(of: folder)
         NavigationLink(value: folder.id) {
-            HStack(spacing: Theme.Space.m) {
-                ContentBadge(kind: .folder, size: 28)
-                Text(folder.name).font(Theme.Font.rowTitle).lineLimit(1)
-                Spacer(minLength: Theme.Space.s)
-                Text(caption).font(Theme.Font.rowSubtitle).foregroundStyle(.secondary).lineLimit(1)
-                UploadBadge(state: upload).font(.caption)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder.name).font(Theme.Font.rowTitle).foregroundStyle(Theme.accent).lineLimit(1)
+                Text(upload.isFailed ? "Not uploaded" : caption)
+                    .font(Theme.Font.rowSubtitle)
+                    .foregroundStyle(upload.isFailed ? Theme.Tint.warning : Theme.soft)
+                    .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Folder \(folder.name), \(caption)" + upload.spoken)
@@ -213,10 +215,10 @@ struct FolderRow: View {
         .opacity(selection?.isActive == true ? 0.5 : 1)
         .swipeActions(edge: .trailing) {
             if canChange {
-                Button { confirmingDelete = true } label: { Label("Delete", systemImage: "trash") }
-                    .tint(Theme.Tint.danger)
-                Button { startRename() } label: { Label("Rename", systemImage: "pencil") }
-                    .tint(Theme.Tint.link)
+                Button { confirmingDelete = true } label: { Text("Delete") }
+                    .tint(ClipCommand.delete.tint)
+                Button { startRename() } label: { Text("Rename") }
+                    .tint(ClipCommand.share.tint)
             }
         }
         .contextMenu {

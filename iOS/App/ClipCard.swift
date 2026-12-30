@@ -1,8 +1,8 @@
 import SwiftUI
 
-// How a clip looks in Copies and Saved: a card with the Mac row's badge, title and "App · 5m"
-// line, styled by what the text is (a link shows its site, code is monospaced, a colour its
-// swatch, a credential stays hidden), images as a wide thumbnail and files by name and type.
+// How a clip looks in Copies and Saved: the copy itself in large words and a quiet line of where
+// it came from, set by what the text is (a link shows its site, code is monospaced, a colour its
+// swatch, a credential stays hidden), images as a wide picture and files by name and type.
 
 /// Rows ask for their content on every render; classifying once per content hash keeps that cheap.
 enum ClipContentCache {
@@ -65,14 +65,6 @@ extension MobileClip {
         [origin, lastCopiedAt.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    var badgeKind: ContentBadge.Kind {
-        switch kind {
-        case .image: .image(ThumbnailCache.image(at: thumbnailFile))
-        case .file: .file(fileNames.first)
-        case .text, .richText: .content(content)
-        }
-    }
-
     var accessibilityDescription: String {
         let what: String = switch kind {
         case .image: "Image"
@@ -89,71 +81,63 @@ extension MobileClip {
     }
 }
 
-/// One clip as a card. The parent handles taps and menus.
-struct ClipCard: View {
-    @Environment(AppModel.self) private var model
+/// The picture of a clip in a row: it fills its strip; a document shows its whole first page.
+private struct ClipStrip: View {
     let clip: MobileClip
-    var query = ""
-    /// Leaves room for this button at the bottom; the row lays the real one over it.
-    var action: AppAction?
+    let image: UIImage
+    let height: CGFloat
 
-    var body: some View {
-        ClipThumbnail(clip: clip) { image in
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                if let image { imagePreview(image) }
-                HStack(alignment: .center, spacing: Theme.Space.m) {
-                    if image == nil { ContentBadge(kind: clip.badgeKind) }
-                    VStack(alignment: .leading, spacing: 3) {
-                        titleView
-                        subtitleLine
-                    }
-                    Spacer(minLength: 0)
-                    trailingMarkers
-                }
-                if let action { AppActionButton(action: action) {}.hidden() }
-            }
-        }
-        .padding(Theme.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens it")
+    private var isPage: Bool {
+        clip.kind == .file && clip.fileNames.first.map { $0.lowercased().hasSuffix(".pdf") } == true
     }
 
-    /// A picture fills the strip; a document shows its whole first page, on a backdrop.
-    private func imagePreview(_ image: UIImage) -> some View {
-        let page = clip.kind == .file && clip.fileNames.first.map { $0.lowercased().hasSuffix(".pdf") } == true
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-        return (page ? Theme.canvas : Color.clear)
+    var body: some View {
+        Color.clear
             .frame(maxWidth: .infinity)
-            .frame(height: 150)
-            .overlay {
-                if page {
+            .frame(height: height)
+            .overlay(alignment: .leading) {
+                if isPage {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-                        .padding(.vertical, Theme.Space.s)
+                        .overlay(Rectangle().strokeBorder(Theme.line))
                 } else {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
                 }
             }
-            .clipShape(shape)
-            .overlay(alignment: .bottomLeading) {
-                if let w = clip.payload.imageWidth, let h = clip.payload.imageHeight {
-                    Text("\(w) × \(h)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(Theme.Space.s)
+            .clipShape(RoundedRectangle(cornerRadius: isPage ? 0 : Theme.Radius.picture, style: .continuous))
+    }
+}
+
+/// One clip in Copies. The parent handles taps and menus.
+struct ClipCard: View {
+    @Environment(AppModel.self) private var model
+    let clip: MobileClip
+    var query = ""
+    var isNewest = false
+
+    private var titleFont: Font { isNewest ? Theme.Font.heading : Theme.Font.rowTitle }
+    private var codeFont: Font { isNewest ? .title3.monospaced() : .callout.monospaced() }
+
+    var body: some View {
+        ClipThumbnail(clip: clip) { image in
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                if let image { ClipStrip(clip: clip, image: image, height: isNewest ? 220 : 150) }
+                VStack(alignment: .leading, spacing: 3) {
+                    titleView
+                    ClipDetail(clip: clip)
                 }
             }
+        }
+        .padding(.vertical, isNewest ? Theme.Space.s : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens it")
     }
 
     @ViewBuilder private var titleView: some View {
@@ -162,73 +146,84 @@ struct ClipCard: View {
         case .link(let url) where clip.payload.label == nil:
             VStack(alignment: .leading, spacing: 1) {
                 Text(SearchHighlight.text(url.host(percentEncoded: false) ?? title, query: query))
-                    .font(.body.weight(.semibold))
+                    .font(titleFont)
                     .lineLimit(1)
                 Text(SearchHighlight.text(title, query: query))
-                    .font(.footnote)
+                    .font(.subheadline)
                     .foregroundStyle(Theme.Tint.link)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
         case .json, .command:
             Text(SearchHighlight.text(title, query: query))
-                .font(.callout.monospaced())
+                .font(codeFont)
                 .lineLimit(clip.payload.label == nil ? 3 : 1)
         case .color(let color):
-            Text(color.hex)
-                .font(.body.monospaced().weight(.medium))
+            HStack(spacing: Theme.Space.m) {
+                Swatch(color: color, size: isNewest ? 64 : 40)
+                Text(color.hex).font(titleFont)
+            }
         default:
             Text(SearchHighlight.text(title, query: query))
-                .font(Theme.Font.rowTitle)
-                .fontWeight(clip.payload.label == nil ? .regular : .semibold)
-                .lineLimit(clip.kind.isTextual && clip.payload.label == nil ? 3 : 1)
+                .font(titleFont)
+                .lineLimit(clip.kind.isTextual && clip.payload.label == nil ? (isNewest ? 5 : 3) : 1)
         }
-    }
-
-    private var subtitleLine: some View {
-        HStack(spacing: 4) {
-            if let hiddenKind = clip.hiddenKind {
-                Image(systemName: "eye.slash.fill").imageScale(.small)
-                    .foregroundStyle(Theme.Tint.sensitive)
-                Text("Hidden \(hiddenKind.inlineName)")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Theme.Tint.sensitive)
-                Text("·")
-            } else if clip.payload.label != nil, let preview = clip.payload.preview, !preview.isEmpty {
-                // Labelled: the label is the title, the value goes underneath.
-                Text(preview).lineLimit(1)
-                Text("·")
-            } else if clip.kind == .file, let size = clip.payload.byteCount ?? clip.localFiles?.reduce(0, { $0 + $1.size }) {
-                Text(size.formatted(.byteCount(style: .file)))
-                Text("·")
-            }
-            if let origin = clip.origin {
-                Text(origin).lineLimit(1)
-                Text("·")
-            }
-            Text(clip.lastCopiedAt.shortRelative)
-                .layoutPriority(1)
-        }
-        .font(Theme.Font.rowSubtitle)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-
-    @ViewBuilder private var trailingMarkers: some View {
-        HStack(spacing: 6) {
-            UploadBadge(state: model.uploadState(of: clip))
-            if clip.isSaved {
-                Image(systemName: clip.payload.label == nil ? "bookmark.fill" : "tag.fill")
-                    .foregroundStyle(Theme.Tint.saved)
-            }
-        }
-        .font(.caption)
-        .accessibilityHidden(true)
     }
 }
 
-/// One clip as a slim row (Saved): a small badge, the title on one line, and a quiet detail
-/// (label's value, size, source, time) beside it.
+/// A copied colour.
+struct Swatch: View {
+    let color: RGBColor
+    let size: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous)
+            .fill(color.swiftUIColor)
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous).strokeBorder(Theme.line))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The quiet line under a copy: what it is where that isn't plain to see, where it came from, when,
+/// and whether it's saved or still waiting to upload.
+private struct ClipDetail: View {
+    @Environment(AppModel.self) private var model
+    let clip: MobileClip
+
+    var body: some View {
+        text
+            .font(Theme.Font.rowSubtitle)
+            .foregroundStyle(Theme.soft)
+            .lineLimit(1)
+    }
+
+    private var text: Text {
+        var parts: [Text] = []
+        if let hiddenKind = clip.hiddenKind {
+            parts.append(Text("Hidden \(hiddenKind.inlineName)").foregroundStyle(Theme.Tint.warning))
+        } else if clip.payload.label != nil, let preview = clip.payload.preview, !preview.isEmpty {
+            // Labelled: the label is the title, the value goes underneath.
+            parts.append(Text(preview))
+        } else if clip.kind == .file {
+            if let kind = FileKind.name(of: clip.fileNames.first) { parts.append(Text(kind)) }
+            if let size = clip.payload.byteCount ?? clip.localFiles?.reduce(0, { $0 + $1.size }) {
+                parts.append(Text(size.formatted(.byteCount(style: .file))))
+            }
+        }
+        switch model.uploadState(of: clip) {
+        case .uploaded: break
+        case .waiting: parts.append(Text("Waiting to upload"))
+        case .failed: parts.append(Text("Not uploaded").foregroundStyle(Theme.Tint.warning))
+        }
+        parts.append(Text(clip.lastCopiedAt.shortRelative))
+        if let origin = clip.origin { parts.append(Text(origin)) }
+        if clip.isSaved { parts.append(Text("Saved").foregroundStyle(Theme.Tint.done)) }
+        return parts.dropFirst().reduce(parts[0]) { $0 + Text(", ") + $1 }
+    }
+}
+
+/// One clip on one line (Saved): the title, and beside it only how old it is.
 struct SlimClipRow: View {
     @Environment(AppModel.self) private var model
     let clip: MobileClip
@@ -236,45 +231,34 @@ struct SlimClipRow: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.m) {
-            ClipThumbnail(clip: clip) { image in
-                ContentBadge(kind: image.map { .image($0) } ?? clip.badgeKind, size: 28)
+            if case .color(let color) = clip.content { Swatch(color: color, size: 28) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(SearchHighlight.text(clip.listTitle, query: query))
+                    .font(Theme.Font.rowTitle)
+                    .lineLimit(1)
+                ClipDetail(clip: clip)
             }
-            Text(SearchHighlight.text(clip.listTitle, query: query))
-                .font(Theme.Font.rowTitle)
-                .lineLimit(1)
-                .foregroundStyle(.primary)
-            Spacer(minLength: Theme.Space.s)
-            Text(detail)
-                .font(Theme.Font.rowSubtitle)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
-            UploadBadge(state: model.uploadState(of: clip)).font(.caption)
+            Spacer(minLength: 0)
+            ClipThumbnail(clip: clip) { image in
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 52, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous))
+                }
+            }
         }
-        .contentShape(Rectangle())
+        .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(clip.accessibilityDescription + model.uploadState(of: clip).spoken)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens it")
     }
-
-    private var detail: String {
-        var parts: [String] = []
-        if clip.hiddenKind != nil {
-            parts.append("Hidden")
-        } else if let size = clip.payload.byteCount, clip.kind == .file {
-            parts.append(size.formatted(.byteCount(style: .file)))
-        } else if let w = clip.payload.imageWidth, let h = clip.payload.imageHeight {
-            parts.append("\(w) × \(h)")
-        }
-        if let origin = clip.origin { parts.append(origin) }
-        parts.append(clip.lastCopiedAt.shortRelative)
-        return parts.joined(separator: " · ")
-    }
 }
 
 /// The long-press preview: a picture large and at its own shape (the full image once it's here,
-/// a file's first page), or more of the text, on a card.
+/// a file's first page), or more of the text.
 struct ClipPreview: View {
     let clip: MobileClip
 
@@ -285,14 +269,14 @@ struct ClipPreview: View {
                 header.padding(Theme.Space.m)
             }
             .frame(width: HoldPicture.width)
-            .background(Theme.card)
+            .background(Theme.page)
         } else {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 header
                 if clip.kind == .file {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(clip.fileNames.prefix(8), id: \.self) { name in
-                            Label(name, systemImage: ContentBadge.fileSymbol(for: name))
+                            Text(name)
                                 .font(.subheadline)
                                 .lineLimit(1)
                         }
@@ -303,21 +287,18 @@ struct ClipPreview: View {
             }
             .padding(Theme.Space.l)
             .frame(width: 340, alignment: .leading)
-            .background(Theme.card)
+            .background(Theme.page)
         }
     }
 
     private var header: some View {
-        HStack(spacing: Theme.Space.m) {
-            ContentBadge(kind: clip.badgeKind, size: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(clip.previewTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(clip.originAndTime)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 1) {
+            Text(clip.previewTitle)
+                .font(Theme.Font.rowTitle)
+                .lineLimit(1)
+            Text(clip.originAndTime)
+                .font(.caption)
+                .foregroundStyle(Theme.soft)
         }
     }
 
@@ -333,14 +314,11 @@ struct ClipPreview: View {
                 Text(text).font(.callout.monospaced())
             case .color(let color):
                 HStack(spacing: Theme.Space.m) {
-                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                        .fill(color.swiftUIColor)
-                        .frame(width: 56, height: 56)
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.hairline))
+                    Swatch(color: color, size: 56)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(color.hex).font(.headline.monospaced())
-                        Text(color.cssRGB).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        Text("HSL \(color.hsl)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text(color.cssRGB).font(.caption.monospaced()).foregroundStyle(Theme.soft)
+                        Text("HSL \(color.hsl)").font(.caption.monospaced()).foregroundStyle(Theme.soft)
                     }
                 }
             default:

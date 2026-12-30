@@ -60,7 +60,7 @@ struct DesignTests {
         var files = clip("f", .file)
         files.payload.fileBlobs = [FileBlob(name: "Report.pdf", blob: "b1", size: 10), FileBlob(name: "Budget.xlsx", blob: "b2", size: 10)]
         #expect(files.listTitle == "Report.pdf and 1 more")
-        #expect(ContentBadge.fileSymbol(for: "Report.pdf") == "doc.richtext.fill")
+        #expect(FileKind.name(of: "Report.pdf") == "PDF")
         #expect(matches(files, "budget"))
     }
 

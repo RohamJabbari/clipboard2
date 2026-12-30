@@ -1,35 +1,49 @@
-/* Clipboard2's look (iOS/Design/Theme.swift): grouped canvas, a card on it, system accent and
-   tints, radii 10 / 14 / 22, quiet motion. Phone first. */
+/* Clipboard2's look (iOS/Design/Theme.swift): words on paper, no boxes, one sign-shaped button for
+   the next step, every other button a word, and the wire. Phone first. */
+
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  src: url("fonts/barlow-600.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  src: url("fonts/barlow-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
 
 :root {
-  --canvas: #f2f2f7;
-  --card: #ffffff;
-  --field: rgba(0, 0, 0, 0.04);
-  --hairline: rgba(0, 0, 0, 0.08);
-  --text: #000000;
-  --muted: rgba(60, 60, 67, 0.6);
-  --accent: #007aff;
-  --on-accent: #ffffff;
-  --warning: #ff9500;
-  --danger: #ff3b30;
-  --radius-row: 10px;
-  --radius-card: 14px;
-  --radius-panel: 22px;
+  --page: #f6f5f1;
+  --ink: #1d1e1b;
+  --soft: #66655f;
+  --line: rgba(29, 30, 27, 0.14);
+  --sign: #84b4e6;
+  --sign-ink: #0f1b29;
+  --mark: #2f6db5;
+  --accent: #2a5c98;
+  --done: #2c5c40;
+  --warning: #755012;
+  --danger: #933b36;
+  --display: "Barlow Semi Condensed", -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #000000;
-    --card: #1c1c1e;
-    --field: rgba(255, 255, 255, 0.06);
-    --hairline: rgba(255, 255, 255, 0.1);
-    --text: #ffffff;
-    --muted: rgba(235, 235, 245, 0.6);
-    --accent: #0a84ff;
-    --warning: #ff9f0a;
-    --danger: #ff453a;
+    --page: #131412;
+    --ink: #ecebe4;
+    --soft: #a3a29a;
+    --line: rgba(236, 235, 228, 0.16);
+    --sign: #79a8da;
+    --mark: #8dbbec;
+    --accent: #9fc4ee;
+    --done: #9fcdad;
+    --warning: #e0c386;
+    --danger: #e6a6a0;
   }
 }
 
@@ -52,88 +66,130 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
-  background: var(--canvas);
-  color: var(--text);
+  padding: max(28px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  background: var(--page);
+  color: var(--ink);
   font: 17px/1.45 -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
-.card {
+main,
+footer {
   width: 100%;
   max-width: 480px;
-  padding: 24px;
-  background: var(--card);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-panel);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.06);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 20px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--muted);
+main {
+  margin: auto 0;
 }
 
-.badge {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  /* The app icon's sky-to-indigo blue (Theme.brandGradient). */
-  background: linear-gradient(135deg, #6ec7fa, #2e7af5 55%, #3b54d9);
-}
-
-h1 {
-  margin: 0 0 8px;
-  font-size: 22px;
-  line-height: 1.25;
-  font-weight: 700;
-}
-
-h2 {
-  margin: 0 0 16px;
-  font-size: 22px;
-  line-height: 1.25;
-  font-weight: 700;
-  overflow-wrap: anywhere;
+footer {
+  padding-top: 40px;
+  font-size: 13px;
+  color: var(--soft);
 }
 
 p {
   margin: 0;
 }
 
-.muted {
-  color: var(--muted);
+.soft {
+  color: var(--soft);
 }
 
-/* States and the item ease in; nothing moves with Reduce Motion. */
+.brand,
+h1,
+h2,
+.sign,
+.word {
+  font-family: var(--display);
+}
+
+.brand {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-size: 38px;
+  line-height: 1.08;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* MARK: The wire: it runs while the page loads and takes the colour of what went wrong. */
+
+.wire {
+  display: block;
+  width: 100%;
+  margin: 20px 0 36px;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wire .rest {
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.wire .drawn {
+  stroke: var(--mark);
+  stroke-width: 2.5;
+  stroke-dasharray: 1;
+  animation: draw 700ms ease-out;
+}
+
+.wire.loading .drawn {
+  animation: draw 1.4s ease-in-out infinite alternate;
+}
+
+.wire.quiet .drawn {
+  stroke: var(--soft);
+}
+
+.wire.warning .drawn {
+  stroke: var(--warning);
+}
+
+.wire.danger .drawn {
+  stroke: var(--danger);
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* MARK: States and the item ease in; nothing moves with Reduce Motion. */
+
 .state,
 .item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   animation: appear 200ms ease-out;
 }
 
-.state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 8px;
-  padding: 16px 0 8px;
+.item {
+  gap: 24px;
 }
 
-.state .button {
-  margin-top: 16px;
+.state .sign {
+  margin-top: 20px;
 }
 
 @keyframes appear {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -141,79 +197,24 @@ p {
   }
 }
 
-.spinner {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 3px solid var(--hairline);
-  border-top-color: var(--accent);
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--on-accent);
-  background: var(--muted);
-}
-
-.icon.warning {
-  background: var(--warning);
-}
-
-.icon.danger {
-  background: var(--danger);
-}
-
-.icon.neutral {
-  background: var(--accent);
-}
-
-/* MARK: Item */
-
-.item {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .kind {
-  margin: 0 0 4px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--muted);
+  margin-bottom: -20px;
+  color: var(--soft);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  background: var(--field);
-  border-radius: var(--radius-row);
+  align-items: flex-start;
 }
 
 .label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  font-size: 15px;
+  color: var(--soft);
 }
 
 .value {
-  font-size: 19px;
+  font-size: 21px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: all;
@@ -222,126 +223,153 @@ p {
 
 .value.secret {
   font-family: var(--mono);
-  font-size: 18px;
+  font-size: 19px;
   word-break: break-all;
+}
+
+.kind + .text,
+.kind + .preview {
+  margin-top: 4px;
+}
+
+.field .sign {
+  margin-top: 12px;
 }
 
 .text {
   max-height: 60vh;
   overflow: auto;
-  padding: 12px;
-  background: var(--field);
-  border-radius: var(--radius-row);
-  font-size: 18px;
+  font-size: 21px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .sites {
   margin: 0;
-  padding-left: 20px;
+  padding: 0;
+  list-style: none;
+  font-size: 19px;
   overflow-wrap: anywhere;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.field .actions {
-  margin-top: 8px;
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 48px;
-  min-width: 96px;
-  padding: 0 20px;
-  border: 0;
-  border-radius: var(--radius-card);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  color: var(--accent);
-  background: var(--field);
-  transition:
-    filter 150ms ease-out,
-    transform 150ms ease-out;
-}
-
-.button.primary {
-  color: var(--on-accent);
-  background: var(--accent);
-}
-
-.actions .button {
-  flex: 1 1 0;
-}
-
-.button:hover {
-  filter: brightness(0.95);
-}
-
-.button:active {
-  transform: scale(0.98);
-}
-
-.button:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.button.done {
-  color: var(--on-accent);
-  background: #34c759;
 }
 
 .preview {
   display: block;
   max-width: 100%;
   max-height: 60vh;
-  margin: 0 auto;
-  border-radius: var(--radius-card);
+  border-radius: 4px;
 }
 
-.qr {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
+/* A QR code stays dark on white, or phones can't read it. */
 .qr img {
+  display: block;
   width: 220px;
   height: 220px;
+  margin-bottom: 8px;
   padding: 12px;
   background: #ffffff;
-  border-radius: var(--radius-card);
   image-rendering: pixelated;
 }
 
-.footer {
-  max-width: 480px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--muted);
+/* MARK: Buttons */
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 28px;
+}
+
+.field .actions {
+  align-self: stretch;
+}
+
+.sign,
+.word {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The next step: a trail sign that points on. */
+.sign {
+  flex: 1 1 200px;
+  align-self: stretch;
+  min-height: 58px;
+  padding: 0 40px 0 20px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--sign-ink);
+  background: var(--sign);
+  clip-path: polygon(0 0, calc(100% - 21px) 0, 100% 50%, calc(100% - 21px) 100%, 0 100%);
+  transition: transform 150ms ease-out;
+}
+
+.state .sign {
+  flex: none;
+}
+
+.sign:hover {
+  transform: translateX(3px);
+}
+
+.sign:active {
+  transform: translateX(6px);
+}
+
+.word {
+  min-width: 44px;
+  min-height: 48px;
+  padding: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.word:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.word:active {
+  opacity: 0.6;
+}
+
+.word.done {
+  color: var(--done);
+}
+
+/* The sign's shape clips an outline, so its word shows the focus. */
+.sign:focus-visible {
+  outline: none;
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 5px;
+}
+
+.word:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .state,
-  .item {
+  .item,
+  .wire .drawn {
     animation: none;
   }
 
-  .spinner {
-    animation-duration: 2s;
+  .wire.loading .drawn {
+    stroke-dashoffset: 0.5;
   }
 
-  .button {
+  .sign,
+  .sign:hover,
+  .sign:active {
+    transform: none;
     transition: none;
   }
 }
