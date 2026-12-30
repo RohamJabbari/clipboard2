@@ -253,6 +253,7 @@ struct SignInView: View {
                     .padding(.vertical, Theme.Space.l)
                 Text(model.needsSignIn ? "Welcome back" : "Copy there, paste here")
                     .font(Theme.Font.title)
+                    .fixedSize(horizontal: false, vertical: true)   // two lines on a small iPhone
                 Text("Everything you copy on your Mac, here on your iPhone. Encrypted on your devices, never readable by the server or by Origin.")
                     .font(.callout)
                     .foregroundStyle(Theme.soft)
