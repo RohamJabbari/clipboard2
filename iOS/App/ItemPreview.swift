@@ -63,11 +63,10 @@ private extension View {
 /// Tapping an item: the whole thing, full screen. A picture to pinch, pan and double-tap, a PDF
 /// with its pages, other files in QuickLook, text in full and selectable, a link with its address.
 /// Swipe sideways for the next item, drag down to close. At the bottom, the likely next step as the
-/// sign (open a link, else copy) and the rest as words.
+/// sign (into the app it belongs in, open a link, else copy) and the rest as words.
 struct ItemPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     let request: PreviewRequest
     var zoom: Namespace.ID?
     @State private var currentId: String
@@ -130,16 +129,16 @@ struct ItemPreview: View {
         .padding(.horizontal, Theme.Space.edge)
     }
 
+    /// The likely next step as the sign: into the app the item belongs in, or open the link, or copy.
     private func bottom(_ clip: MobileClip) -> some View {
-        let link: URL? = if case .link(let url) = clip.content, clip.hiddenKind == nil { url } else { nil }
+        let next = AppActions.main(of: clip) ?? AppActions.of(clip).first { if case .openLink = $0 { true } else { false } }
         return VStack(spacing: Theme.Space.xs) {
-            if let link {
-                Button("Open link") { openURL(link) }.buttonStyle(.sign)
-            } else {
-                Button("Copy") { command = .copy }.buttonStyle(.sign)
-            }
+            Button(next?.title ?? "Copy") { command = next.map(ClipCommand.app) ?? .copy }
+                .buttonStyle(.sign)
+                .contentTransition(.opacity)
+                .motion(Motion.quick, value: next)
             HStack {
-                if link != nil {
+                if next != nil {
                     Button("Copy") { command = .copy }
                     Spacer()
                 }

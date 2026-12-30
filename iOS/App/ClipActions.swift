@@ -7,6 +7,8 @@ import SwiftUI
 /// One thing to do with clips.
 enum ClipCommand: Hashable, Identifiable {
     case copy, share, shareLink, send, save, unsave, delete, select, retry
+    /// Into another app (AppActions).
+    case app(AppAction)
 
     var id: Self { self }
 
@@ -21,6 +23,7 @@ enum ClipCommand: Hashable, Identifiable {
         case .delete: "Delete"
         case .select: "Select"
         case .retry: "Retry upload"
+        case .app(let action): action.title
         }
     }
 
@@ -48,6 +51,7 @@ enum ClipCommand: Hashable, Identifiable {
         case .delete: "trash"
         case .select: "checkmark.circle"
         case .retry: "arrow.clockwise"
+        case .app(let action): action.symbol
         }
     }
 
@@ -91,8 +95,8 @@ enum ClipCommand: Hashable, Identifiable {
     }
 }
 
-/// The long-press menu (and the preview's More menu): every command, Open Link for a link, and
-/// Delete set apart.
+/// The long-press menu (and the preview's More menu): what other apps can do with it, every
+/// command, and Delete set apart.
 struct ClipMenu: View {
     @Environment(AppModel.self) private var model
     @Environment(SelectionModel.self) private var selection: SelectionModel?
@@ -102,11 +106,12 @@ struct ClipMenu: View {
     var body: some View {
         let commands = ClipCommand.all(for: clip, canSend: model.canSend, canSelect: selection != nil,
                                        failed: model.uploadState(of: clip).isFailed)
+        ForEach(AppActions.of(clip)) { action in
+            Button(action.title, systemImage: action.symbol) { perform(.app(action)) }
+        }
+        Divider()
         ForEach(commands.filter { $0 != .delete }) { command in
             Button(command.title, systemImage: command.symbol) { perform(command) }
-        }
-        if case .link(let url) = clip.content {
-            Link(destination: url) { Label("Open Link", systemImage: "safari") }
         }
         Divider()
         Button(ClipCommand.delete.title, systemImage: ClipCommand.delete.symbol, role: .destructive) { perform(.delete) }
@@ -203,13 +208,14 @@ private struct ClipCommandsModifier: ViewModifier {
     @State private var confirmingDelete = false
 
     private enum Sheet: Identifiable {
-        case share([Any]), shareLink(ShareLinkDraft), send, save
+        case share([Any]), shareLink(ShareLinkDraft), send, save, app(AppActionSheet)
         var id: String {
             switch self {
             case .share: "share"
             case .shareLink: "shareLink"
             case .send: "send"
             case .save: "save"
+            case .app(let sheet): "app-" + sheet.id
             }
         }
     }
@@ -231,6 +237,7 @@ private struct ClipCommandsModifier: ViewModifier {
                         onFinished()
                     }
                 case .save: SaveSheet(clips: clips, onSaved: onFinished)
+                case .app(let sheet): AppActionSheetView(sheet: sheet)
                 }
             }
             .confirmDelete($confirmingDelete, title: clips.count == 1 ? "Delete this item?" : "Delete \(clips.count) items?",
@@ -262,6 +269,8 @@ private struct ClipCommandsModifier: ViewModifier {
         case .delete: confirmingDelete = true
         case .select: withMotion { selection?.start(with: clips.first?.id) }
         case .retry: model.retryUpload(clips)
+        case .app(let action):
+            Task { if let first = clips.first, let next = await model.perform(action, with: first) { sheet = .app(next) } }
         }
     }
 }

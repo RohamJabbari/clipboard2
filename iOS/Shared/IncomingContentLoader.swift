@@ -19,7 +19,8 @@ nonisolated enum IncomingContentLoader {
             return .text(text)
         }
         // Anything else is a file (PDFs, documents, archives…).
-        let types = provider.registeredTypeIdentifiers.compactMap(UTType.init)
+        // A file's address comes along as a type of its own; the file's content is what counts.
+        let types = provider.registeredTypeIdentifiers.compactMap(UTType.init).filter { !$0.conforms(to: .url) }
         if let type = types.first(where: { $0.conforms(to: .data) || $0.conforms(to: .content) }) ?? types.first,
            let file = await copyFile(provider, type: type) {
             return .files([file])

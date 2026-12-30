@@ -5,7 +5,8 @@ import SwiftUI
 ///
 /// Launch with `-demo`; also `-demoTab copies|saved|auth|settings`, `-demoLocked` (Auth stays
 /// locked), `-demoFirstSync` (the first-sync screen), `-demoSignIn` (the sign-in sheet),
-/// `-demoEmpty` (no items) and `-demoSignedOut`. The session never syncs: there's no server.
+/// `-demoEmpty` (no items), `-demoSignedOut` and `-demoFiles <folder>` (each file in it as a clip,
+/// for trying what other apps do with it). The session never syncs: there's no server.
 struct DemoData {
     var tab: RootView.Tab
     var locked: Bool
@@ -115,6 +116,12 @@ struct DemoData {
             clip("c13", text: "Thank you for reaching out! I'll get back to you within one business day.",
                  source: "Mail", ago: 12 * 24 * hour, space: space) { saved(&$0, label: "Auto reply", ago: 12 * 24 * hour) },
         ]
+        state.clips += [
+            clip("c14", text: "Lunch with Sam, 14 May 2027 at 12:30, Praterstraße 11, 1020 Wien", source: "Messages",
+                 ago: 26 * hour, space: space),
+            clip("c15", text: "1Z999AA10123456784", source: "Mail", ago: 27 * hour, space: space),
+        ]
+        state.clips += fileClips(space: space)
         // Copied on the Mac, and contents on this device, so the full preview opens offline.
         for index in state.clips.indices {
             switch state.clips[index].id {
@@ -138,6 +145,18 @@ struct DemoData {
         ]
         state.lastSync = .now.addingTimeInterval(-40)
         return state
+    }
+
+    private static func fileClips(space: String) -> [MobileClip] {
+        let args = ProcessInfo.processInfo.arguments
+        guard let folder = args.firstIndex(of: "-demoFiles").flatMap({ args.indices.contains($0 + 1) ? args[$0 + 1] : nil }),
+              let files = try? FileManager.default.contentsOfDirectory(at: URL(filePath: folder), includingPropertiesForKeys: nil)
+        else { return [] }
+        return files.compactMap { file in
+            var clip = try? ClipImporter.makeClip(.files([file]), spaceId: space, options: SaveOptions())
+            clip?.needsPush = false
+            return clip
+        }
     }
 
     static var vault: VaultState {

@@ -209,15 +209,25 @@ struct ClipRow: View {
     let onOpen: () -> Void
     @State private var command: ClipCommand?
 
+    /// The app this item belongs in, as a word under it ("Add to Wallet").
+    private var action: AppAction? {
+        style != .slim && selection?.isActive != true ? AppActions.main(of: clip) : nil
+    }
+
     var body: some View {
-        Button(action: onOpen) {
-            switch style {
-            case .newest, .copy: ClipCard(clip: clip, query: query, isNewest: style == .newest)
-            case .slim: SlimClipRow(clip: clip, query: query)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onOpen) {
+                switch style {
+                case .newest, .copy: ClipCard(clip: clip, query: query, isNewest: style == .newest)
+                case .slim: SlimClipRow(clip: clip, query: query)
+                }
+            }
+            .buttonStyle(.dim)
+            .previewSource(clip.id)
+            if let action {
+                Button(action.title) { command = .app(action) }.buttonStyle(.word)
             }
         }
-        .buttonStyle(.dim)
-        .previewSource(clip.id)
         .selectable(clip.id, in: selection)
         .clipRowActions(clip, canSend: model.canSend, selecting: selection?.isActive == true, command: $command)
         .clipCommands([clip], command: $command)

@@ -144,7 +144,7 @@ private struct PasteControl: UIViewRepresentable {
 
         override init() {
             super.init()
-            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: ["public.image", "public.url", "public.plain-text"])
+            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: ["public.image", "public.url", "public.plain-text", "public.data"])
         }
 
         override func paste(itemProviders: [NSItemProvider]) { paste(itemProviders) }
