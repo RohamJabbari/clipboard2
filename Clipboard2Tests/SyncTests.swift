@@ -1949,8 +1949,44 @@ struct SyncEngineTests {
         try await mac1.engine.tick()
         #expect(mac1.store.count() == 201)
         #expect(mac1.store.item(withID: oldest.id) != nil)
-        #expect(mac1.engine.meta(for: oldest.id.uuidString.lowercased()) == nil)
+        #expect(mac1.engine.meta(for: oldest.id.uuidString.lowercased())?.detached == true)
         #expect(await server.live(space: user.personal).count == 200)
+    }
+
+    // The server's newest 200 aren't always this Mac's: items it lacks push older ones of its own
+    // out. Those went up, were trimmed and went up again on every full pass, images included.
+    @Test func trimmedHistoryIsNotSentAgainUntilCopiedAgain() async throws {
+        let server = FakeSyncServer()
+        let user = try await FakeUser.make("alice", on: server)
+        let mac1 = try FakeDevice(user), mac2 = try FakeDevice(user)
+        let base = Date(timeIntervalSince1970: 100_000)
+        for i in 0..<200 { mac1.store.ingest(.text("newer \(i)"), now: base.addingTimeInterval(Double(i))) }
+        try await mac1.engine.tick()
+
+        // Lets go of the newer ones without deleting them elsewhere, as retention does.
+        try await mac2.engine.tick()
+        let received = mac2.store.items(inSpace: nil)
+        mac2.engine.forget(received.map(\.id))
+        for item in received { mac2.store.removeSynced(item) }
+        mac2.store.commitSynced()
+        let old = try ingestImage(mac2.store, seed: 21, now: base.addingTimeInterval(-500))
+        try await mac2.engine.tick()
+        #expect(await server.item(space: user.personal, id: lower(old.id))?.deleted == "trimmed")
+        let registrations = await server.registrations
+        for _ in 0..<3 {
+            mac2.engine.noteLocalChange()
+            try await mac2.engine.tick()
+        }
+        #expect(await server.putAttempts[lower(old.id)] == 1)
+        #expect(await server.registrations == registrations)
+        #expect(mac2.store.item(withID: old.id) != nil)
+
+        mac2.store.touch(old, now: base.addingTimeInterval(5_000))
+        mac2.engine.noteLocalChange()
+        try await mac2.engine.tick()
+        #expect(await server.putAttempts[lower(old.id)] == 2)
+        let again = await server.item(space: user.personal, id: lower(old.id))
+        #expect(again?.deleted == nil && again?.blobIds.count == 2)
     }
 
     @Test func trimmedHistoryIsDeletedInAGroup() async throws {

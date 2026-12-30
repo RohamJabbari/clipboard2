@@ -541,15 +541,8 @@ final class SyncEngine {
         quietly {
             for meta in metas(inSpace: space.id) where !seen.contains(meta.localId) {
                 if space.isPersonal && meta.category == SyncCategory.history.rawValue {
-                    if let uuid = UUID(uuidString: meta.localId), let item = store.item(withID: uuid) {
-                        meta.detached = true
-                        meta.localStamp = Self.stamp(item)
-                        meta.fingerprint = ""
-                        meta.blobIds = []
-                        meta.fileBlobs = [:]
-                    } else {
-                        context.delete(meta)
-                    }
+                    meta.localStamp = ""
+                    detach(meta)
                 } else {
                     deleteLocal(meta.localId)
                     context.delete(meta)
@@ -559,6 +552,21 @@ final class SyncEngine {
             space.resyncSeen = []
             commitLocal()
         }
+    }
+
+    /// The server let go of a personal history item (it keeps the newest 200) that stays on this
+    /// Mac: the record stays too, so the item isn't sent, trimmed and sent again on every pass. It
+    /// goes up again once it changes from what the server had (copied again, pinned, labelled).
+    private func detach(_ meta: SyncMeta) {
+        guard let uuid = UUID(uuidString: meta.localId), let item = store.item(withID: uuid) else {
+            context.delete(meta)
+            return
+        }
+        meta.detached = true
+        if meta.localStamp.isEmpty { meta.localStamp = Self.stamp(item) }
+        meta.fingerprint = ""
+        meta.blobIds = []
+        meta.fileBlobs = [:]
     }
 
     /// Applies one server item: a newer upsert, a `user` tombstone or a `trimmed` one. `force`
@@ -579,7 +587,10 @@ final class SyncEngine {
             quietly {
                 if deleted == "trimmed" && isPersonal {
                     // The server only keeps the newest 200; this device keeps its longer history.
-                    if let meta { context.delete(meta) }
+                    if let meta {
+                        meta.remoteSeq = max(meta.remoteSeq, remote.seq)
+                        detach(meta)
+                    }
                 } else {
                     deleteLocal(remote.id)
                     if let meta { context.delete(meta) }
@@ -1859,8 +1870,12 @@ final class SyncEngine {
     private func handleTrimmed(_ id: String, spaceId: String) {
         accepted[id] = nil
         quietly {
-            if spaceId != identity.personalSpaceId { deleteLocal(id) }
-            if let meta = meta(for: id) { context.delete(meta) }
+            if spaceId == identity.personalSpaceId {
+                if let meta = meta(for: id) { detach(meta) }
+            } else {
+                deleteLocal(id)
+                if let meta = meta(for: id) { context.delete(meta) }
+            }
             commitLocal()
         }
     }

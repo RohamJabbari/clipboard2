@@ -815,7 +815,7 @@ username or email local part (`name`), never the email.
 3. **Pull.** Page through `changes` and apply each item:
    - **Newer upsert:** decrypt. For a clip with images, download and decrypt the blobs and write them to the blob store **before** inserting or updating the item.
    - **`user` tombstone:** delete locally.
-   - **`trimmed` tombstone:** in the personal space, stop tracking the item but keep the local copy. In a group, delete it locally.
+   - **`trimmed` tombstone:** in the personal space, keep the local copy, and don't upload it again until it changes (it would be trimmed again at once). In a group, delete it locally.
    - Store the fingerprint and `remoteSeq`, then advance `since`.
 4. **Push.** Compare the local items of each space against the meta table:
    - **New or changed fingerprint:** encrypt and `PUT`. Upload new blobs first.
