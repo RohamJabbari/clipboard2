@@ -306,6 +306,8 @@ final class SyncAccount {
     @ObservationIgnored private var announcedSecurity: Set<String> = []
     /// A new device or recovery wants attention: what to say ("“MacBook” wants to sign in").
     @ObservationIgnored var onSecurityAlert: ((String) -> Void)?
+    /// A new device asks to be let in (told once per request).
+    @ObservationIgnored var onDeviceRequest: (() -> Void)?
 
     @ObservationIgnored private let credentials: any SyncSessionStore
     @ObservationIgnored private let prefs: Preferences
@@ -2061,6 +2063,7 @@ extension SyncAccount {
         var alerts: [String] = []
         for request in deviceRequests where announcedSecurity.insert("device:\(request.id)").inserted {
             alerts.append("“\(request.deviceName ?? PasswordlessText.platform(request.platform))” wants to sign in to your Sync account")
+            onDeviceRequest?()
         }
         for recovery in accountRecoveries where announcedSecurity.insert("recovery:\(recovery.id)").inserted {
             alerts.append("Someone started recovering your Sync account. Cancel it if it isn't you.")

@@ -111,7 +111,8 @@ tokens become an email-codes account exactly as if added in Settings → Email C
 3. The new device shows its number big, the window, and a countdown; it polls
    `POST /v1/auth/device-requests/:id/poll` every 2 s.
 4. Signed-in devices see `security` move in `GET /v1/heads`, fetch `GET /v1/device-requests`, and
-   show an inline card (Settings → Sync, top) plus a system notification. The card shows device
+   show an inline card (Settings → Sync, top) plus a system notification, which opens it. A Mac also
+   shows the card in a floating window, without taking the keyboard focus. The card shows device
    name, platform, approximate location, time, requested window, "New location" when it applies,
    three number buttons (disabled for 3 s), and **This wasn't me**.
 5. Picking a number: the approver's client checks it against the number it derives from `devPub`;
