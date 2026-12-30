@@ -761,6 +761,10 @@ actor FakeSyncServer {
         if deviceRequests[id]?.uid == uid { deviceRequests[id]?.status = "denied" }
     }
 
+    func cancelDeviceLogin(id: String, secret: String) {
+        if let request = deviceRequests[id], request.secret == secret, request.status == "pending" { deviceRequests[id]?.status = "cancelled" }
+    }
+
     func pollDeviceLogin(id: String, secret: String) throws -> DeviceLoginPoll {
         guard let request = deviceRequests[id], request.secret == secret else {
             throw SyncAPIError.server(status: 404, code: "not_found", message: "", retryAfter: nil)
@@ -1271,6 +1275,7 @@ nonisolated struct FakeClient: SyncService {
         try await server.login(email: email, authKey: authKey, deviceName: deviceName)
     }
     func pollDeviceLogin(id: String, secret: String) async throws -> DeviceLoginPoll { try await server.pollDeviceLogin(id: id, secret: secret) }
+    func cancelDeviceLogin(id: String, secret: String) async throws { await server.cancelDeviceLogin(id: id, secret: secret) }
     func deviceRequests() async throws -> [PendingDeviceRequest] { await server.pendingDeviceRequests(uid: try await caller()) }
     func approveDeviceRequest(id: String, number: Int, wrappedAccountKey: Data?) async throws {
         try await server.approveDeviceRequest(uid: try await caller(), id: id, number: number, wrappedAccountKey: wrappedAccountKey)
