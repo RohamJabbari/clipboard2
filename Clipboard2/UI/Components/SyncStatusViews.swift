@@ -8,6 +8,8 @@ nonisolated enum SyncIndicator: Equatable, Sendable {
     case synced(Date?)
     case syncing
     case offline
+    /// The last sync didn't finish (the server's rate limit); it starts again by itself.
+    case waiting
     case error(String)
 
     enum Tone: Equatable { case ok, busy, warning, problem }
@@ -24,6 +26,7 @@ nonisolated enum SyncIndicator: Equatable, Sendable {
         case .synced(let date): date.map { "Synced · \(Self.ago($0, now: now))" } ?? "Synced"
         case .syncing: "Syncing…"
         case .offline: "Offline"
+        case .waiting: "Waiting to sync…"
         case .error(let message): message.isEmpty ? "Sync failed" : message
         }
     }
@@ -32,7 +35,7 @@ nonisolated enum SyncIndicator: Equatable, Sendable {
         switch self {
         case .hidden, .synced: .ok
         case .syncing: .busy
-        case .offline: .warning
+        case .offline, .waiting: .warning
         case .error: .problem
         }
     }
@@ -70,6 +73,7 @@ extension SyncAccount {
         case .idle: .synced(lastSyncAt)
         case .syncing: .syncing
         case .offline: .offline
+        case .waiting: .waiting
         case .error(let message): .error(message)
         case .signedOut: .hidden
         }

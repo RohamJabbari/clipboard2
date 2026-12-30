@@ -11,9 +11,8 @@ struct SessionWindowPicker: View {
     @Binding var acknowledgement: String
 
     var body: some View {
-        Picker("Stay signed in", selection: $window) {
-            ForEach(SessionWindow.presets, id: \.self) { Text($0.title).tag($0) }
-        }
+        MenuChoice(name: "Stay signed in", selection: $window, values: Array(SessionWindow.presets), title: \.title)
+            .listRowSeparator(.hidden, edges: .bottom)
         if window == .indefinitely {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Staying signed in indefinitely", systemImage: "exclamationmark.shield.fill")
@@ -32,7 +31,8 @@ struct SessionWindowPicker: View {
             }
         } else {
             Text("After that, this iPhone signs out by itself and removes everything it synced.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(Theme.soft)
+                .listRowSeparator(.hidden, edges: .top)
         }
     }
 }
@@ -45,24 +45,23 @@ struct DeviceLoginWaitingSection: View {
     let progress: DeviceLoginProgress
 
     var body: some View {
-        Section("Waiting for Approval") {
+        Titled("Waiting for Approval") {
             if progress.isWaiting {
-                VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text("On a Mac or iPhone that's already signed in, open Settings and pick this number:")
-                        .multilineTextAlignment(.center)
                     BigNumber(number: progress.number)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let left = max(0, Int(progress.expiresAt.timeIntervalSince(context.date)))
                         Text("\(left / 60):\(String(format: "%02d", left % 60)) left · stays signed in \(progress.window.title.lowercased())")
-                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                            .font(.footnote.monospacedDigit()).foregroundStyle(Theme.soft)
                     }
                     ProgressView()
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
                 Button("Cancel", role: .cancel) { model.cancelDeviceLogin() }
             } else {
-                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(Theme.Tint.warning)
+                Text(message).foregroundStyle(Theme.Tint.warning)
                 Button("Start Again") { model.cancelDeviceLogin() }
             }
         }
@@ -86,24 +85,21 @@ struct RecoveryWaitingSection: View {
     let progress: RecoveryProgress
 
     var body: some View {
-        Section("Recovering Your Account") {
+        Titled("Recovering Your Account") {
             if progress.status == .waiting {
-                VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text("Tell your recovery contacts this number. They pick it in Settings on their device:")
-                        .multilineTextAlignment(.center)
                     BigNumber(number: progress.number)
                     Text("Approved by \(progress.approvals) of \(progress.needed) · ready \(progress.releaseAt.formatted(date: .abbreviated, time: .shortened)) at the earliest")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                        .font(.footnote).foregroundStyle(Theme.soft)
                     Text("Your other devices (if any) are told and can stop this. You can close the app; the recovery continues.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                        .font(.footnote).foregroundStyle(Theme.soft)
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
                 Button("Stop Recovery", role: .destructive) { model.cancelRecoveryHere() }
             } else {
-                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(Theme.Tint.warning)
+                Text(message).foregroundStyle(Theme.Tint.warning)
                 Button("OK") { model.dismissRecovery() }
             }
         }
@@ -128,10 +124,7 @@ private struct BigNumber: View {
         Text("\(number)")
             .font(Theme.Font.heroNumber)
             .monospacedDigit()
-            .foregroundStyle(Theme.brandGradient)
-            .padding(.horizontal, Theme.Space.xl)
-            .padding(.vertical, Theme.Space.xs)
-            .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+            .foregroundStyle(Theme.mark)
             .accessibilityLabel("Number \(number)")
     }
 }
@@ -145,7 +138,7 @@ struct SecurityAlertsSection: View {
     var body: some View {
         if !security.accountRecoveries.isEmpty || !security.deviceRequests.isEmpty || !security.helpRequests.isEmpty
             || security.invitations.contains(where: { !$0.accepted }) {
-            Section("Needs Your Attention") {
+            Titled("Needs Your Attention") {
                 ForEach(security.accountRecoveries) { AccountRecoveryBanner(security: security, recovery: $0) }
                 ForEach(security.deviceRequests) { DeviceRequestCard(security: security, request: $0) }
                 ForEach(security.helpRequests) { RecoveryHelpCard(security: security, help: $0) }
@@ -182,7 +175,7 @@ private struct DeviceRequestCard: View {
             Label("“\(request.deviceName ?? "Unnamed device")” wants to sign in", systemImage: "iphone.and.arrow.forward")
                 .font(.headline)
             Text("\(PasswordlessText.platform(request.platform)) · \(PasswordlessText.location(country: request.country, city: request.city) ?? "Location unknown") · \(Date(syncMillis: request.createdAt).formatted(date: .omitted, time: .shortened)) · stays signed in \(SessionWindow(milliseconds: request.windowMs).title.lowercased())")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(Theme.soft)
             if request.newCountry == true {
                 Label("New location: this account has never signed in from there.", systemImage: "globe")
                     .font(.footnote).foregroundStyle(Theme.Tint.warning)
@@ -192,13 +185,14 @@ private struct DeviceRequestCard: View {
             NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: request.id, devicePublicKey: request.devicePublicKey)) { pick in
                 action.run { try await security.approve(request, picked: pick) }
             }
+            .buttonStyle(WordStyle(font: Theme.Font.code))
             .disabled(busy)
             HStack {
                 Button("Not Now") { action.run { try await security.deny(request, block: false) } }
                 Spacer()
                 Button("This Wasn't Me", role: .destructive) { action.run { try await security.deny(request, block: true) } }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.word)
             .disabled(busy)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
@@ -216,12 +210,11 @@ private struct AccountRecoveryBanner: View {
         let action = CardAction(busy: $busy, error: $error)
         VStack(alignment: .leading, spacing: 8) {
             Label("Someone is recovering your account", systemImage: "exclamationmark.octagon.fill")
-                .font(.headline).foregroundStyle(.red)
+                .font(.headline).foregroundStyle(Theme.Tint.danger)
             Text("On “\(recovery.deviceName ?? "a device")” (\(PasswordlessText.location(country: recovery.country, city: recovery.city) ?? "location unknown")), started \(Date(syncMillis: recovery.createdAt).formatted(date: .abbreviated, time: .shortened)). \(recovery.approvals) of \(recovery.needed) contacts approved. It completes \(Date(syncMillis: recovery.releaseAt).formatted(date: .abbreviated, time: .shortened)) unless you stop it.")
                 .font(.callout)
             Button("Cancel Recovery", role: .destructive) { action.run { try await security.cancel(recovery) } }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .buttonStyle(.sign)
                 .disabled(busy)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
@@ -244,9 +237,10 @@ private struct RecoveryHelpCard: View {
             NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: help.id, devicePublicKey: help.devicePublicKey)) { pick in
                 action.run { try await security.approve(help, picked: pick) }
             }
+            .buttonStyle(WordStyle(font: Theme.Font.code))
             .disabled(busy)
             Button("Decline", role: .destructive) { action.run { try await security.deny(help) } }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 .disabled(busy)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
@@ -271,9 +265,9 @@ private struct RecoveryInvitationRow: View {
                 Button("Decline") { action.run { try await security.decline(invitation) } }
                 Spacer()
                 Button("Accept") { action.run { try await security.accept(invitation) } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.smallSign)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.word)
             .disabled(busy)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
         }
@@ -296,7 +290,7 @@ struct ContactsView: View {
     }
 
     var body: some View {
-        List {
+        Paper {
             Section {
                 HStack {
                     TextField("Username", text: $username)
@@ -309,13 +303,13 @@ struct ContactsView: View {
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(Theme.Tint.warning) }
             } header: {
-                Text("Add a contact")
+                Text("Add a contact").paperHeader()
             } footer: {
-                Text("They see your request and accept it. Then you can send each other items, and vouch for each other's recovery.")
+                Text("They see your request and accept it. Then you can send each other items, and vouch for each other's recovery.").paperFooter()
             }
 
             if !security.contactRequests.incoming.isEmpty {
-                Section("Requests") {
+                Titled("Requests") {
                     ForEach(security.contactRequests.incoming) { request in
                         HStack {
                             Label(request.name, systemImage: "person.crop.circle.badge.plus")
@@ -327,27 +321,27 @@ struct ContactsView: View {
                                     await model.syncNow()
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.smallSign)
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.word)
                     }
                 }
             }
             if !security.contactRequests.outgoing.isEmpty {
-                Section("Waiting for them") {
+                Titled("Waiting for them") {
                     ForEach(security.contactRequests.outgoing) { request in
                         HStack {
                             Label(request.name, systemImage: "clock")
                             Spacer()
                             Button("Cancel") { run { try await security.dismiss(request) } }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.word)
                         }
                     }
                 }
             }
-            Section("Contacts") {
+            Titled("Contacts") {
                 if contacts.isEmpty {
-                    Text("No contacts yet.").foregroundStyle(.secondary)
+                    Text("No contacts yet.").foregroundStyle(Theme.soft)
                 }
                 ForEach(contacts) { contact in
                     Label(contact.name, systemImage: "person.crop.circle")
@@ -357,9 +351,9 @@ struct ContactsView: View {
                 Section {
                     ForEach(security.vouchingFor) { Label($0.name, systemImage: "person.badge.shield.checkmark") }
                 } header: {
-                    Text("You vouch for")
+                    Text("You vouch for").paperHeader()
                 } footer: {
-                    Text("When one of them recovers their account, their request shows in Settings with a number to pick.")
+                    Text("When one of them recovers their account, their request shows in Settings with a number to pick.").paperFooter()
                 }
             }
         }

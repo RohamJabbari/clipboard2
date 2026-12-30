@@ -98,7 +98,7 @@ private struct SyncSignInSection: View {
             Text("Sync")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Keeps recent history (newest 200 items), saved items, snippets and secrets in step across your Macs, iPhones and PCs, and shares items with groups. Everything is encrypted on your devices before upload: neither the server nor Origin can read it. New accounts need an invite code: a sign-up code, or a group's invite code (you join that group right away).")
+                Text("Keeps recent history (newest 200 items), saved items, snippets and secrets in step across your Macs, iPhones and PCs, and shares items with groups. Everything is encrypted on your devices before upload: neither the server nor Origin can read it. New here? Sign in with your Origin account and create your Clipboard2 account; no invite code needed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 PrivacyNoticeLink()
@@ -208,6 +208,8 @@ private struct SyncStatusSection: View {
                     if sync.isSyncing {
                         ProgressView().controlSize(.small)
                         Text("Syncing…").foregroundStyle(.secondary)
+                    } else if sync.status == .waiting {
+                        Text("Waiting to sync…").foregroundStyle(.orange)
                     } else if let last = sync.lastSyncAt {
                         TimelineView(.periodic(from: .now, by: 30)) { _ in
                             Text(last.formatted(.relative(presentation: .named)))
@@ -449,7 +451,7 @@ private struct GroupManageSheet: View {
                     } header: {
                         Text("Invites")
                     } footer: {
-                        Text("Anyone with the code can join, so send it privately. With an account, they enter it under Settings → Sync → Join a Group; someone new uses it as the invite code when creating their account.")
+                        Text("Anyone with the code can join, so send it privately. With an account, they enter it under Settings → Sync → Join a Group; someone new creates an account with Origin first.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

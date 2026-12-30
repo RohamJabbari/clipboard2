@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// A row's quiet mark for an item not on the server yet: an arrow while it waits, a warning when
-/// it isn't uploading (refused, or failing again and again). Nothing once it's uploaded.
-struct UploadBadge: View {
-    let state: UploadState
-
-    var body: some View {
-        switch state {
-        case .uploaded:
-            EmptyView()
-        case .waiting:
-            Image(systemName: "arrow.up.circle")
-                .foregroundStyle(.tertiary)
-                .accessibilityLabel("Waiting to upload")
-        case .failed:
-            Image(systemName: "exclamationmark.arrow.circlepath")
-                .foregroundStyle(Theme.Tint.warning)
-                .accessibilityLabel("Not uploaded")
-        }
-    }
-}
-
 /// The preview's line about uploading: waiting, or not uploaded with why and Retry.
 struct UploadStatusBanner: View {
     let state: UploadState
@@ -31,27 +10,21 @@ struct UploadStatusBanner: View {
         case .uploaded:
             EmptyView()
         case .waiting:
-            Label("Waiting to upload", systemImage: "arrow.up.circle")
+            Text("Waiting to upload")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, Theme.Space.xs)
+                .foregroundStyle(Theme.soft)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Space.edge)
         case .failed(let reason):
-            HStack(alignment: .top, spacing: Theme.Space.m) {
-                Image(systemName: "exclamationmark.arrow.circlepath").foregroundStyle(Theme.Tint.warning)
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Not uploaded").font(.subheadline.weight(.semibold))
-                    Text(reason).font(.caption).foregroundStyle(.secondary)
+                    Text("Not uploaded").font(Theme.Font.rowTitle).foregroundStyle(Theme.Tint.warning)
+                    Text(reason).font(.footnote).foregroundStyle(Theme.soft)
                 }
                 Spacer(minLength: 0)
-                Button("Retry", action: retry)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                Button("Retry", action: retry).buttonStyle(.word)
             }
-            .padding(Theme.Space.m)
-            .background(Theme.Tint.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            .padding(.horizontal, Theme.Space.l)
-            .padding(.vertical, Theme.Space.xs)
+            .padding(.horizontal, Theme.Space.edge)
             .accessibilityElement(children: .combine)
         }
     }

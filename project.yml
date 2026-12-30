@@ -18,8 +18,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
-    MARKETING_VERSION: "1.13.5"
-    CURRENT_PROJECT_VERSION: "39"
+    MARKETING_VERSION: "1.15.0"
+    CURRENT_PROJECT_VERSION: "44"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and
@@ -58,8 +58,8 @@ targets:
     info:
       path: Clipboard2/Info.plist
       properties:
-        CFBundleDisplayName: clipboard2-origin
-        CFBundleName: clipboard2-origin
+        CFBundleDisplayName: Clipboard2
+        CFBundleName: Clipboard2
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
@@ -67,8 +67,8 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"
         CFBundleURLTypes:
-          - CFBundleURLName: at.softmaze.Clippy.test
-            CFBundleURLSchemes: [clipboard2test]
+          - CFBundleURLName: at.softmaze.Clippy
+            CFBundleURLSchemes: [clipboard2, clippy]
         UTExportedTypeDeclarations:
           # Encrypted backups (docs/BACKUP-FORMAT.md).
           - UTTypeIdentifier: at.softmaze.clippy.backup
@@ -80,40 +80,32 @@ targets:
           - UTTypeIdentifier: at.softmaze.clippy.clip-reference
             UTTypeDescription: Clipboard2 Item
             UTTypeConformsTo: [public.data]
-        # Sparkle is switched off in this flavour: the released feed would replace this
-        # test build with the released app. The feed address is a deliberate dead end.
-        SUFeedURL: https://localhost/clipboard2-origin-has-no-updates
-        SUPublicEDKey: EYXl4+z6FlFfMyGuKf4+WHXcB3c8WHA6ThmEj4pPwwI=
-        SUEnableAutomaticChecks: false
+        # Sparkle: hourly update checks against the appcast in the GitHub repo.
+        SUFeedURL: https://raw.githubusercontent.com/RohamJabbari/clipboard2-macOS/main/appcast.xml
+        SUPublicEDKey: HQtzvAyxBG77msZldXw45FxebXeVVE/h2dbkBvxX7kk=
+        SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 3600
-        SUAllowsAutomaticUpdates: false
+        SUAllowsAutomaticUpdates: true
         # Updates download quietly and install on quit (Settings → General → Updates).
-        SUAutomaticallyUpdate: false
-        # Hides Updates in Settings and never starts Sparkle (UpdateController.isAvailable).
-        Clipboard2UpdatesOff: true
+        SUAutomaticallyUpdate: true
         SUVerifyUpdateBeforeExtraction: true
         NSServices:
           - NSMenuItem:
-              default: clipboard2-origin Actions…
+              default: Clipboard2 Actions…
             NSMessage: clippyActions
-            NSPortName: clipboard2-origin
+            NSPortName: Clipboard2
             NSSendTypes: [public.utf8-plain-text, NSStringPboardType]
             NSRequiredContext: {}
           - NSMenuItem:
-              default: Paste Text from Clipboard Image (test)
+              default: Paste Text from Clipboard Image
             NSMessage: pasteTextFromImage
-            NSPortName: clipboard2-origin
+            NSPortName: Clipboard2
             NSReturnTypes: [public.utf8-plain-text, NSStringPboardType]
             NSRequiredContext: {}
     settings:
       base:
-        # A separate app: its own name, bundle id, data folder and keychain entries, so it
-        # installs next to the released Clipboard2 without touching it.
-        PRODUCT_NAME: clipboard2-origin
-        # The Swift module keeps its name: code and tests refer to `Clipboard2.`.
-        PRODUCT_MODULE_NAME: Clipboard2
-        # Keeps the id from when it was called clipboard2-test: data and sign-in live under it.
-        PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.Clippy.test
+        PRODUCT_NAME: Clipboard2
+        PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.Clippy
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_APP_SANDBOX: NO
         COMBINE_HIDPI_IMAGES: YES
@@ -125,7 +117,7 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
       configs:
         Debug:
-          PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.Clippy.test.debug
+          PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.Clippy.debug
         Release:
           # Notarization rejects the debugger entitlement Xcode injects by default.
           CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
@@ -200,9 +192,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: at.softmaze.ClippyTests
         GENERATE_INFOPLIST_FILE: YES
-        # The host app is named clipboard2-origin in this flavour, not after its target.
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/clipboard2-origin.app/Contents/MacOS/clipboard2-origin
-        BUNDLE_LOADER: $(TEST_HOST)
 
   # iOS app (docs/features/ios.md). Shares Core/ with the Mac app. Apple Development, automatic
   # signing: Developer ID can't sign iOS. Simulator builds need no provisioning profile.
@@ -222,9 +211,8 @@ targets:
       # Sign in with Origin's web part, shared with the Mac app (needs the OriginIdentity package,
       # so not in Core, which the extensions compile too).
       - path: Clipboard2/Sync/OriginWebSignIn.swift
-      # Approving Origin sign-ins: the poll and prompt state, and the prompt itself.
+      # Approving Origin sign-ins: the poll and prompt state (the sheet is iOS/App/OriginApprovalSheet).
       - path: Clipboard2/Sync/OriginApprovals.swift
-      - path: Clipboard2/UI/Components/OriginApprovalView.swift
     info:
       path: iOS/App/Info.plist
       properties:
@@ -234,6 +222,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         UILaunchScreen: {}
+        # Barlow (iOS/Design/Fonts), the type of the headings.
+        UIAppFonts: [BarlowSemiCondensed-600.ttf, BarlowSemiCondensed-700.ttf]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -242,6 +232,11 @@ targets:
         # compliance question and go straight to TestFlight testers.
         ITSAppUsesNonExemptEncryption: false
         NSFaceIDUsageDescription: Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.
+        # Adding a copied contact card, number or address, and a picture (AppActionRunner).
+        NSContactsUsageDescription: Clipboard2 uses Contacts to add a contact, number or address you copied, when you tap Add to Contacts.
+        NSPhotoLibraryAddUsageDescription: Clipboard2 adds the pictures and videos you choose to Photos.
+        # The apps an item can be handed to by their own address (AppActions → Installed).
+        LSApplicationQueriesSchemes: [rooz, comgooglemaps, whatsapp]
         # Pushes about new copies wake the app to sync (PROTOCOL.md → Push).
         UIBackgroundModes: [remote-notification]
         # Read at run time to name the shared Keychain group (SharedContainer.swift).
@@ -365,6 +360,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppIdentifierPrefix: $(AppIdentifierPrefix)
+        # Barlow (iOS/Design/Fonts), the type of the headings.
+        UIAppFonts: [BarlowSemiCondensed-600.ttf, BarlowSemiCondensed-700.ttf]
         NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services

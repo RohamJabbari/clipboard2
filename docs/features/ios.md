@@ -47,35 +47,33 @@ SwiftData models, `AuthSource.of(SecretRef)`, `CodeBatch.make(for: Authenticator
 
 ## Design (`iOS/Design`)
 
-The iPhone app is the Mac app's sibling: the same look, adapted to touch. Every screen styles
-itself through a small design system shared by the app and the share extension:
+The look all of the apps share, first made for Gipfel (`docs/design/look.md` in the origin
+repository): large words on paper. No cards, boxes or icons beside words; space, type size and a
+thin line set things apart. The app and the share extension style themselves through it:
 
-- **Theme:** spacing, the Mac's corner radii (chips 8, rows 10, cards 14, panel 22), the system
-  accent (the Mac has none of its own; blue, like the icon), and the Mac's tints per kind of item:
-  links and folders blue, email and phone teal, JSON and commands indigo, credentials orange,
-  groups purple, authenticators green, text messages mint. The icon's sky-to-indigo gradient is
-  only for hero moments (sign-in, first sync, locked Auth). Light and dark come from the grouped
-  system colours (canvas, cards on it, hairline edges).
-- **Components:** `ContentBadge` (the Mac's tinted tile: a colour shows its swatch, a link a
-  chain, code braces, a credential a shield, images their thumbnail, files a symbol for their
-  type), `SourceIcon` (a site's letter on the Mac's stable colour), `FilterChip`/`ChipBar` (the
-  Mac panel's chips), cards and card rows, `SectionHeading` ("Today", a site), `EmptyState`,
-  `SkeletonRow`, `ToastView` (the Mac's `ActionToast`, with a success haptic and a VoiceOver
-  announcement), `CountdownRing` (red for the last 5 s), `TagLabel`, `TileLabel`, `BrandMark`,
-  the prominent button, and `SearchHighlight` (matches in yellow, like the Mac).
-- **Motion:** `Motion.quick` and `Motion.morph` (the Mac's chip spring), always through
-  `.motion(_:value:)` or `withMotion`, which turn into no animation with Reduce Motion.
-- **Tab layout** (`TabScreen`): every list tab (Copies, Saved, Auth) has its name and filter chips
-  fixed at the top and its search field at the bottom, just above the tab bar. A plain stack, so
-  it holds in portrait, landscape and after rotating (the chips used to sit in a `safeAreaInset`
+- **Theme:** paper and charcoal, soft text, the icon's blue for the sign, and one colour for each
+  thing a word can do (blue go or open, violet groups, green done, amber careful, red delete).
+  Headings, tabs and buttons in Barlow Semi Condensed (shipped in `Fonts/`, OFL), all else in the
+  system's type.
+- **Buttons** (`Sign`): one sign per screen, pointing right, for the next step (`.sign`,
+  `.smallSign`; `PasteSign` is iOS's own paste button in that shape). Everything else is a word
+  (`.word`, `.word(color)`), at least 44 pt to touch.
+- **The wire** (`Wire`): the app's one ornament, a wire that bends into a paperclip. It shows how
+  far something is (first sync, pulling to sync, a code's time) and its bend marks the open tab.
+- **Pages** (`Paper`, `Titled`, `SheetSign`): lists and forms as lines on the page, and the sign
+  at the bottom of a sheet, above the keyboard.
+- **Motion:** `Motion.quick`, `.morph` and `.fade`, always through `.motion(_:value:)` or
+  `withMotion`, which turn into no animation with Reduce Motion. The mark slides between tabs and
+  can be dragged along them; an item grows out of its row and closes by dragging down (iOS 18).
+- **Tab layout** (`TabScreen`): every list tab (Copies, Saved, Auth) has its name and filters
+  fixed at the top and its search line at the bottom, just above the tabs. A plain stack, so
+  it holds in portrait, landscape and after rotating (the filters used to sit in a `safeAreaInset`
   and ended up over the first row after a rotation). Settings has neither.
-- **Screens:** Copies as cards grouped by day, with filter chips (All, Text, Links, Images, Files,
-  Saved), type-aware text (a link shows its site, code is monospaced, a colour its swatch, a
-  credential stays hidden), images as a wide thumbnail, files by name, size and type. Saved has one
-  slim row per folder or item. Saved and Auth show "Me" and each group as sections, with chips
-  (All, Me, each group) to pick one. Auth groups cards by site within them, with large monospaced
-  codes and a ring; locked, it shows the mark and one Unlock button. Settings starts with the
-  account and sync status. On iPad the sections sit in a sidebar.
+- **Screens:** Copies grouped by day, the newest one large, with filters as words (All, Text,
+  Links, Images, Files, Saved); a link shows its site, code is monospaced, a colour its swatch, a
+  credential stays hidden. Saved has one slim row per folder or item. Saved and Auth show "Me" and
+  each group as sections, with a word for each to pick one. Auth has large codes over a line that
+  runs out; locked, it shows the wire and one Unlock sign. On iPad the sections sit in a sidebar.
 - **Items** (`ClipActions`, `ItemPreview`): a tap opens the preview, full screen: images, PDFs and
   other files in QuickLook (zoom, every page), text in full and selectable, a link with its address
   and Open; swipe for the next item. Every item has the same commands in its long-press menu, the
@@ -83,6 +81,28 @@ itself through a small design system shared by the app and the share extension:
   Copy, Share (the system share sheet with the image or files themselves), Send to, Save to (a
   label and a place, personal or a group's), Delete after a confirmation. Folders rename and delete
   (their contents move up a level, like on the Mac).
+- **Other apps** (`AppActions`, `AppActionRunner`, `CalendarEvents`): an item that belongs in another
+  app says so. The best action is a button on its card and in its preview; all of them are at the top
+  of its menu. Which ones, the best first:
+
+  | Copied | Actions |
+  |---|---|
+  | Wallet pass (`.pkpass`, one or several) | Add to Wallet (opens in Wallet when it's there already), Rooz, Calendar |
+  | Calendar file or text (`.ics`, `.ical`) | Add to Rooz, Add to Calendar |
+  | Contact card (`.vcf`, `.vcard` or its text) | Add to Contacts (new, or into an existing contact) |
+  | A text with a date (up to 1000 characters) | Add to Rooz, Add to Calendar, with the first line as title and an address as place |
+  | A text with an address | Open in Maps, Google Maps |
+  | Phone number | Call, Send a message, WhatsApp (with a country code), Add to Contacts |
+  | Email address | Write an email, Add to Contacts |
+  | Parcel number (UPS; DHL; Austrian and German post) | Track with the carrier, only for numbers with a sure format or check digit |
+  | Link, pictures and videos, other files | Open Link, Save to Photos, Save to Files (menu only) |
+
+  Rooz, Google Maps and WhatsApp show only when installed (`LSApplicationQueriesSchemes`). A date counts
+  when it's still to come and has a time or a full date; "tomorrow at 3" only on the day it was copied.
+  Credentials get no actions. Wallet, Calendar, Contacts and Files add through the system's own sheets,
+  so nothing is added without a tap there; calendar access is never asked for. iOS has no reader for
+  `.ics`, so `ICSParser` is ours (time zones, Outlook's zone names, all-day, repeats, alerts). Not read:
+  `.pkpasses` bundles.
 - **Selecting** (`Selection`): Select in a tab's header (or Select in a row's menu) puts circles on
   the rows; a tap toggles, the title counts what's chosen, Select all and Cancel sit beside it, and
   a bar replaces the search field. In Copies and Saved the bar is the same commands for all of
@@ -103,7 +123,7 @@ itself through a small design system shared by the app and the share extension:
   join with a code, leave or delete, each confirmed.
 - **Sample data:** Debug builds launched with `-demo` show made-up items (`iOS/App/DemoData.swift`)
   and never sync; `-demoTab saved|auth|settings`, `-demoLocked`, `-demoFirstSync`, `-demoSignIn`,
-  `-demoEmpty` and `-demoSignedOut` pick the screen. Use it for screenshots, never real data.
+  `-demoEmpty` and `-demoSignedOut` pick the screen; `-demoFiles <folder>` adds each file in it as a clip. Use it for screenshots, never real data.
 
 `ClipContent` (what a text is) and `FolderCaption` moved from the Mac app to `Core/Clips`, so
 both platforms classify and caption alike.
@@ -364,6 +384,8 @@ and isn't needed because the action ships with the app. So:
   as sections, vault edits (stamping, last write wins, a push racing an edit, tombstones, refusals
   reported once, vaults from earlier builds), notes going into a site's origin, the login, secret
   and authenticator drafts (validation, kept fields, pasted links), deleting and renaming folders.
+- `AppActionsTests`: which apps each kind of item is offered to, parcel check digits, dates that count and
+  don't, the links handed to other apps, `.ics` files (folded lines, zones, all-day, repeats), Rooz's link.
 - `PushLaneTests` (against an in-memory server behind `SyncAPI`'s transport): a change pushed
   without a pull, a sync pushing before it pulls, a push not waiting for a long pull or a re-read,
   two pushes at once sending an item once, what counts as waiting. Also `UploadStateTests` and

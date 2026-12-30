@@ -1,11 +1,8 @@
 APP_NAME   := Clipboard2
-# This branch builds a separate test flavour that talks to the origin server.
-PRODUCT    := clipboard2-origin
-BUNDLE_ID  := at.softmaze.Clippy.test
 PROJECT    := $(APP_NAME).xcodeproj
 SCHEME     := $(APP_NAME)
 DERIVED    := build
-RELEASE_APP := $(DERIVED)/Build/Products/Release/$(PRODUCT).app
+RELEASE_APP := $(DERIVED)/Build/Products/Release/$(APP_NAME).app
 INSTALL_DIR := /Applications
 
 .PHONY: all generate build debug test install run icon pkg release ios-build ios-test windows-test windows-release server-test server-deploy clean
@@ -15,9 +12,9 @@ INSTALL_DIR := /Applications
 DEVID_APP := $(shell security find-identity -v -p codesigning 2>/dev/null | grep -c "Developer ID Application")
 ifneq ($(DEVID_APP),0)
 SIGN_ARGS := CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM=XWTH2647FF CODE_SIGN_STYLE=Manual OTHER_CODE_SIGN_FLAGS=--timestamp
-# No system AutoFill in this flavour: its profiles are for the released app's ids, and the
-# extension would share the released app's Keychain group.
-AUTOFILL_ARGS = $(info   AutoFill: off in the clipboard2-origin flavour)
+# System AutoFill when both provisioning profiles are in ~/.clipboard2/profiles
+# (docs/features/autofill-setup.md); otherwise one line says it was skipped. Only read by `build`.
+AUTOFILL_ARGS = $(shell scripts/autofill-profiles.sh)
 else
 AUTOFILL_ARGS = $(info   AutoFill: skipped (needs a Developer ID Application certificate))
 endif
@@ -40,14 +37,14 @@ test: generate
 		-derivedDataPath $(DERIVED) -destination 'platform=macOS' test -quiet
 
 install: build
-	@osascript -e 'tell application id "$(BUNDLE_ID)" to quit' >/dev/null 2>&1 || true
+	@osascript -e 'tell application id "at.softmaze.Clippy" to quit' >/dev/null 2>&1 || true
 	@sleep 1
-	@pkill -x $(PRODUCT) >/dev/null 2>&1 || true
-	@pkill -x clipboard2-test >/dev/null 2>&1 || true
-	rm -rf "$(INSTALL_DIR)/$(PRODUCT).app" "$(INSTALL_DIR)/clipboard2-test.app"
+	@pkill -x $(APP_NAME) >/dev/null 2>&1 || true
+	@pkill -x Clippy >/dev/null 2>&1 || true
+	rm -rf "$(INSTALL_DIR)/$(APP_NAME).app" "$(INSTALL_DIR)/Clippy.app"
 	cp -R "$(RELEASE_APP)" "$(INSTALL_DIR)/"
-	codesign --verify --strict "$(INSTALL_DIR)/$(PRODUCT).app"
-	open "$(INSTALL_DIR)/$(PRODUCT).app"
+	codesign --verify --strict "$(INSTALL_DIR)/$(APP_NAME).app"
+	open "$(INSTALL_DIR)/$(APP_NAME).app"
 
 run: install
 

@@ -14,28 +14,25 @@ struct GroupsView: View {
     }
 
     var body: some View {
-        List {
+        Paper {
             Section {
                 ForEach(groups) { group in
                     NavigationLink {
                         GroupDetailView(groupId: group.id)
                     } label: {
-                        HStack(spacing: Theme.Space.m) {
-                            ContentBadge(kind: .group, size: 32)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(group.name)
-                                Text(GroupCenter.caption(group)).font(.caption).foregroundStyle(.secondary)
-                            }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.name).font(Theme.Font.rowTitle)
+                            Text(GroupCenter.caption(group)).font(Theme.Font.rowSubtitle).foregroundStyle(Theme.soft)
                         }
                     }
                 }
                 if groups.isEmpty {
                     Text("No groups yet. Create one to share items and secrets with other people.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.soft)
                 }
             } header: {
-                Text("Your groups")
+                Text("Your groups").paperHeader()
             }
             Section {
                 HStack {
@@ -48,9 +45,9 @@ struct GroupsView: View {
                 Button("Join with an invite code…") { joining = true }
                 WorkStatus(work: work)
             } header: {
-                Text("New group")
+                Text("New group").paperHeader()
             } footer: {
-                Text("Items and secrets in a group are encrypted with a key only its members hold. To add someone, create an invite code in the group and send it to them.")
+                Text("Items and secrets in a group are encrypted with a key only its members hold. To add someone, create an invite code in the group and send it to them.").paperFooter()
             }
         }
         .navigationTitle("Groups")
@@ -88,15 +85,15 @@ struct GroupDetailView: View {
         if let group {
             form(group)
         } else {
-            EmptyState(symbol: "person.2.slash", tint: .secondary, title: "This group is gone",
+            EmptyState(title: "This group is gone",
                        message: "You left it, or its owner deleted it.")
         }
     }
 
     private func form(_ group: MobileSpace) -> some View {
-        Form {
+        Paper {
             if group.owns {
-                Section("Name") {
+                Titled("Name") {
                     HStack {
                         TextField("Name", text: $name).submitLabel(.done).onSubmit { rename(group) }
                         Button("Rename") { rename(group) }
@@ -158,13 +155,16 @@ struct GroupDetailView: View {
                 }
             }
         } header: {
-            Text("Members")
+            Text("Members").paperHeader()
         } footer: {
-            if !group.owns, let note = GroupCenter.accessNote(for: members.first { $0.uid == model.groups.uid }) {
-                Text(note)
-            } else if group.owns {
-                Text("Send: may add items. Secrets: may see the group's passwords and secrets.")
+            Group {
+                if !group.owns, let note = GroupCenter.accessNote(for: members.first { $0.uid == model.groups.uid }) {
+                    Text(note)
+                } else if group.owns {
+                    Text("Send: may add items. Secrets: may see the group's passwords and secrets.")
+                }
             }
+            .paperFooter()
         }
     }
 
@@ -182,10 +182,10 @@ struct GroupDetailView: View {
                             Label("Send…", systemImage: "square.and.arrow.up")
                         }
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     Text("Shown only once. Works for one person, for 7 days.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.soft)
                 }
             }
             ForEach(invites) { invite in
@@ -209,9 +209,9 @@ struct GroupDetailView: View {
             }
             .disabled(work.busy)
         } header: {
-            Text("Invite people")
+            Text("Invite people").paperHeader()
         } footer: {
-            Text("Anyone with the code can join, so send it privately, for example to a contact. They enter it under Settings → Groups → Join with an invite code.")
+            Text("Anyone with the code can join, so send it privately, for example to a contact. They enter it under Settings → Groups → Join with an invite code.").paperFooter()
         }
     }
 
@@ -270,14 +270,12 @@ private struct MemberRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.m) {
-                SourceIcon(name: member.displayName, key: member.uid, size: 30)
-                    .clipShape(Circle())
                 Text(member.displayName + (isMe ? " (you)" : ""))
                 Spacer()
-                Text(member.role == "owner" ? "Owner" : "Member").font(.caption).foregroundStyle(.secondary)
+                Text(member.role == "owner" ? "Owner" : "Member").font(.caption).foregroundStyle(Theme.soft)
             }
             if member.role != "owner" && (group.owns || isMe) {
-                HStack(spacing: Theme.Space.s) {
+                HStack(spacing: Theme.Space.xl) {
                     AccessToggle(title: "Send", isOn: member.sendAllowed, editable: group.owns) { setAccess(!member.sendAllowed, nil) }
                     AccessToggle(title: "Secrets", isOn: member.secretsAllowed, editable: group.owns) {
                         setAccess(nil, !member.secretsAllowed)
@@ -288,7 +286,7 @@ private struct MemberRow: View {
     }
 }
 
-/// One member permission as a pill (the Mac's `AccessPill`); a button for the owner.
+/// One member permission as a word, struck out while it's off; a button for the owner.
 private struct AccessToggle: View {
     let title: String
     let isOn: Bool
@@ -297,14 +295,10 @@ private struct AccessToggle: View {
 
     var body: some View {
         Button(action: toggle) {
-            Label(title, systemImage: isOn ? "checkmark" : "xmark")
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, Theme.Space.s)
-                .padding(.vertical, 4)
-                .foregroundStyle(isOn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
-                .background(Capsule().fill(isOn ? AnyShapeStyle(Theme.accent.opacity(0.15)) : AnyShapeStyle(Theme.neutralFill)))
+            Text(title)
+                .strikethrough(!isOn)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.word(isOn ? Theme.Tint.done : Theme.soft))
         .disabled(!editable)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
@@ -321,12 +315,12 @@ private struct JoinGroupSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Paper {
                 if let preview {
                     Section {
-                        Label("Join “\(preview.name)”?", systemImage: "person.2.fill").font(.headline)
+                        Text("Join “\(preview.name)”?").font(Theme.Font.heading)
                         Text("\(preview.memberCount) \(preview.memberCount == 1 ? "member" : "members"). Everything shared there will appear on this iPhone, and they'll see what you share.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.soft)
                     }
                 } else {
                     Section {
@@ -337,7 +331,7 @@ private struct JoinGroupSheet: View {
                             .submitLabel(.continue)
                             .onSubmit(look)
                     } footer: {
-                        Text("Paste the group invite code you were sent.")
+                        Text("Paste the group invite code you were sent.").paperFooter()
                     }
                 }
                 WorkStatus(work: work)
@@ -404,7 +398,7 @@ struct WorkStatus: View {
         if work.busy {
             ProgressView()
         } else if let error = work.error {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
+            Text(error)
                 .font(.footnote)
                 .foregroundStyle(Theme.Tint.warning)
         }

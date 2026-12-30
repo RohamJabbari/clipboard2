@@ -49,5 +49,10 @@
 	</dict>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Softmaze Solutions GmbH</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>BarlowSemiCondensed-600.ttf</string>
+		<string>BarlowSemiCondensed-700.ttf</string>
+	</array>
 </dict>
 </plist>

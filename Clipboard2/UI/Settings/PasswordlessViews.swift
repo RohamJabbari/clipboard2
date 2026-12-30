@@ -265,6 +265,8 @@ private struct DeviceRequestCard: View {
                 NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: request.id, devicePublicKey: request.devicePublicKey)) { pick in
                     run { try await sync.approve(request, picked: pick) }
                 }
+                .buttonStyle(.bordered)
+                .font(.title2.weight(.semibold))
                 .disabled(busy)
                 Spacer()
                 Button("Not Now") { run { try await sync.deny(request, block: false) } }
@@ -330,6 +332,8 @@ private struct RecoveryHelpCard: View {
                 NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: help.id, devicePublicKey: help.devicePublicKey)) { pick in
                     run { try await sync.approve(help, picked: pick) }
                 }
+                .buttonStyle(.bordered)
+                .font(.title2.weight(.semibold))
                 .disabled(busy)
                 Spacer()
                 Button("Decline", role: .destructive) { run { try await sync.deny(help) } }

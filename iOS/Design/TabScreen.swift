@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// The layout every list tab shares (Copies, Saved, Auth): the tab's name and its filter chips
-/// fixed at the top, the content below, and the search field at the bottom, just above the tab
-/// bar (the iOS 26 placement, within thumb reach). Plain stacked layout, so it holds in portrait,
-/// landscape and after rotating back. Screens pushed from a tab use the navigation bar as usual.
+/// The layout every list tab shares (Copies, Saved, Auth): the tab's name in large letters and its
+/// filters as words at the top, the content below, and the search field at the bottom within thumb
+/// reach, over the names of the tabs. Plain stacked layout, so it holds in portrait, landscape and
+/// after rotating back. Screens pushed from a tab use the navigation bar as usual.
 ///
 /// With a `selection`, the header offers Select; while selecting, the title counts what's chosen,
-/// Select all and Cancel replace the buttons, and the selection's actions replace the search field.
-struct TabScreen<Chips: View, Actions: View, Content: View>: View {
+/// All and Cancel replace the buttons, and the selection's actions replace the search field.
+struct TabScreen<Filters: View, Actions: View, Sign: View, Content: View>: View {
+    @Environment(TabNamesModel.self) private var tabs: TabNamesModel?
     let title: String
     @Binding var search: String
     let prompt: String
@@ -16,10 +17,13 @@ struct TabScreen<Chips: View, Actions: View, Content: View>: View {
     var selection: SelectionModel?
     /// The selection bar's buttons, for what's selected now.
     var selectionActions: () -> [SelectionAction] = { [] }
-    @ViewBuilder var chips: Chips
-    /// Buttons beside the title (Paste, New).
+    @ViewBuilder var filters: Filters
+    /// Words beside the title (New).
     @ViewBuilder var actions: Actions
+    /// The tab's next step, beside the search field (Paste).
+    @ViewBuilder var sign: Sign
     @ViewBuilder var content: Content
+    @State private var searching = false
 
     private var isSelecting: Bool { selection?.isActive == true }
 
@@ -29,99 +33,98 @@ struct TabScreen<Chips: View, Actions: View, Content: View>: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.canvas)
+        .background(Theme.page)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isSelecting {
-                SelectionBar(actions: selectionActions())
-            } else if searchEnabled {
-                BottomSearchField(text: $search, prompt: prompt)
+            VStack(spacing: 0) {
+                if isSelecting {
+                    SelectionBar(actions: selectionActions())
+                } else {
+                    if searchEnabled {
+                        HStack(spacing: Theme.Space.m) {
+                            SearchLine(text: $search, prompt: prompt, focused: $searching)
+                            if !searching { sign }
+                        }
+                        .padding(.leading, Theme.Space.edge)
+                        .padding(.trailing, Theme.Space.edge)
+                        .padding(.vertical, Theme.Space.s)
+                        .frame(maxWidth: 760)
+                        .frame(maxWidth: .infinity)
+                    }
+                    if let tabs, !tabs.isTyping { TabNames(model: tabs) }
+                }
             }
+            .background(Theme.page)
         }
-        .motion(Motion.quick, value: isSelecting)
+        .motion(Motion.morph, value: isSelecting)
+        .motion(Motion.quick, value: searching)
         .toolbar(.hidden, for: .navigationBar)
         .onDisappear { selection?.end() }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            HStack(alignment: .center, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.l) {
                 Text(isSelecting ? selection?.title ?? title : title)
-                    .font(.largeTitle.weight(.bold))
+                    .font(Theme.Font.title)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if let selection, isSelecting {
-                    Button(selection.allSelected ? "Deselect all" : "Select all") { withMotion { selection.toggleAll() } }
-                    Button("Cancel") { withMotion { selection.end() } }
-                        .fontWeight(.semibold)
-                } else {
-                    actions
-                    if let selection, searchEnabled, !selection.available.isEmpty {
-                        Button("Select") { withMotion { selection.start() } }
+                Group {
+                    if let selection, isSelecting {
+                        Button(selection.allSelected ? "None" : "All") { withMotion { selection.toggleAll() } }
+                            .accessibilityLabel(selection.allSelected ? "Deselect all" : "Select all")
+                        Button("Cancel") { withMotion(Motion.morph) { selection.end() } }
+                    } else {
+                        actions
+                        if let selection, searchEnabled, !selection.available.isEmpty {
+                            Button("Select") { withMotion(Motion.morph) { selection.start() } }
+                        }
                     }
                 }
+                .buttonStyle(.word)
             }
-            .padding(.horizontal, Theme.Space.l)
+            .padding(.horizontal, Theme.Space.edge)
             .padding(.top, Theme.Space.s)
-            chips
+            filters
         }
-        .padding(.bottom, Theme.Space.xs)
-        .background(Theme.canvas)
+        .background(Theme.page)
     }
 }
 
-extension TabScreen where Chips == EmptyView {
-    init(title: String, search: Binding<String>, prompt: String, searchEnabled: Bool = true,
-         @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
-        self.init(title: title, search: search, prompt: prompt, searchEnabled: searchEnabled,
-                  chips: { EmptyView() }, actions: actions, content: content)
-    }
-}
-
-/// The search field at the bottom of a tab: a capsule on the bar material with a clear button.
-/// It rises with the keyboard; Search on the keyboard closes it.
-struct BottomSearchField: View {
+/// The search field: words on a line. It rises with the keyboard; Search on the keyboard closes it.
+struct SearchLine: View {
     @Binding var text: String
     let prompt: String
-    @FocusState private var focused: Bool
+    /// Whether it's being typed in, for what stands beside it.
+    @Binding var focused: Bool
+    @FocusState private var focus: Bool
 
     var body: some View {
         HStack(spacing: Theme.Space.s) {
-            HStack(spacing: Theme.Space.xs) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField(prompt, text: $text)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                if !text.isEmpty {
-                    Button {
-                        text = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Theme.soft))
+                .font(Theme.Font.word)
+                .focused($focus)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .frame(minHeight: 52)
+                .overlay(alignment: .bottom) {
+                    (focus ? Theme.mark : Theme.faint).frame(height: focus ? 2 : 1).padding(.bottom, 6)
                 }
-            }
-            .padding(.horizontal, Theme.Space.m)
-            .frame(minHeight: 44)
-            .background(Theme.neutralFill, in: Capsule())
-            if focused {
-                Button("Cancel") {
+            if focus || !text.isEmpty {
+                Button("Clear") {
                     text = ""
-                    focused = false
+                    focus = false
                 }
+                .buttonStyle(.word)
+                .accessibilityLabel("Clear search")
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, Theme.Space.l)
-        .padding(.vertical, Theme.Space.s)
-        .background(.bar)
-        .motion(Motion.quick, value: focused)
+        .motion(Motion.quick, value: focus)
+        .motion(Motion.quick, value: text.isEmpty)
+        .onChange(of: focus) { focused = focus }
     }
 }

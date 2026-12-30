@@ -8,6 +8,7 @@ import UIKit
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        SystemLook.apply()
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? [])
             .flatMap { $0.attachments ?? [] }
         let model = ShareModel(providers: providers) { [weak self] error in
@@ -17,7 +18,7 @@ final class ShareViewController: UIViewController {
                 self?.extensionContext?.completeRequest(returningItems: nil)
             }
         }
-        let host = UIHostingController(rootView: ShareView(model: model))
+        let host = UIHostingController(rootView: ShareView(model: model).tint(Theme.accent))
         addChild(host)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(host.view)
@@ -136,24 +137,22 @@ struct ShareView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Paper {
                 Section {
                     if model.loading {
                         SkeletonRow()
                             .frame(maxWidth: .infinity, minHeight: 120)
                     } else if model.previews.isEmpty {
-                        EmptyState(symbol: "questionmark.square.dashed", tint: .secondary, title: "Nothing to Keep",
+                        EmptyState(title: "Nothing to Keep",
                                    message: "Clipboard2 keeps text, links, images and files.")
                     } else {
                         SharePreviewCarousel(items: model.previews)
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
 
                 Section {
                     Toggle(isOn: $model.save.animation(Motion.quick)) {
-                        TileLabel("Save", symbol: "bookmark.fill", tint: Theme.Tint.saved)
+                        Text("Save")
                     }
                     if model.save {
                         TextField("Label (optional)", text: $model.label)
@@ -164,14 +163,16 @@ struct ShareView: View {
                                 LabeledContent {
                                     Text(model.destination.title)
                                 } label: {
-                                    TileLabel("Location", symbol: model.destination.isGroup ? "person.2.fill" : "folder.fill",
-                                              tint: model.destination.isGroup ? Theme.Tint.group : Theme.Tint.folder)
+                                    Text("Location")
                                 }
                             }
                         }
                     }
                 } footer: {
-                    if !model.isSignedIn { Text(model.footer) }
+                    Group {
+                        if !model.isSignedIn { Text(model.footer) }
+                    }
+                    .paperFooter()
                 }
                 if model.isSignedIn {
                     Section {
@@ -181,24 +182,30 @@ struct ShareView: View {
                             LabeledContent {
                                 Text(SendTargetPicker.summary(of: model.sendTo, in: model.targets) ?? "None")
                             } label: {
-                                TileLabel("Send To", symbol: "paperplane.fill", tint: Theme.Tint.group)
+                                Text("Send To")
                             }
                         }
                     } footer: {
-                        Text(model.footer)
+                        Text(model.footer).paperFooter()
                     }
                 }
                 if let notice = model.notice {
                     Section {
-                        Label(notice, systemImage: "icloud.and.arrow.up")
-                            .foregroundStyle(.secondary)
+                        Text(notice)
+                            .foregroundStyle(Theme.soft)
                     }
                 }
                 if let error = model.error {
                     Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                        Text(error)
                             .foregroundStyle(Theme.Tint.danger)
                     }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SheetSign(title: model.finished ? "Done" : model.sendTo.isEmpty ? "Add" : "Send", working: model.working,
+                          enabled: !model.loading && !model.contents.isEmpty) {
+                    Task { await model.add() }
                 }
             }
             .motion(Motion.quick, value: model.error)
@@ -208,15 +215,6 @@ struct ShareView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if !model.finished { Button("Cancel") { model.cancel() } }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if model.working {
-                        ProgressView()
-                    } else {
-                        Button(model.finished ? "Done" : model.sendTo.isEmpty ? "Add" : "Send") { Task { await model.add() } }
-                            .fontWeight(.semibold)
-                            .disabled(model.loading || model.contents.isEmpty)
-                    }
                 }
             }
         }

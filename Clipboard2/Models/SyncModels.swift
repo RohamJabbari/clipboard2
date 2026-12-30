@@ -23,8 +23,9 @@ final class SyncMeta {
     /// A cheap digest of the local item's fields when it was last pushed or applied. While it
     /// matches, a tick skips the item without building and hashing its payload.
     var localStamp: String = ""
-    /// Personal history the server no longer has after a full resync. It stays on this Mac but is
-    /// never pushed (that would bring back items deleted elsewhere), unless it's copied again.
+    /// Personal history the server no longer has: trimmed to its newest 200, or gone after a full
+    /// resync. It stays on this Mac but is never pushed (it would only be trimmed again, or bring
+    /// back items deleted elsewhere), unless it's copied again.
     var detached = false
 
     init(localId: String, spaceId: String, category: String) {

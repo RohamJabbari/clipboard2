@@ -60,13 +60,13 @@ private struct EditorForm<Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Paper {
                 content
                 if let problem {
                     Section {
-                        Label(problem, systemImage: "exclamationmark.circle")
+                        Text(problem)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.soft)
                     }
                 }
             }
@@ -106,7 +106,7 @@ private struct SecretEditor: View {
             } else {
                 loginFields
             }
-            Section("Notes") {
+            Titled("Notes") {
                 TextField("Notes", text: $draft.notes, axis: .vertical)
                     .lineLimit(3...8)
             }
@@ -114,7 +114,7 @@ private struct SecretEditor: View {
                 Section {
                     Label("In \(space.name)", systemImage: "person.2.fill").foregroundStyle(Theme.Tint.group)
                 } footer: {
-                    Text("Everyone in the group who may see secrets sees it.")
+                    Text("Everyone in the group who may see secrets sees it.").paperFooter()
                 }
             }
         }
@@ -125,26 +125,27 @@ private struct SecretEditor: View {
             TextField("Network name (SSID)", text: $draft.ssid)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Picker("Security", selection: $draft.security) {
-                ForEach(WiFiSecurity.allCases) { Text($0.title).tag($0) }
-            }
+            MenuChoice(name: "Security", selection: $draft.security, values: Array(WiFiSecurity.allCases), title: \.title)
             Toggle("Hidden network", isOn: $draft.hidden)
             if draft.security.needsPassword { valueField("Password") }
             TextField("Name (optional), e.g. Home", text: $draft.name)
         } footer: {
-            Text("Its QR code lets any phone join by scanning it.")
+            Text("Its QR code lets any phone join by scanning it.").paperFooter()
         }
     }
 
     @ViewBuilder private var loginFields: some View {
         Group {
             if existing == nil {
-                Picker("Kind", selection: $draft.isLogin) {
-                    Text("Login").tag(true)
-                    Text("Secret").tag(false)
+                HStack(spacing: Theme.Space.xl) {
+                    ForEach([true, false], id: \.self) { isLogin in
+                        let on = draft.isLogin == isLogin
+                        Button(isLogin ? "Login" : "Secret") { withMotion(Motion.morph) { draft.isLogin = isLogin } }
+                            .buttonStyle(WordStyle(color: on ? Theme.ink : Theme.soft, font: Theme.Font.heading))
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                    }
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             Section {
                 TextField(draft.isLogin ? "Name (optional)" : "Name", text: $draft.name)
@@ -162,7 +163,7 @@ private struct SecretEditor: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text("Separate several with commas. Auth files it under the first site.")
+                Text("Separate several with commas. Auth files it under the first site.").paperFooter()
             }
         }
     }
@@ -180,11 +181,8 @@ private struct SecretEditor: View {
             .font(.body.monospaced())
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            Button { revealed.toggle() } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
+            Button(revealed ? "Hide" : "Show") { revealed.toggle() }
+                .buttonStyle(.word)
         }
     }
 
@@ -242,16 +240,12 @@ private struct AuthenticatorEditor: View {
                             if OTPAuthURI.isSecretLink(trimmed) { error = draft.useLink(trimmed) }
                         }
                 } footer: {
-                    Text("The letters and digits the site shows next to its QR code, or a copied otpauth:// link.")
+                    Text("The letters and digits the site shows next to its QR code, or a copied otpauth:// link.").paperFooter()
                 }
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
-                        Picker("Algorithm", selection: $draft.algorithm) {
-                            ForEach(OTPAlgorithm.allCases) { Text($0.title).tag($0) }
-                        }
-                        Picker("Digits", selection: $draft.digits) {
-                            ForEach(Array(TOTP.digitRange), id: \.self) { Text("\($0)").tag($0) }
-                        }
+                        MenuChoice(name: "Algorithm", selection: $draft.algorithm, values: Array(OTPAlgorithm.allCases), title: \.title)
+                        MenuChoice(name: "Digits", selection: $draft.digits, values: Array(TOTP.digitRange)) { "\($0)" }
                         Stepper("Every \(draft.period) seconds", value: $draft.period, in: 10...300, step: 5)
                     }
                 }
@@ -291,9 +285,9 @@ private struct NoteEditor: View {
                 TextField("Note", text: $text, axis: .vertical)
                     .lineLimit(6...20)
             } header: {
-                Text(source.name)
+                Text(source.name).paperHeader()
             } footer: {
-                Text("Notes aren't secret: they show without hiding, on all your devices.")
+                Text("Notes aren't secret: they show without hiding, on all your devices.").paperFooter()
             }
         }
     }

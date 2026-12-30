@@ -9,24 +9,72 @@ struct PreviewRequest: Identifiable {
 }
 
 extension View {
-    /// Opens the full-screen preview for a request.
+    /// Opens an item full screen for a request: it grows out of its row, and goes back into it when
+    /// closed or dragged down (iOS 18 and later).
     func itemPreview(_ request: Binding<PreviewRequest?>) -> some View {
-        fullScreenCover(item: request) { ItemPreview(request: $0) }
+        modifier(ItemPreviewHost(request: request))
+    }
+
+    /// Where an item grows from.
+    func previewSource(_ id: String) -> some View { modifier(PreviewSource(id: id)) }
+}
+
+/// Ties a row to the item opened from it.
+@Observable
+final class PreviewZoom {
+    let space: Namespace.ID
+    init(space: Namespace.ID) { self.space = space }
+}
+
+private struct ItemPreviewHost: ViewModifier {
+    @Binding var request: PreviewRequest?
+    @Namespace private var space
+
+    func body(content: Content) -> some View {
+        content
+            .environment(PreviewZoom(space: space))
+            .fullScreenCover(item: $request) { ItemPreview(request: $0, zoom: space) }
+    }
+}
+
+private struct PreviewSource: ViewModifier {
+    @Environment(PreviewZoom.self) private var zoom: PreviewZoom?
+    let id: String
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *), let zoom {
+            content.matchedTransitionSource(id: id, in: zoom.space) { $0.background(Theme.page) }
+        } else {
+            content
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func zooms(from id: String, in space: Namespace.ID?) -> some View {
+        if #available(iOS 18, *), let space {
+            navigationTransition(.zoom(sourceID: id, in: space))
+        } else {
+            self
+        }
     }
 }
 
 /// Tapping an item: the whole thing, full screen. A picture to pinch, pan and double-tap, a PDF
-/// with its pages, other files in QuickLook, text in full and selectable, a link with its address
-/// and Open. Swipe for the next item; the toolbar copies, shares and has the rest of the menu.
+/// with its pages, other files in QuickLook, text in full and selectable, a link with its address.
+/// Swipe sideways for the next item, drag down to close. At the bottom, the likely next step as the
+/// sign (into the app it belongs in, open a link, else copy) and the rest as words.
 struct ItemPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let request: PreviewRequest
+    var zoom: Namespace.ID?
     @State private var currentId: String
     @State private var command: ClipCommand?
 
-    init(request: PreviewRequest) {
+    init(request: PreviewRequest, zoom: Namespace.ID? = nil) {
         self.request = request
+        self.zoom = zoom
         _currentId = State(initialValue: request.startId)
     }
 
@@ -38,52 +86,90 @@ struct ItemPreview: View {
     var body: some View {
         let clips = clips
         let current = clips.first { $0.id == currentId }
-        NavigationStack {
-            TabView(selection: $currentId) {
-                ForEach(clips) { clip in
-                    PreviewPage(clip: clip).tag(clip.id)
-                }
+        VStack(spacing: 0) {
+            top(clips)
+            if let current {
+                UploadStatusBanner(state: model.uploadState(of: current)) { model.retryUpload([current]) }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(Theme.canvas)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let current {
-                    UploadStatusBanner(state: model.uploadState(of: current)) { model.retryUpload([current]) }
-                }
-            }
-            .navigationTitle(current.map(\.previewTitle) ?? "")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                if clips.count > 1, let index = clips.firstIndex(where: { $0.id == currentId }) {
-                    ToolbarItem(placement: .principal) {
-                        Text("\(index + 1) of \(clips.count)").font(.subheadline.weight(.semibold)).monospacedDigit()
+            // Not a paged TabView: its first swipe stops halfway between two items (iOS 27).
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 0) {
+                    ForEach(clips) { clip in
+                        PreviewPage(clip: clip).containerRelativeFrame([.horizontal, .vertical])
                     }
                 }
-                if let current {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button { command = .copy } label: { Label("Copy", systemImage: ClipCommand.copy.symbol) }
-                        Spacer()
-                        Button { command = .share } label: { Label("Share", systemImage: ClipCommand.share.symbol) }
-                        Spacer()
-                        Menu {
-                            ClipMenu(clip: current) { command = $0 }
-                        } label: {
-                            Label("More", systemImage: "ellipsis.circle")
-                        }
-                    }
-                }
+                .scrollTargetLayout()
             }
-            .clipCommands(current.map { [$0] } ?? [], command: $command)
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: Binding(get: { currentId }, set: { if let id = $0 { currentId = id } }))
+            if let current { bottom(current) }
         }
+        .background(Theme.page)
+        .clipCommands(current.map { [$0] } ?? [], command: $command)
+        .toast(model.notice?.text, isWarning: model.notice?.isWarning == true)
+        .sensoryFeedback(.selection, trigger: currentId)
+        .zooms(from: currentId, in: zoom)
         // Deleted here: the next one shows, or the preview closes after the last.
         .onChange(of: clips.map(\.id)) { _, ids in
             if ids.isEmpty { return dismiss() }
             if !ids.contains(currentId), let first = ids.first { currentId = first }
         }
     }
-}
 
+    private func top(_ clips: [MobileClip]) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Button("Close") { dismiss() }
+                .buttonStyle(.word)
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            if clips.count > 1, let index = clips.firstIndex(where: { $0.id == currentId }) {
+                Text("\(index + 1) of \(clips.count)")
+                    .font(.sign(17, bold: false, relativeTo: .subheadline))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.soft)
+                    .contentTransition(.numericText())
+                    .motion(Motion.quick, value: index)
+            }
+        }
+        .padding(.horizontal, Theme.Space.edge)
+    }
+
+    /// The likely next step as the sign: into the app the item belongs in, or open the link, or copy.
+    private func bottom(_ clip: MobileClip) -> some View {
+        let next = AppActions.main(of: clip) ?? AppActions.of(clip).first { if case .openLink = $0 { true } else { false } }
+        return VStack(spacing: Theme.Space.xs) {
+            Button(next?.title ?? "Copy") { command = next.map(ClipCommand.app) ?? .copy }
+                .buttonStyle(.sign)
+                .contentTransition(.opacity)
+                .motion(Motion.quick, value: next)
+            HStack {
+                if next != nil {
+                    Button("Copy") { command = .copy }
+                    Spacer()
+                }
+                Button("Share") { command = .share }
+                Spacer()
+                Button(clip.isSaved ? "Move" : "Save") { command = .save }
+                Spacer()
+                Menu {
+                    ClipMenu(clip: clip) { command = $0 }
+                } label: {
+                    Text("More")
+                        .font(Theme.Font.word)
+                        .foregroundStyle(Theme.accent)
+                        .frame(minWidth: 44, minHeight: 48)
+                        .contentShape(.rect)
+                }
+            }
+            .buttonStyle(.word)
+        }
+        .padding(.horizontal, Theme.Space.edge)
+        .padding(.top, Theme.Space.s)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .background(Theme.page)
+    }
+}
 
 /// One item, full size.
 private struct PreviewPage: View {
@@ -116,16 +202,19 @@ private struct TextPreviewPage: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let hidden = clip.hiddenKind {
-                    Button(revealed ? "Hide" : "Show \(hidden.inlineName)", systemImage: revealed ? "eye.slash" : "eye") {
+                    Button(revealed ? "Hide" : "Show \(hidden.inlineName)") {
                         withMotion { revealed.toggle() }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.word)
                 }
             }
-            .padding(Theme.Space.l)
-            .frame(maxWidth: 720)
+            .padding(.horizontal, Theme.Space.edge)
+            .padding(.vertical, Theme.Space.l)
+            .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        // A bounce would take the drag down that closes the item.
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     @ViewBuilder private var text: some View {
@@ -136,42 +225,44 @@ private struct TextPreviewPage: View {
             switch clip.content {
             case .json(let pretty): Text(pretty).font(.callout.monospaced())
             case .command: Text(value).font(.callout.monospaced())
-            default: Text(value).font(.body)
+            case .color(let color):
+                VStack(alignment: .leading, spacing: Theme.Space.l) {
+                    Rectangle().fill(color.swiftUIColor).frame(height: 260)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous).strokeBorder(Theme.line))
+                        .accessibilityHidden(true)
+                    Text(color.hex).font(Theme.Font.title)
+                    Text("\(color.cssRGB)\nHSL \(color.hsl)").font(.callout.monospaced()).foregroundStyle(Theme.soft)
+                }
+            // A few words stand large; anything longer is there to be read.
+            default: Text(value).font(value.count <= 120 ? .sign(30, relativeTo: .title) : .body)
             }
         }
     }
 }
 
-/// A link: its site, the whole address, and a button to open it.
+/// A link: its site in large words and the whole address.
 private struct LinkPreview: View {
     let url: URL
     let clip: MobileClip
 
     var body: some View {
         ScrollView {
-            VStack(spacing: Theme.Space.l) {
-                ContentBadge(kind: clip.badgeKind, size: 72)
-                    .padding(.top, Theme.Space.xxl)
-                VStack(spacing: Theme.Space.xs) {
-                    Text(url.host(percentEncoded: false) ?? url.absoluteString)
-                        .font(.title2.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                    Text(url.absoluteString)
-                        .font(.callout)
-                        .foregroundStyle(Theme.Tint.link)
-                        .multilineTextAlignment(.center)
-                        .textSelection(.enabled)
-                }
-                Link(destination: url) {
-                    Label("Open", systemImage: "safari")
-                }
-                .buttonStyle(.prominent)
-                .frame(maxWidth: 320)
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
                 PreviewCaption(clip: clip)
+                Text(url.host(percentEncoded: false) ?? url.absoluteString)
+                    .font(Theme.Font.title)
+                Text(url.absoluteString)
+                    .font(.body)
+                    .foregroundStyle(Theme.Tint.link)
+                    .textSelection(.enabled)
             }
-            .padding(Theme.Space.l)
+            .padding(.horizontal, Theme.Space.edge)
+            .padding(.vertical, Theme.Space.l)
+            .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -193,10 +284,10 @@ private struct FilePreview: View {
                         if urls.count > 1 { fileBar(urls) }
                     }
             } else if let error {
-                EmptyState(symbol: "exclamationmark.triangle.fill", tint: Theme.Tint.warning, title: "Can't open this item",
+                EmptyState(title: "Can't open this item",
                            message: error)
             } else if urls != nil {
-                EmptyState(symbol: "doc", tint: .secondary, title: "Nothing to show",
+                EmptyState(title: "Nothing to show",
                            message: "This item's files weren't synced.")
             } else {
                 loading
@@ -218,9 +309,10 @@ private struct FilePreview: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFit().opacity(0.6)
                 }
-                ProgressView("Loading…")
-                    .padding(Theme.Space.l)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                Text("Loading…")
+                    .font(Theme.Font.word)
+                    .padding(Theme.Space.m)
+                    .background(Theme.page)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -228,25 +320,24 @@ private struct FilePreview: View {
 
     private func fileBar(_ urls: [URL]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Theme.Space.s) {
+            HStack(spacing: Theme.Space.xl) {
                 ForEach(urls.indices, id: \.self) { index in
                     let name = urls[index].lastPathComponent
                     Button {
                         withMotion { shown = index }
                     } label: {
-                        Label(name, systemImage: ContentBadge.fileSymbol(for: name))
+                        Text(name)
                             .lineLimit(1)
-                            .frame(maxWidth: 200)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 220)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(index == shown ? .accentColor : .secondary)
+                    .buttonStyle(.word(index == shown ? Theme.ink : Theme.soft))
                     .accessibilityAddTraits(index == shown ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, Theme.Space.l)
-            .padding(.vertical, Theme.Space.s)
+            .padding(.horizontal, Theme.Space.edge)
         }
-        .background(.bar)
+        .background(Theme.page)
     }
 }
 
@@ -257,7 +348,7 @@ private struct PreviewCaption: View {
     var body: some View {
         Text(clip.originAndTime)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.soft)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

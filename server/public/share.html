@@ -12,31 +12,31 @@
     <script type="module" src="share.js"></script>
   </head>
   <body>
-    <main class="card" aria-live="polite">
-      <header class="brand">
-        <span class="badge" aria-hidden="true"></span>
-        <span class="brand-name">Clipboard2</span>
-      </header>
+    <main aria-live="polite">
+      <p class="brand">Clipboard2</p>
+      <!-- The app's wire, bending into a paperclip (iOS/Design/Wire.swift). -->
+      <svg id="wire" class="wire" viewBox="-2 0 484 40" aria-hidden="true">
+        <path class="rest" pathLength="1" d="M0 38H305A18 18 0 0 0 305 2H175A13 13 0 0 0 175 28H480" />
+        <path class="drawn" pathLength="1" d="M0 38H305A18 18 0 0 0 305 2H175A13 13 0 0 0 175 28H480" />
+      </svg>
 
       <section id="loading" class="state">
-        <span class="spinner" aria-hidden="true"></span>
-        <p class="muted">Opening…</p>
+        <h1>Opening…</h1>
       </section>
 
       <section id="gate" class="state" hidden>
         <h1>Someone shared something with you</h1>
-        <p class="muted">This link works once. Open it when you're ready to see it.</p>
-        <button id="open" class="button primary" type="button">Open</button>
+        <p class="soft">This link works once. Open it when you're ready to see it.</p>
+        <button id="open" class="sign" type="button">Open</button>
       </section>
 
       <section id="message" class="state" hidden>
-        <span id="message-icon" class="icon" aria-hidden="true"></span>
         <h1 id="message-title"></h1>
-        <p id="message-text" class="muted"></p>
+        <p id="message-text" class="soft"></p>
       </section>
 
       <section id="item" class="item" hidden></section>
     </main>
-    <footer class="footer">Encrypted on the sender's device. The server never sees the key.</footer>
+    <footer>Encrypted on the sender's device. The server never sees the key.</footer>
   </body>
 </html>

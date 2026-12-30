@@ -3,6 +3,33 @@
   <channel>
     <title>Clipboard2</title>
     <item>
+      <title>Version 1.14.2</title>
+      <pubDate>Wed, 30 Dec 2026 10:23:41 GMT</pubDate>
+      <sparkle:version>42</sparkle:version>
+      <sparkle:shortVersionString>1.14.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/RohamJabbari/clipboard2-macOS/releases/tag/v1.14.2</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/RohamJabbari/clipboard2-macOS/releases/download/v1.14.2/Clipboard2-1.14.2.zip" sparkle:edSignature="T7Uxv53LQQCTiaBRfhxNoQfITJedkSKIij/xS0lJOLq7b1ythj81lAjpSKNmzslMLMpww78BJujJxPExmLonBw==" length="14416714" type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Version 1.14.1</title>
+      <pubDate>Sun, 27 Dec 2026 00:39:46 GMT</pubDate>
+      <sparkle:version>41</sparkle:version>
+      <sparkle:shortVersionString>1.14.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/RohamJabbari/clipboard2-macOS/releases/tag/v1.14.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/RohamJabbari/clipboard2-macOS/releases/download/v1.14.1/Clipboard2-1.14.1.zip" sparkle:edSignature="qksSqhAglFfjkY/xxcRBoWn3wMp2cWKbDqK27RmnEAMP/A3Q8aUSHcw90ocv0LRj4W96We1hUqPxoLsCGzJAAw==" length="14389865" type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Version 1.14.0</title>
+      <pubDate>Sun, 27 Dec 2026 00:21:58 GMT</pubDate>
+      <sparkle:version>40</sparkle:version>
+      <sparkle:shortVersionString>1.14.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/RohamJabbari/clipboard2-macOS/releases/tag/v1.14.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/RohamJabbari/clipboard2-macOS/releases/download/v1.14.0/Clipboard2-1.14.0.zip" sparkle:edSignature="ZJVyoZi3mtkm/7mrq0pAYFu2C/OD7Xs3IxztHRDu049LwiJDT3S8jlS4Uepe+Ea9JNaLbYRz0f0YXB0h+FXKDg==" length="14389931" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Version 1.13.5</title>
       <pubDate>Tue, 22 Dec 2026 23:32:31 GMT</pubDate>
       <sparkle:version>38</sparkle:version>
