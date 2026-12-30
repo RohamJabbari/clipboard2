@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 /// Turns what the share sheet or a paste hands over (item providers) into `IncomingContent`.
 /// Images and files are copied out right away: the URLs a provider gives are only valid briefly.
 nonisolated enum IncomingContentLoader {
+    /// What the paste button takes. A pass copied in another app can come as `com.apple.pkpass`,
+    /// which iOS declares as a folder, so `.data` doesn't cover it.
+    static let pasteTypes: [UTType] = [.image, .url, .plainText, .data] + [UTType("com.apple.pkpass")].compactMap(\.self)
+
     static func load(_ provider: NSItemProvider) async -> IncomingContent? {
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
            let data = await loadImage(provider) {
@@ -19,7 +23,8 @@ nonisolated enum IncomingContentLoader {
             return .text(text)
         }
         // Anything else is a file (PDFs, documents, archives…).
-        let types = provider.registeredTypeIdentifiers.compactMap(UTType.init)
+        // A file's address comes along as a type of its own; the file's content is what counts.
+        let types = provider.registeredTypeIdentifiers.compactMap(UTType.init).filter { !$0.conforms(to: .url) }
         if let type = types.first(where: { $0.conforms(to: .data) || $0.conforms(to: .content) }) ?? types.first,
            let file = await copyFile(provider, type: type) {
             return .files([file])
