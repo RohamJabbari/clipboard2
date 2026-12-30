@@ -21,7 +21,9 @@ extension View {
 
     /// A row of it: a thin line under it, none around the section.
     func paperRow() -> some View {
-        listRowBackground(Theme.page)
+        // As wide as the page, so the line under a short row is as long as the others.
+        frame(maxWidth: .infinity, alignment: .leading)
+            .listRowBackground(Theme.page)
             .listRowSeparatorTint(Theme.line)
             .listSectionSeparator(.hidden)
             // From the edge of the row, not from wherever its last word starts.

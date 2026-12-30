@@ -213,6 +213,8 @@ private struct TextPreviewPage: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        // A bounce would take the drag down that closes the item.
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     @ViewBuilder private var text: some View {
@@ -260,6 +262,7 @@ private struct LinkPreview: View {
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
