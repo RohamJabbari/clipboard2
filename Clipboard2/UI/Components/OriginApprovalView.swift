@@ -18,7 +18,7 @@ struct OriginApprovalView: View {
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
                 Text(prompt.title)
-                    .font(.title3.weight(.semibold))
+                    .font(.sign(21))
                     .multilineTextAlignment(.center)
                 Text(prompt.detail)
                     .font(.callout)
@@ -45,7 +45,7 @@ struct OriginApprovalView: View {
                 Label("Unlock", systemImage: "lock.open.fill").frame(maxWidth: .infinity)
             }
             .controlSize(.large)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.sign)
             .disabled(prompt.stage == .unlocking)
             denyButton
         case .choosing, .answering:
@@ -63,7 +63,7 @@ struct OriginApprovalView: View {
                             .monospacedDigit()
                             .frame(maxWidth: .infinity, minHeight: 64)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.word)
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
                     .accessibilityLabel("Number \(number)")
                 }
@@ -72,8 +72,8 @@ struct OriginApprovalView: View {
             denyButton
         case .done(let outcome):
             Text(OriginApprovalPrompt.message(outcome, app: prompt.request.app))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(outcome == .approved ? Color.primary : Color.orange)
+                .font(.sign(15, bold: false))
+                .foregroundStyle(outcome == .approved ? Color.primary : Look.careful)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
@@ -109,9 +109,9 @@ struct OriginApprovalView: View {
 
     private var tint: Color {
         switch prompt.stage {
-        case .done(.approved): .green
-        case .done: .orange
-        default: .accentColor
+        case .done(.approved): Look.done
+        case .done: Look.careful
+        default: Look.accent
         }
     }
 }

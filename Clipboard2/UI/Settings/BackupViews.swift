@@ -18,7 +18,7 @@ struct BackupRows: View {
             Text("Back up")
             Text("History, saved items and snippets — and secrets, if you choose — in one encrypted file.")
         }
-        .sheet(isPresented: $exporting) { ExportBackupSheet() }
+        .sheet(isPresented: $exporting) { ExportBackupSheet().paper() }
 
         LabeledContent {
             Button("Import…") { chooseBackup() }
@@ -26,7 +26,7 @@ struct BackupRows: View {
             Text("Restore from a backup")
             Text("Adds what's missing. Nothing already here is changed or removed.")
         }
-        .sheet(item: $importing) { ImportBackupSheet(file: $0) }
+        .sheet(item: $importing) { ImportBackupSheet(file: $0).paper() }
     }
 
     private func chooseBackup() {
@@ -78,10 +78,11 @@ struct ExportBackupSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             switch phase {
             case .done(let summary, let file):
-                BackupResultView(symbol: "checkmark.circle.fill", tint: .green, title: "Backup Saved",
+                BackupResultView(title: "Backup Saved",
                                  message: "\(summary) saved to “\(file.lastPathComponent)”.") {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                     Button("Done") { dismiss() }
+                        .buttonStyle(.sign)
                         .keyboardShortcut(.defaultAction)
                 }
             default:
@@ -96,7 +97,7 @@ struct ExportBackupSheet: View {
     @ViewBuilder
     private var form: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Export Backup").font(.title3.weight(.semibold))
+            Text("Export Backup").font(.sign(21))
             Text("Your history, saved items and snippets on this Mac, encrypted with a passphrase you choose. Items in sync groups stay in their groups and aren't included.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -130,7 +131,7 @@ struct ExportBackupSheet: View {
             if case .failed(let message) = phase {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .lineLimit(2)
             } else if phase == .working {
                 ProgressView().controlSize(.small)
@@ -139,10 +140,11 @@ struct ExportBackupSheet: View {
                 Text(problem).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Cancel") { dismiss() }
+            Button("Cancel", role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .disabled(phase == .working)
             Button("Export…") { export() }
+                .buttonStyle(.sign)
                 .keyboardShortcut(.defaultAction)
                 .disabled(problem != nil || phase == .working)
         }
@@ -200,11 +202,10 @@ struct ImportBackupSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let summary {
-                BackupResultView(symbol: summary.added > 0 ? "checkmark.circle.fill" : "equal.circle.fill",
-                                 tint: summary.added > 0 ? .green : .secondary,
-                                 title: summary.added > 0 ? "Backup Restored" : "Already Up to Date",
+                BackupResultView(title: summary.added > 0 ? "Backup Restored" : "Already Up to Date",
                                  message: summary.message) {
                     Button("Done") { dismiss() }
+                        .buttonStyle(.sign)
                         .keyboardShortcut(.defaultAction)
                 }
             } else {
@@ -219,7 +220,7 @@ struct ImportBackupSheet: View {
     @ViewBuilder
     private var form: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Restore “\(file.url.deletingPathExtension().lastPathComponent)”").font(.title3.weight(.semibold))
+            Text("Restore “\(file.url.deletingPathExtension().lastPathComponent)”").font(.sign(21))
                 .lineLimit(2)
             Text("Items, snippets and secrets that aren't here yet are added. Anything already here stays as it is.")
                 .font(.callout)
@@ -239,14 +240,15 @@ struct ImportBackupSheet: View {
             } else if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .lineLimit(2)
             }
             Spacer()
-            Button("Cancel") { dismiss() }
+            Button("Cancel", role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .disabled(working)
             Button("Restore") { restore() }
+                .buttonStyle(.sign)
                 .keyboardShortcut(.defaultAction)
                 .disabled(passphrase.isEmpty || working)
         }
@@ -274,22 +276,16 @@ struct ImportBackupSheet: View {
     }
 }
 
-/// The finished state of both sheets: a symbol, a title, one paragraph and the buttons.
+/// The finished state of both sheets: a title, one paragraph and the buttons.
 private struct BackupResultView<Buttons: View>: View {
-    let symbol: String
-    let tint: Color
     let title: String
     let message: String
     @ViewBuilder let buttons: () -> Buttons
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 30))
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title3.weight(.semibold))
+                Text(title).font(.sign(21))
                 Text(message)
                     .font(.callout)
                     .foregroundStyle(.secondary)

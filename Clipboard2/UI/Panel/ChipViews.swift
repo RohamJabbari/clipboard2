@@ -15,10 +15,7 @@ struct OnlyFromAppToggle: View {
                 .saturation(isOn ? 1 : 0)
                 .opacity(isOn ? 1 : 0.6)
                 .padding(4)
-                .background {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isOn ? Color.accentColor.opacity(0.18) : .clear)
-                }
+                .overlay(alignment: .bottom) { if isOn { Look.mark.frame(height: 2) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -31,11 +28,7 @@ struct OnlyFromAppToggle: View {
 /// Groups without a group: join or create one.
 struct NoGroupsView: View {
     var body: some View {
-        ContentUnavailableView {
-            Label("No Groups Yet", systemImage: "person.2")
-        } description: {
-            Text("Create a group or join one with an invite code in Settings → Sync.")
-        } actions: {
+        Nothing(title: "No Groups Yet", text: "Create a group or join one with an invite code in Settings → Sync.") {
             Button("Open Settings") { SettingsOpener.open() }
         }
     }

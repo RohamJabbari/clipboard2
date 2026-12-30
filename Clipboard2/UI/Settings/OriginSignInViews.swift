@@ -25,7 +25,7 @@ struct OriginSignInRows: View {
         SessionWindowPicker(window: $window, acknowledgement: $acknowledgement)
         HStack {
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(Look.careful)
             }
             Spacer()
             Button {
@@ -33,7 +33,7 @@ struct OriginSignInRows: View {
             } label: {
                 Label("Sign in with Origin", systemImage: "person.badge.key.fill")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.sign)
             .keyboardShortcut(.defaultAction)
             .disabled(busy || !window.canStart(acknowledgement: acknowledgement))
         }
@@ -96,7 +96,7 @@ struct OriginCreateAccountSection: View {
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         HStack {
-            Button("Cancel") { sync.cancelOriginSignup() }
+            Button("Cancel", role: .cancel) { sync.cancelOriginSignup() }
                 .keyboardShortcut(.cancelAction)
             Spacer()
             if let problem, !username.isEmpty {
@@ -110,7 +110,7 @@ struct OriginCreateAccountSection: View {
                     busy = false
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.sign)
             .keyboardShortcut(.defaultAction)
             .disabled(problem != nil || busy)
         }
@@ -140,12 +140,12 @@ struct PasswordLinkRows: View {
             .fixedSize(horizontal: false, vertical: true)
         HStack {
             if let onCancel {
-                Button("Cancel", action: onCancel)
+                Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
             }
             Spacer()
             Button(sync.originSignup == nil ? "Sign In" : "Sign In and Link") { signIn() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!ready)
         }
@@ -175,7 +175,7 @@ struct OriginConflictSection: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Keep This Mac's Account") { Task { await sync.resolveOriginConflict(keepThis: true) } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
             }
         } header: {
             Text("Which account do you want to keep?")
@@ -195,14 +195,14 @@ struct MoveToOriginSection: View {
             Text("Link this account to your Origin account to make them one. Everything here stays; your username and email come from Origin. Your other devices then sign in with Origin and are approved here. Your old password stops working once your other devices are linked too. Windows can't sign in with Origin yet: a PC that's signed in now keeps working.")
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
                 Spacer()
                 Button {
                     move()
                 } label: {
                     Label("Link to Origin", systemImage: "person.badge.key.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
                 .disabled(busy)
             }
         } header: {
@@ -241,10 +241,10 @@ struct OriginRecoveryRows: View {
             .fixedSize(horizontal: false, vertical: true)
         SessionWindowPicker(window: $window, acknowledgement: $acknowledgement)
         HStack {
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
             Spacer()
             Button("Sign in with Origin and Recover") { start() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
                 .keyboardShortcut(.defaultAction)
                 .disabled(busy || !window.canStart(acknowledgement: acknowledgement))
         }
@@ -280,9 +280,9 @@ struct OriginApprovalsSection: View {
         Section {
             HStack {
                 Label(approvals.isOn ? "On" : "Off", systemImage: approvals.isOn ? "checkmark.shield.fill" : "shield.slash")
-                    .foregroundStyle(approvals.isOn ? Color.green : Color.secondary)
+                    .foregroundStyle(approvals.isOn ? Look.done : Color.secondary)
                 Spacer()
-                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                if let error { Text(error).font(.caption).foregroundStyle(Look.careful) }
                 if approvals.isOn {
                     Button("Turn Off") { Task { await approvals.forget() } }
                 } else {

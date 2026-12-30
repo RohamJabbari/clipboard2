@@ -19,7 +19,7 @@ struct QRCodeImage: View {
             }
         }
         .padding(8)
-        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(.white, in: Rectangle())
         .accessibilityLabel("QR code")
     }
 }
@@ -33,9 +33,9 @@ struct ShareLinkPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(draft.item.isSecret ? "Share Link" : "Share as QR Code", systemImage: "qrcode")
-                .font(.headline)
+                .font(.sign(18))
             Text(draft.title)
-                .font(.title3.weight(.semibold))
+                .font(.sign(21))
                 .lineLimit(2)
             if let made = draft.made {
                 HStack {
@@ -53,6 +53,7 @@ struct ShareLinkPane: View {
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("Copy Link") { model.copyShareLink() }
+                        .buttonStyle(.sign)
                         .keyboardShortcut(.defaultAction)
                     ShareLink(item: made.url) { Label("Send…", systemImage: "square.and.arrow.up") }
                 }
@@ -69,12 +70,13 @@ struct ShareLinkPane: View {
                 if let error = draft.error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.careful)
                 }
                 HStack {
                     if draft.isWorking { ProgressView().controlSize(.small) }
                     Spacer()
                     Button("Make Link") { model.createShareLink() }
+                        .buttonStyle(.sign)
                         .keyboardShortcut(.defaultAction)
                         .disabled(draft.isWorking)
                 }
@@ -101,14 +103,8 @@ struct WiFiPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "wifi")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.blue.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(ref.name).font(.title3.weight(.semibold)).lineLimit(2)
+                    Text(ref.name).font(.sign(21)).lineLimit(2)
                     if ref.name != network.ssid { Text(network.ssid).foregroundStyle(.secondary).lineLimit(1) }
                 }
             }

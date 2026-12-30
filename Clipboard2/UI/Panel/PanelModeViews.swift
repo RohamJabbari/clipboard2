@@ -11,9 +11,6 @@ struct ActionMenuView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "command")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
                 TextField("Filter actions", text: $model.actionQuery, prompt: Text("Filter actions or ask \(model.aiName)"))
                     .textFieldStyle(.plain)
                     .focused($filterFocused)
@@ -26,7 +23,8 @@ struct ActionMenuView: View {
             Divider()
 
             if actions.isEmpty {
-                ContentUnavailableView("No Matching Actions", systemImage: "magnifyingglass")
+                Nothing(title: "No Matching Actions", text: "Try fewer letters.")
+                    .pinnedEmptyState()
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -34,7 +32,7 @@ struct ActionMenuView: View {
                             ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
                                 if index == 0 || actions[index - 1].section(aiName: model.aiName) != action.section(aiName: model.aiName) {
                                     Text(action.section(aiName: model.aiName))
-                                        .font(.caption.weight(.semibold))
+                                        .font(.sign(13.5, bold: false))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 8)
                                         .padding(.top, index == 0 ? 2 : 10)
@@ -69,26 +67,19 @@ private struct ActionRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: action.symbol)
-                .frame(width: 20)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                .accessibilityHidden(true)
             Text(title)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
             Spacer()
             if let shortcut = action.shortcutHint {
                 Text(shortcut)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.tertiary))
                     .accessibilityLabel("Shortcut \(shortcut)")
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -104,7 +95,7 @@ struct SnippetFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(form.snippet.name.isEmpty ? "Snippet" : form.snippet.name, systemImage: "text.badge.star")
-                .font(.headline)
+                .font(.sign(18))
             Text("Fill in the fields, then press Return to paste.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -114,11 +105,11 @@ struct SnippetFormView: View {
                         .focused($focused, equals: field)
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             HStack {
                 Spacer()
                 Button("Paste", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -143,7 +134,7 @@ struct SaveSecretView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Save as Secret", systemImage: "key.fill")
-                .font(.headline)
+                .font(.sign(18))
             Text("Stores the value in your Keychain and removes it from clipboard history. Pasting it asks for Touch ID, and the clipboard is cleared again afterwards.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -152,11 +143,11 @@ struct SaveSecretView: View {
                 TextField("Name", text: $form.name, prompt: Text("e.g. Prod DB password"))
                     .focused($focused)
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             HStack {
                 Spacer()
                 Button("Save", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -178,7 +169,7 @@ struct EditSecretView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(form.title, systemImage: symbol)
-                .font(.headline)
+                .font(.sign(18))
             Form {
                 if form.kind == .wifi {
                     TextField("Network name", text: $form.ssid, prompt: Text("SSID, exactly as the router shows it"))
@@ -201,12 +192,11 @@ struct EditSecretView: View {
                         .lineLimit(1...4)
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             if let error = form.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
             }
             HStack {
                 Text("Saved to your Keychain.")
@@ -214,6 +204,7 @@ struct EditSecretView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Save", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!form.canSave)
             }
@@ -255,7 +246,7 @@ struct EditSecretView: View {
                     } label: {
                         Image(systemName: "minus.circle")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     .help("Remove this site")
                     .accessibilityLabel("Remove site")
                 }
@@ -266,7 +257,7 @@ struct EditSecretView: View {
                     } label: {
                         Image(systemName: "plus.circle")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     .help("Add another site")
                     .accessibilityLabel("Add site")
                 }
@@ -319,8 +310,7 @@ struct PasswordSuggestionsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Use this password")
@@ -336,7 +326,7 @@ struct ShareToGroupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Share to Group", systemImage: "person.2.fill")
-                .font(.headline)
+                .font(.sign(18))
             Text(form.folder != nil
                  ? "Copies this folder and its \(form.items.count == 1 ? "item" : "\(form.items.count) items") into the group. Every member sees them, end-to-end encrypted. Your folder stays as it is."
                  : form.secret != nil
@@ -351,29 +341,23 @@ struct ShareToGroupView: View {
                 Label("This looks like \(kind.description). Everyone in the group will be able to see it.",
                       systemImage: "exclamationmark.shield.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 2) {
                 ForEach(Array(form.groups.enumerated()), id: \.element.id) { index, group in
                     let selected = index == form.selection
                     HStack(spacing: 10) {
-                        Image(systemName: "person.2.fill")
-                            .frame(width: 20)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
                         Text(group.name)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                            .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                         Spacer()
                         Text("\(group.memberCount) \(group.memberCount == 1 ? "member" : "members")")
                             .font(.caption)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(selected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .background {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-                    }
+                    .rowFill(selected: selected)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         // A group with folders is picked first, so its "Into" menu can be used.
@@ -404,6 +388,7 @@ struct ShareToGroupView: View {
             HStack {
                 Spacer()
                 Button(form.sensitiveKind == nil ? "Share" : "Share Anyway", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.selectedGroup == nil)
             }
@@ -421,7 +406,7 @@ struct LabelFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(form.isSecret ? "Rename Secret" : "Label", systemImage: "tag")
-                .font(.headline)
+                .font(.sign(18))
             Text(form.isSecret
                  ? "The name shown for this secret in the panel and in search."
                  : form.isFolder
@@ -439,11 +424,11 @@ struct LabelFormView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             HStack {
                 Spacer()
                 Button("Save", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -460,10 +445,7 @@ struct AIResultView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: run.action.symbol)
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                Text(run.action.title).font(.headline)
+                Text(run.action.title).font(.sign(18))
                 Spacer()
                 ModelPickerMenu { model.rerunAI() }
                 if run.isStreaming {
@@ -512,7 +494,7 @@ struct AIResultView: View {
                     .help("⌘C")
                 Button(run.item.isTransient ? "Replace Selection" : "Paste") { model.pasteAIOutput() }
                     .disabled(!run.isFinished)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                     .help("Return")
             }
             .padding(12)
@@ -561,7 +543,6 @@ struct ModelPickerMenu: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "sparkles")
                 Text(prefs.aiModel.isEmpty ? "Choose model" : AIModelCatalog.displayName(prefs.aiModel))
                     .lineLimit(1)
             }

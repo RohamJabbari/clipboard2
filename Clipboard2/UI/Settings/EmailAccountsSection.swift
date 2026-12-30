@@ -35,7 +35,7 @@ struct EmailAccountsSection: View {
                 }
             }
             if let addError {
-                Text(addError).font(.callout).foregroundStyle(.orange)
+                Text(addError).font(.callout).foregroundStyle(Look.careful)
             }
             MessagesCodesRow(reader: env.messagesCodes)
         } header: {
@@ -86,7 +86,7 @@ private struct MessagesCodesRow: View {
         if reader.status == .needsAccess {
             HStack {
                 Label("Clipboard2 needs Full Disk Access to read Messages", systemImage: "lock.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                 Spacer()
                 Button("Open System Settings…") { MessagesCodeReader.openPrivacySettings() }
             }
@@ -101,7 +101,6 @@ private struct AccountRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Image(systemName: account.provider.symbol).foregroundStyle(.tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.address).lineLimit(1).truncationMode(.middle)
                 TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -118,7 +117,7 @@ private struct AccountRow: View {
     private func statusLine(now: Date) -> some View {
         let via = account.provider == .imap ? (account.imap?.host ?? "IMAP") : account.provider.title
         if let error = status?.error {
-            Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
+            Text(error).font(.caption).foregroundStyle(Look.careful).lineLimit(2)
         } else if let checked = status?.lastChecked {
             let seconds = Int(now.timeIntervalSince(checked))
             Text("\(via) · checked \(seconds < 60 ? "just now" : "\(seconds / 60) min ago")")
@@ -166,13 +165,14 @@ private struct IMAPAccountForm: View {
                 .padding(.top, 4)
             }
             if let error = form.error {
-                Text(error).font(.callout).foregroundStyle(.orange)
+                Text(error).font(.callout).foregroundStyle(Look.careful)
             }
             HStack {
                 Spacer()
                 if form.checking { ProgressView().controlSize(.small) }
-                Button("Cancel", action: onCancel)
+                Button("Cancel", role: .cancel, action: onCancel)
                 Button("Add Account") { add() }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canAdd)
             }
@@ -189,7 +189,7 @@ private struct IMAPAccountForm: View {
             }
         case .useMicrosoft:
             Text("Outlook.com and Hotmail need Microsoft sign-in: use Add Microsoft… instead.")
-                .font(.caption).foregroundStyle(.orange)
+                .font(.caption).foregroundStyle(Look.careful)
         case .guessed:
             Text("Use an app password if your provider offers one. Check the server under Advanced.")
                 .font(.caption).foregroundStyle(.secondary)

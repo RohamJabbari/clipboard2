@@ -91,6 +91,7 @@ private struct OriginApprovalWindowContent: View {
         if let prompt = approvals.prompt {
             OriginApprovalView(approvals: approvals, prompt: prompt)
                 .frame(width: 400)
+                .paper()
         }
     }
 }

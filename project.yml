@@ -55,9 +55,15 @@ targets:
         buildPhase: resources
       # Platform-neutral code shared with the iOS app (docs/features/ios.md).
       - path: Core
+      # The look's shapes and type, shared with the iOS app (Clipboard2/UI/Design/Look.swift).
+      - path: iOS/Design/Shapes.swift
+      - path: iOS/Design/Fonts
+        buildPhase: resources
     info:
       path: Clipboard2/Info.plist
       properties:
+        # Barlow, the type of the headings and buttons: at the top of Resources.
+        ATSApplicationFontsPath: .
         CFBundleDisplayName: Clipboard2
         CFBundleName: Clipboard2
         CFBundleShortVersionString: $(MARKETING_VERSION)

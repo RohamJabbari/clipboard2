@@ -95,13 +95,13 @@ struct LegalDocumentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.title2.weight(.semibold))
+                        Text(title).font(.sign(24))
                         Text("Last updated \(LegalText.lastUpdated)").font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(sections) { section in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(section.title)
-                                .font(.headline)
+                                .font(.sign(18))
                                 .accessibilityAddTraits(.isHeader)
                             Text(section.body)
                                 .font(.callout)
@@ -118,6 +118,7 @@ struct LegalDocumentView: View {
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(12)
@@ -136,7 +137,7 @@ struct LegalLinks: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .sheet(isPresented: $showing) {
-                LegalDocumentView(title: "Privacy Notice", sections: LegalText.privacy)
+                LegalDocumentView(title: "Privacy Notice", sections: LegalText.privacy).paper()
             }
     }
 }
@@ -154,7 +155,7 @@ struct PrivacyNoticeLink: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .sheet(isPresented: $showing) {
-            LegalDocumentView(title: "Privacy Notice", sections: LegalText.privacy)
+            LegalDocumentView(title: "Privacy Notice", sections: LegalText.privacy).paper()
         }
     }
 }

@@ -16,27 +16,21 @@ struct EmailCodeRow: View {
                     .font(.system(size: 13.5))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 TimelineView(.periodic(from: .now, by: 15)) { context in
-                    Label("Email · \(code.age(at: context.date))", systemImage: "envelope.fill")
-                        .labelStyle(.titleAndIcon)
-                        .imageScale(.small)
+                    Text("Email · \(code.age(at: context.date))")
                         .font(.caption)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                 }
             }
             Spacer(minLength: 4)
             Text(code.code)
                 .font(.system(size: 17, weight: .semibold, design: .monospaced))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? AnyShapeStyle(Color.accentColor)
-                      : hovering ? AnyShapeStyle(Color.primary.opacity(0.05)) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: isSelected, hovering: hovering)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
@@ -55,7 +49,7 @@ struct EmailCodePreview: View {
             HStack(spacing: 12) {
                 SourceIcon(source: code.authSource, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(code.source).font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(code.source).font(.sign(21)).lineLimit(1).truncationMode(.middle)
                     if let address = model.env.emailCodes.address(of: code) {
                         Text(address).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
@@ -67,7 +61,7 @@ struct EmailCodePreview: View {
                 .padding(.vertical, 4)
             HStack {
                 Button("Paste Code") { model.pasteEmailCode(code) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                 Button("Copy Code") { model.copyEmailCode(code) }
                     .help("Not kept in history")
             }

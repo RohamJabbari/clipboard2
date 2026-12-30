@@ -165,7 +165,7 @@ struct PreviewPane: View {
                     if let sharing {
                         Text("\(sharing.group) · \(sharing.memberCount) \(sharing.memberCount == 1 ? "person" : "people")")
                             .fontWeight(.semibold)
-                            .foregroundStyle(.purple)
+                            .foregroundStyle(Look.group)
                     } else {
                         Text("Only you")
                     }
@@ -243,18 +243,13 @@ private struct SharedBanner: View {
     let sharing: PreviewSharing
 
     var body: some View {
-        Label {
-            Text(sharing.person.map { "Shared in **\(sharing.group)** by \($0)" } ?? "Shared in **\(sharing.group)**")
-            + Text(" · \(sharing.memberCount) \(sharing.memberCount == 1 ? "person can" : "people can") see this")
-        } icon: {
-            Image(systemName: "person.2.fill")
-        }
+        (Text(sharing.person.map { "Shared in **\(sharing.group)** by \($0)" } ?? "Shared in **\(sharing.group)**")
+            + Text(" · \(sharing.memberCount) \(sharing.memberCount == 1 ? "person can" : "people can") see this"))
         .font(.callout)
-        .foregroundStyle(.purple)
+        .foregroundStyle(Look.group)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -304,8 +299,8 @@ struct TextPreviewView: View {
         while let open = rest.firstIndex(of: "{"), let close = rest[open...].firstIndex(of: "}") {
             result += AttributedString(String(rest[..<open]))
             var token = AttributedString(" \(rest[rest.index(after: open)..<close]) ")
-            token.backgroundColor = .pink.opacity(0.18)
-            token.foregroundColor = .pink
+            token.backgroundColor = Look.group.opacity(0.18)
+            token.foregroundColor = Look.group
             token.inlinePresentationIntent = .stronglyEmphasized
             result += token
             rest = rest[rest.index(after: close)...]
@@ -322,9 +317,9 @@ private struct ColorPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            Rectangle()
                 .fill(color.swiftUIColor)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(0.1)))
+                .overlay(Rectangle().strokeBorder(Look.line))
                 .overlay(alignment: .bottomLeading) {
                     HStack(spacing: 12) {
                         Text("Aa").foregroundStyle(.white)
@@ -365,7 +360,6 @@ private struct ColorPreview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -377,26 +371,19 @@ private struct LinkPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "globe")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.blue)
-                    .frame(width: 42, height: 42)
-                    .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(displayHost).font(.title3.weight(.semibold))
+                    Text(displayHost).font(.sign(21))
                     if !url.path().isEmpty && url.path() != "/" {
                         Text(url.path()).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                     }
                     Label(url.scheme == "https" ? "Secure link" : "Not encrypted (http)",
                           systemImage: url.scheme == "https" ? "lock.fill" : "lock.open")
                         .font(.caption)
-                        .foregroundStyle(url.scheme == "https" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                        .foregroundStyle(url.scheme == "https" ? AnyShapeStyle(.secondary) : AnyShapeStyle(Look.careful))
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             Text(url.absoluteString)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -461,14 +448,11 @@ private struct JSONPreview: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("JSON")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .foregroundStyle(.indigo)
+                    .font(.sign(13.5, bold: false))
+                    .foregroundStyle(Look.group)
                 Label("Valid", systemImage: "checkmark")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Look.done)
                 Spacer()
                 Button("Paste Minified", action: onPasteMinified)
                     .controlSize(.small)
@@ -482,7 +466,6 @@ private struct JSONPreview: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .padding(16)
     }
@@ -495,15 +478,13 @@ private struct CommandPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Shell command", systemImage: "terminal")
-                .font(.caption.weight(.semibold))
+                .font(.sign(13.5, bold: false))
                 .foregroundStyle(.secondary)
-            (Text("$ ").foregroundStyle(.white.opacity(0.55)) + Text(text.trimmingCharacters(in: .whitespacesAndNewlines)).foregroundStyle(.white))
+            (Text("$ ").foregroundStyle(Look.faint) + Text(text.trimmingCharacters(in: .whitespacesAndNewlines)))
                 .font(.system(.callout, design: .monospaced))
                 .lineSpacing(2)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .padding(16)
     }
@@ -518,19 +499,13 @@ private struct SensitivePreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label {
-                Text("**This looks like \(kind.description).** ")
+            (Text("**This looks like \(kind.description).** ")
                 + Text(kind.isConfident ? "It's hidden in the list and can't be sent to a group by accident."
-                                        : "It can't be sent to a group by accident.")
-            } icon: {
-                Image(systemName: "exclamationmark.shield.fill")
-            }
+                                        : "It can't be sent to a group by accident."))
             .font(.callout)
-            .foregroundStyle(.orange)
+            .foregroundStyle(Look.careful)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
                 .font(.system(.body, design: .monospaced))
                 .lineLimit(6)
@@ -539,10 +514,9 @@ private struct SensitivePreview: View {
                 .accessibilityHidden(!revealed)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
-                .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             HStack(spacing: 8) {
                 Button("Save as Secret…", action: onSaveAsSecret)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                 Button(revealed ? "Hide" : "Show") { revealed.toggle() }
             }
         }
@@ -621,7 +595,6 @@ struct ImagePreviewView: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .padding(14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel("Image preview, \(item.imageWidth) by \(item.imageHeight) pixels")
@@ -655,17 +628,15 @@ struct ImageTextView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Label("Text in image", systemImage: "text.viewfinder")
-                    .font(.caption.weight(.semibold))
+                    .font(.sign(13.5, bold: false))
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if let onCopy {
                     Button(action: onCopy) {
-                        Label("Copy", systemImage: "doc.on.doc")
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption)
+                        Text("Copy")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     .controlSize(.small)
                     .help("Copy the recognised text")
                     .accessibilityLabel("Copy text in image")
@@ -733,7 +704,7 @@ struct FilePreviewView: View {
             Spacer(minLength: 0)
             if pickedCount > 0 {
                 Button("Clear", action: onClear)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     .font(.caption)
                     .controlSize(.small)
                     .help("Use all files again")
@@ -746,7 +717,7 @@ struct FilePreviewView: View {
             if onClick != nil {
                 Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isPicked ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isPicked ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.tertiary))
                     .accessibilityHidden(true)
             }
             Image(nsImage: FileIconCache.icon(for: url))
@@ -756,10 +727,10 @@ struct FilePreviewView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(url.lastPathComponent)
                     .lineLimit(1)
-                    .foregroundStyle(isPicked ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isPicked ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 Text(url.deletingLastPathComponent().path)
                     .font(.caption)
-                    .foregroundStyle(isPicked ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isPicked ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -767,12 +738,7 @@ struct FilePreviewView: View {
         }
         .padding(.horizontal, onClick == nil ? 0 : 6)
         .padding(.vertical, onClick == nil ? 0 : 4)
-        .background {
-            if isPicked {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.gradient)
-            }
-        }
+        .rowFill(selected: isPicked)
         .contentShape(Rectangle())
         .onTapGesture { onClick?(url) }
         // Each file can also be dragged out on its own.
@@ -791,11 +757,7 @@ struct SecretPreviewView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: env.secrets.isUnlocked ? "lock.open.fill" : "lock.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            Text(ref.name).font(.title3.weight(.semibold))
+            Text(ref.name).font(.sign(21))
             if let revealed {
                 Text(revealed)
                     .font(.title3.monospaced())
@@ -847,7 +809,7 @@ struct MultiSelectionPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(clips.count) items selected").font(.headline)
+                Text("\(clips.count) items selected").font(.sign(18))
                 Text(summary)
                     .font(.callout)
                     .foregroundStyle(.secondary)

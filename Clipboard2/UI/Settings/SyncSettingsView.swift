@@ -48,7 +48,7 @@ struct SyncSettingsView: View {
                 SyncAccountSection(sync: sync)
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
     }
 }
 
@@ -61,7 +61,7 @@ private struct SyncMessages: View {
             Section {
                 if let error = sync.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.careful)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let notice = sync.notice {
@@ -125,7 +125,7 @@ private struct UsernameRow: View {
                         .onSubmit(save)
                     Button("Save", action: save)
                         .disabled(saving || SyncAccount.usernameProblem(draft) != nil)
-                    Button("Cancel") { editing = false }
+                    Button("Cancel", role: .cancel) { editing = false }
                 }
             } else if let name = sync.username {
                 HStack(spacing: 8) {
@@ -134,7 +134,7 @@ private struct UsernameRow: View {
                 }
             } else {
                 Button("Set a Username…") { begin() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
             }
         }
         if editing, !draft.isEmpty, let problem = SyncAccount.usernameProblem(draft) {
@@ -197,9 +197,7 @@ private struct SyncStatusSection: View {
     var body: some View {
         Section("Sync") {
             LabeledContent("Account") {
-                Label(email, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .labelStyle(.titleAndIcon)
+                Text(email).foregroundStyle(Look.done)
             }
             // Without one, Contacts below asks for it (that's where it matters most).
             if sync.username != nil { UsernameRow(sync: sync) }
@@ -209,7 +207,7 @@ private struct SyncStatusSection: View {
                         ProgressView().controlSize(.small)
                         Text("Syncing…").foregroundStyle(.secondary)
                     } else if sync.status == .waiting {
-                        Text("Waiting to sync…").foregroundStyle(.orange)
+                        Text("Waiting to sync…").foregroundStyle(Look.careful)
                     } else if let last = sync.lastSyncAt {
                         TimelineView(.periodic(from: .now, by: 30)) { _ in
                             Text(last.formatted(.relative(presentation: .named)))
@@ -223,7 +221,7 @@ private struct SyncStatusSection: View {
             }
             if let error = sync.lastSyncError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -248,7 +246,6 @@ private struct SyncGroupsSection: View {
             }
             ForEach(sync.groups) { group in
                 HStack {
-                    Image(systemName: "person.2.fill").foregroundStyle(.tint).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(group.name)
                         Text("\(group.isOwner ? "Owner" : "Member") · \(group.memberCount) \(group.memberCount == 1 ? "member" : "members")")
@@ -275,7 +272,7 @@ private struct SyncGroupsSection: View {
                 Button("Join a Group…") { joining = true }
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(Look.careful)
             }
             Picker("Default group", selection: $prefs.syncDefaultGroupID) {
                 Text("None").tag(String?.none)
@@ -290,10 +287,10 @@ private struct SyncGroupsSection: View {
                 .foregroundStyle(.secondary)
         }
         .sheet(item: $managing) { group in
-            GroupManageSheet(sync: sync, group: group)
+            GroupManageSheet(sync: sync, group: group).paper()
         }
         .sheet(isPresented: $joining) {
-            JoinGroupSheet(sync: sync)
+            JoinGroupSheet(sync: sync).paper()
         }
     }
 
@@ -358,7 +355,7 @@ private struct GroupManageSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(group.name, systemImage: "person.2.fill").font(.headline)
+            Label(group.name, systemImage: "person.2.fill").font(.sign(18))
             Form {
                 if group.isOwner {
                     Section("Name") {
@@ -397,7 +394,7 @@ private struct GroupManageSheet: View {
                                 } label: {
                                     Image(systemName: "minus.circle")
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.word)
                                 .accessibilityLabel("Remove \(member.displayName)")
                             }
                         }
@@ -457,9 +454,9 @@ private struct GroupManageSheet: View {
                     }
                 }
             }
-            .formStyle(.grouped)
+            .paperForm()
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Look.careful).font(.callout)
             } else if let info {
                 Label(info, systemImage: "checkmark.circle").font(.callout)
             }
@@ -562,7 +559,7 @@ private struct GroupManageSheet: View {
     }
 }
 
-/// A small on/off pill for one member permission. Read-only unless `editable`.
+/// An on/off word for one member permission. Read-only unless `editable`.
 private struct AccessPill: View {
     let title: String
     let isOn: Bool
@@ -572,12 +569,11 @@ private struct AccessPill: View {
 
     var body: some View {
         Button(action: toggle) {
-            Label(title, systemImage: isOn ? "checkmark" : "xmark")
-                .font(.caption)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
-                .background(Capsule().fill(isOn ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12)))
+            Text(title)
+                .font(.sign(14, bold: false))
+                .foregroundStyle(isOn ? Look.accent : Look.faint)
+                .strikethrough(!isOn)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!editable)
@@ -599,7 +595,7 @@ private struct JoinGroupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Enter an Invite Code").font(.headline)
+            Text("Enter an Invite Code").font(.sign(18))
             if let preview, preview.isContact {
                 Label("Add \(preview.name) as a contact?", systemImage: "person.crop.circle.badge.plus")
                     .font(.title3)
@@ -621,14 +617,14 @@ private struct JoinGroupSheet: View {
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 if let preview {
                     Button(preview.isContact ? "Add Contact" : "Join") {
                         run {
@@ -640,10 +636,12 @@ private struct JoinGroupSheet: View {
                             dismiss()
                         }
                     }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy)
                 } else {
                     Button("Continue", action: look)
+                        .buttonStyle(.sign)
                         .keyboardShortcut(.defaultAction)
                         .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
@@ -701,7 +699,6 @@ private struct SyncContactsSection: View {
             }
             ForEach(requests.incoming) { request in
                 HStack {
-                    Image(systemName: "person.crop.circle.badge.plus").foregroundStyle(.tint).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(request.name) wants to add you")
                         Text("Request from \(Date(syncMillis: request.createdAt).formatted(.relative(presentation: .named)))")
@@ -716,7 +713,7 @@ private struct SyncContactsSection: View {
                             info = "You and \(request.name) are now contacts."
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                 }
                 .disabled(busy)
             }
@@ -726,7 +723,6 @@ private struct SyncContactsSection: View {
             }
             ForEach(sync.contacts) { contact in
                 HStack {
-                    Image(systemName: "person.crop.circle.fill").foregroundStyle(.tint).accessibilityHidden(true)
                     Text(contact.name)
                     Spacer()
                     Button("Remove…") { removing = contact }
@@ -734,11 +730,10 @@ private struct SyncContactsSection: View {
             }
             ForEach(requests.outgoing) { request in
                 HStack {
-                    Image(systemName: "clock").foregroundStyle(.secondary).accessibilityHidden(true)
                     Text("Waiting for \(request.name) to accept")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Cancel") { run { try await sync.dismiss(request) } }
+                    Button("Cancel", role: .cancel) { run { try await sync.dismiss(request) } }
                 }
             }
             HStack {
@@ -774,7 +769,7 @@ private struct SyncContactsSection: View {
                 }
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(Look.careful)
             } else if let info {
                 Text(info).font(.caption).foregroundStyle(.secondary)
             }
@@ -799,7 +794,7 @@ private struct SyncContactsSection: View {
         }
         .task { await sync.refreshContacts() }
         .sheet(isPresented: $enteringCode) {
-            JoinGroupSheet(sync: sync)
+            JoinGroupSheet(sync: sync).paper()
         }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } })) {
@@ -850,9 +845,6 @@ private struct SyncDevicesSection: View {
             }
             ForEach(sync.devices) { device in
                 HStack {
-                    Image(systemName: device.isCurrent ? "laptopcomputer" : "desktopcomputer")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(device.name)
@@ -871,7 +863,7 @@ private struct SyncDevicesSection: View {
                 DeviceWindowRow(sync: sync, device: device)
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(Look.careful)
             }
         } header: {
             Text("Devices")
@@ -945,7 +937,7 @@ private struct InviteSomeoneSection: View {
                 }
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(Look.careful)
             }
             HStack {
                 Spacer()

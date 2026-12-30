@@ -13,28 +13,28 @@ struct SettingsView: View {
             get: { SettingsTab(stored: stored) ?? .general },
             set: { stored = $0.rawValue }
         )) {
-            GeneralSettingsView()
+            GeneralSettingsView().paper()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
-            HistorySettingsView()
+            HistorySettingsView().paper()
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
                 .tag(SettingsTab.history)
-            AppearanceSettingsView()
+            AppearanceSettingsView().paper()
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
                 .tag(SettingsTab.appearance)
-            ShortcutsSettingsView()
+            ShortcutsSettingsView().paper()
                 .tabItem { Label("Shortcuts", systemImage: "command") }
                 .tag(SettingsTab.shortcuts)
-            SnippetsSettingsView()
+            SnippetsSettingsView().paper()
                 .tabItem { Label("Snippets", systemImage: "text.badge.star") }
                 .tag(SettingsTab.snippets)
-            SecretsSettingsView()
+            SecretsSettingsView().paper()
                 .tabItem { Label("Auth", systemImage: "key") }
                 .tag(SettingsTab.secrets)
-            ActionsSettingsView()
+            ActionsSettingsView().paper()
                 .tabItem { Label("Actions", systemImage: "wand.and.stars") }
                 .tag(SettingsTab.actions)
-            SyncSettingsView()
+            SyncSettingsView().paper()
                 .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath.icloud") }
                 .tag(SettingsTab.sync)
         }
@@ -68,12 +68,8 @@ struct GeneralSettingsView: View {
             if !axTrusted {
                 Section {
                     HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.orange)
-                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Clipboard2 can't paste for you yet").font(.headline)
+                            Text("Clipboard2 can't paste for you yet").font(.sign(18))
                             Text("Allow Accessibility and Return pastes straight into your app. Until then, items are copied and you press ⌘V yourself.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -81,7 +77,7 @@ struct GeneralSettingsView: View {
                         }
                         Spacer()
                         Button("Set Up…") { env.showPermissions() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.sign)
                     }
                     .padding(.vertical, 4)
                 }
@@ -136,7 +132,7 @@ struct GeneralSettingsView: View {
                     .padding(.top, 6)
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .task {
             while !Task.isCancelled {
                 axTrusted = AXPermission.isTrusted
@@ -288,7 +284,7 @@ struct HistorySettingsView: View {
                 Hint("Passwords and anything an app marks as private are always skipped, whichever app they come from.")
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .onChange(of: prefs.maxItems) { env.runMaintenance() }
         .onChange(of: prefs.maxAgeMinutes) { env.runMaintenance() }
         .confirmationDialog("Clear clipboard history?", isPresented: $confirmClear) {
@@ -358,7 +354,7 @@ struct AppearanceSettingsView: View {
                 Text("Quick panel")
             }
         }
-        .formStyle(.grouped)
+        .paperForm()
         .onChange(of: prefs.appearance) { env.applyAppearance() }
     }
 }
@@ -373,13 +369,13 @@ private struct OriginTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 ZStack(alignment: alignment) {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    Rectangle()
                         .fill(Color.primary.opacity(0.05))
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.separator),
+                    Rectangle()
+                        .strokeBorder(selected ? AnyShapeStyle(Look.mark) : AnyShapeStyle(.separator),
                                       lineWidth: selected ? 2 : 1)
-                    RoundedRectangle(cornerRadius: origin == .center ? 3 : 4, style: .continuous)
-                        .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary.opacity(0.6)))
+                    Rectangle()
+                        .fill(selected ? AnyShapeStyle(Look.mark) : AnyShapeStyle(.secondary.opacity(0.6)))
                         .frame(width: panelSize.width, height: panelSize.height)
                         .padding(5)
                 }
@@ -462,7 +458,7 @@ struct ShortcutsSettingsView: View {
 
             QuickSlotsSection()
         }
-        .formStyle(.grouped)
+        .paperForm()
     }
 
     private func shortcut(_ name: KeyboardShortcuts.Name, _ title: String, _ detail: String) -> some View {

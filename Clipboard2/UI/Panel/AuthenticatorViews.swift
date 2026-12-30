@@ -52,7 +52,7 @@ struct CountdownRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(isSelected ? AnyShapeStyle(.white.opacity(0.3)) : AnyShapeStyle(.quaternary), lineWidth: 2.5)
+            Circle().stroke(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.quaternary), lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
@@ -63,8 +63,8 @@ struct CountdownRing: View {
     }
 
     private var color: AnyShapeStyle {
-        if isSelected { return AnyShapeStyle(.white) }
-        return secondsLeft <= 5 ? AnyShapeStyle(.red) : AnyShapeStyle(.tint)
+        if isSelected { return AnyShapeStyle(Look.signInk) }
+        return secondsLeft <= 5 ? AnyShapeStyle(Look.danger) : AnyShapeStyle(.tint)
     }
 }
 
@@ -83,7 +83,7 @@ struct LiveCode: View {
             Text(code.map(TOTP.grouped) ?? String(repeating: "–", count: 3) + " " + String(repeating: "–", count: 3))
                 .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : code == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : code == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 .contentTransition(.numericText())
             if code != nil {
                 CountdownRing(fraction: TOTP.fractionRemaining(at: now, period: item.period),
@@ -111,15 +111,14 @@ struct AuthenticatorRow: View {
             if showsCheckmark {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.tertiary))
                     .accessibilityHidden(true)
             }
-            ContentBadge(kind: .authenticator, isSelected: isSelected)
             VStack(alignment: .leading, spacing: 2) {
                 Text(SearchHighlight.text(item.title, query: query, onAccent: isSelected))
                     .font(.system(size: 13.5))
                     .lineLimit(1)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 AuthenticatorSubtitle(item: item, shareCount: shareCount, clock: clock, isSelected: isSelected)
             }
             Spacer(minLength: 4)
@@ -127,11 +126,7 @@ struct AuthenticatorRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? AnyShapeStyle(Color.accentColor)
-                      : hovering ? AnyShapeStyle(Color.primary.opacity(0.05)) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: isSelected, hovering: hovering)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
@@ -151,11 +146,9 @@ struct AuthenticatorSubtitle: View {
         let status = AuthenticatorStatus.line(for: item, shareCount: shareCount, now: clock.now)
         HStack(spacing: 4) {
             if let status {
-                Image(systemName: item.isOwned ? "person.2.fill" : status.warning ? "exclamationmark.circle.fill" : "person.crop.circle")
-                    .imageScale(.small)
                 Text(status.text)
                     .fontWeight(.semibold)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : status.warning ? AnyShapeStyle(.orange) : AnyShapeStyle(.purple))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : status.warning ? AnyShapeStyle(Look.careful) : AnyShapeStyle(Look.group))
                 if !item.subtitle.isEmpty { Text("·") }
             }
             if !item.subtitle.isEmpty || status == nil {
@@ -164,7 +157,7 @@ struct AuthenticatorSubtitle: View {
         }
         .font(.caption)
         .lineLimit(1)
-        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+        .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
     }
 }
 
@@ -175,27 +168,23 @@ struct AuthenticatorSuggestionRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ContentBadge(kind: .authenticator, isSelected: isSelected)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Add to Authenticator")
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 Text([account.issuer, account.account].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption)
                     .lineLimit(1)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
             }
             Spacer(minLength: 4)
             Text("esc to dismiss")
                 .font(.caption2)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.tertiary))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.green.opacity(0.08)))
-        }
+        .rowFill(selected: isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -212,9 +201,8 @@ struct AuthenticatorPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                ContentBadge(kind: .authenticator, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(.title3.weight(.semibold)).lineLimit(2)
+                    Text(item.title).font(.sign(21)).lineLimit(2)
                     if !item.subtitle.isEmpty {
                         Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
@@ -245,7 +233,7 @@ struct AuthenticatorPreview: View {
                                                        shareCount: model.shareCount(of: item))
         HStack {
             Button("Fill Code") { model.pasteCode(of: item) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.sign)
             Button("Copy Code") { model.copyCode(of: item) }
                 .help("Not kept in history, and cleared from the clipboard after 30 seconds")
         }
@@ -263,22 +251,18 @@ struct AuthenticatorPreview: View {
                   ? "Delete for you and everyone it's shared with? Your other devices lose it too."
                   : "Delete it from all your devices? This can't be undone.",
                   systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Look.careful)
                 .fixedSize(horizontal: false, vertical: true)
             Text("Turn off two-factor sign-in on the site first, or keep another way to get codes.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Cancel", action: model.cancelDelete)
+                Button("Cancel", role: .cancel, action: model.cancelDelete)
                 Button("Delete", role: .destructive) { model.confirmDelete(authenticator) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
                     .help("Return")
             }
         }
-        .padding(10)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var details: some View {
@@ -365,7 +349,7 @@ private struct SecretReveal: View {
                     .resizable()
                     .frame(width: 132, height: 132)
                     .padding(6)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                    .background(.white)
                     .accessibilityLabel("QR code to add it to a phone app")
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -382,7 +366,6 @@ private struct SecretReveal: View {
             }
         }
         .padding(10)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func grouped(_ secret: String) -> String {
@@ -401,9 +384,8 @@ struct AuthenticatorSuggestionPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                ContentBadge(kind: .authenticator, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Add to Authenticator").font(.title3.weight(.semibold))
+                    Text("Add to Authenticator").font(.sign(21))
                     Text([account.issuer, account.account].filter { !$0.isEmpty }.joined(separator: " · "))
                         .foregroundStyle(.secondary)
                 }
@@ -414,7 +396,7 @@ struct AuthenticatorSuggestionPreview: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Add…") { model.beginAddAuthenticator(from: account) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                 Button("Dismiss", action: model.dismissSuggestion)
             }
             Spacer(minLength: 0)
@@ -440,7 +422,7 @@ struct AuthenticatorFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(form.isRename ? "Edit Authenticator" : "New Authenticator", systemImage: "lock.shield")
-                .font(.headline)
+                .font(.sign(18))
             if form.showsTip {
                 Label("Keep your most important 2FA codes on your phone too. Clipboard2 is convenient, but it puts the password and the code in one place.",
                       systemImage: "iphone")
@@ -495,17 +477,17 @@ struct AuthenticatorFormView: View {
                     }
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             if let error = form.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 Button(form.isRename ? "Save" : "Add", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -521,7 +503,7 @@ struct AuthenticatorPeopleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: symbol).font(.headline)
+            Label(title, systemImage: symbol).font(.sign(18))
             Text(note)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -548,7 +530,7 @@ struct AuthenticatorPeopleView: View {
             if let error = form.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -560,13 +542,11 @@ struct AuthenticatorPeopleView: View {
     private func row(index: Int, name: String, detail: String?, share: AuthenticatorShare? = nil) -> some View {
         let selected = index == form.selection
         return HStack(spacing: 10) {
-            Image(systemName: "person.crop.circle.fill")
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                Text(name).foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 if let detail {
                     Text(detail).font(.caption)
-                        .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(selected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                 }
             }
             Spacer()
@@ -577,10 +557,7 @@ struct AuthenticatorPeopleView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: selected)
         .contentShape(Rectangle())
         .onTapGesture {
             form.selection = index

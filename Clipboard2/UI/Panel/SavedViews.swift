@@ -7,7 +7,7 @@ struct SavedHeader: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            BreadcrumbSegment(title: "Saved", symbol: "bookmark.fill", isCurrent: true, target: .savedRoot, model: model) {}
+            BreadcrumbSegment(title: "Saved", isCurrent: true, target: .savedRoot, model: model) {}
             Spacer(minLength: 4)
             // A group this account can't send to takes nothing new (it still reads and pastes).
             if model.canAddHere { newMenu }
@@ -27,7 +27,7 @@ struct SavedHeader: View {
         } label: {
             Image(systemName: "plus")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.word)
         .help(selected.map { "Add from clipboard history into “\($0.name)”" } ?? "Add from clipboard history")
         .accessibilityLabel("Add Items")
         Button {
@@ -35,7 +35,7 @@ struct SavedHeader: View {
         } label: {
             Image(systemName: "folder.badge.plus")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.word)
         .help(selected.map { "New Folder Inside “\($0.name)”" } ?? "New Folder")
         .accessibilityLabel(selected != nil ? "New Folder Inside" : "New Folder")
     }
@@ -48,9 +48,8 @@ struct AuthHeader: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Label("Auth", systemImage: "key.fill")
-                .labelStyle(.titleAndIcon)
-                .fontWeight(.semibold)
+            Text("Auth")
+                .font(.sign(16))
                 .padding(.horizontal, 5)
             Spacer(minLength: 4)
             Menu {
@@ -81,7 +80,6 @@ struct AuthHeader: View {
 /// The Saved title: dropped items and folders move to its top level.
 private struct BreadcrumbSegment: View {
     let title: String
-    let symbol: String?
     let isCurrent: Bool
     let target: PanelDropDelegate.Target
     let model: PanelViewModel
@@ -90,25 +88,12 @@ private struct BreadcrumbSegment: View {
 
     var body: some View {
         Button(action: action) {
-            Group {
-                if let symbol {
-                    Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
-                } else {
-                    Text(title)
-                }
-            }
-            .fontWeight(isCurrent ? .semibold : .regular)
-            .truncationMode(.middle)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background {
-                if targeted {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.16))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5))
-                }
-            }
+            Text(title)
+                .font(.sign(16, bold: isCurrent))
+                .truncationMode(.middle)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .dropFrame(targeted)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -161,7 +146,7 @@ struct FolderNameView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(form.isRename ? "Rename Folder" : "New Folder", systemImage: form.isRename ? "folder" : "folder.badge.plus")
-                .font(.headline)
+                .font(.sign(18))
             Text(form.isRename ? "Folders sort by name in Saved."
                  : form.movingCount == 0 ? (form.parent.map { "A folder inside “\($0.name)”. Drag items onto it, or use Save…." }
                                             ?? "A folder in Saved. Drag items onto it, or use Save….")
@@ -175,11 +160,11 @@ struct FolderNameView: View {
                 TextField("Name", text: $form.name, prompt: Text("e.g. Deploy"))
                     .focused($focused)
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             HStack {
                 Spacer()
                 Button(form.isRename ? "Rename" : "Create", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -252,10 +237,9 @@ struct FolderPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                ContentBadge(kind: .folder, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(folder.name)
-                        .font(.title3.weight(.semibold))
+                        .font(.sign(21))
                         .lineLimit(2)
                     Text(FolderCaption.text(folders: model.subfolderCounts[folder.id] ?? 0, items: count))
                         .foregroundStyle(.secondary)
@@ -272,7 +256,7 @@ struct FolderPreview: View {
             }
             HStack {
                 Button(model.isExpanded(folder) ? "Collapse" : "Expand") { model.toggleFolder(folder) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                 Button("Rename…") { model.beginRename(folder) }
                 Button(folder.label == nil ? "Label…" : "Edit Label…") { model.beginLabel(.folder(folder)) }
             }

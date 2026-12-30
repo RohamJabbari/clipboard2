@@ -68,7 +68,7 @@ private struct StyleBar: View {
                         .frame(width: 26, height: 22)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.word)
                 .help("\(style.title) (\(style.shortcut))")
                 .accessibilityLabel(style.title)
             }

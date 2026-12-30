@@ -173,7 +173,7 @@ struct SaveFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(form.isEditing ? "Edit Saved" : "Save", systemImage: "bookmark")
-                .font(.headline)
+                .font(.sign(18))
             if form.showsLabel {
                 TextField("Label", text: $form.label, prompt: Text("Label (optional)"))
                     .textFieldStyle(.roundedBorder)
@@ -195,9 +195,9 @@ struct SaveFormView: View {
             .frame(maxHeight: .infinity)
             HStack {
                 Spacer()
-                Button("Cancel") { model.resetMode() }
+                Button("Cancel", role: .cancel) { model.resetMode() }
                 Button("Save") { model.submitSave() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
             }
         }
         .padding(16)
@@ -208,7 +208,7 @@ struct SaveFormView: View {
     private func column(title: String, side: SaveFormState.Side, rows: [SaveFormState.Row]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.sign(13.5, bold: false))
                 .foregroundStyle(.secondary)
             if side == .groups && form.groups.count > 1 { groupPills }
             ScrollViewReader { proxy in
@@ -243,19 +243,17 @@ struct SaveFormView: View {
                     pill(group.name, selected: form.groupPill == group.id) { form.groupPill = group.id }
                 }
             }
+            .markedRow(Look.group)
         }
     }
 
     private func pill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(.sign(14, bold: false))
                 .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(ChipMotion.tint))
-                .background(Capsule().fill(selected ? ChipMotion.tint : ChipMotion.tint.opacity(0.13)))
-                .contentShape(Capsule())
+                .marked(selected)
+                .chipWord(selected: selected, color: Look.group)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -263,25 +261,18 @@ struct SaveFormView: View {
 
     private func rowView(_ row: SaveFormState.Row) -> some View {
         let selected = row.destination == form.destination
-        let symbol = row.isGroupRoot ? "person.2.fill" : row.id == "m-root" ? "bookmark" : "folder"
         return HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .frame(width: 16)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : row.isGroupRoot ? AnyShapeStyle(ChipMotion.tint) : AnyShapeStyle(.tint))
             Text(row.title)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .fontWeight(row.isGroupRoot ? .medium : .regular)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .foregroundStyle(selected ? Look.signInk : row.isGroupRoot ? Look.group : Look.ink)
             Spacer(minLength: 0)
         }
         .padding(.leading, 6 + CGFloat(row.level) * 14)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
-        }
+        .rowFill(selected: selected)
         .contentShape(Rectangle())
         .onTapGesture {
             // A second click on the picked row saves.
@@ -309,7 +300,7 @@ struct SaveFormView: View {
                 Label("New Folder", systemImage: "folder.badge.plus")
                     .font(.callout)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.word)
             .disabled(form.newFolderPlace(side) == nil)
             .help(side == .groups && form.newFolderPlace(side) == nil ? "Pick a group first" : "New Folder in the picked level")
         }

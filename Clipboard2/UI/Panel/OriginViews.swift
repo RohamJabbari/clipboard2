@@ -15,7 +15,7 @@ struct OriginsSection: View {
                 Image(systemName: "globe")
                     .frame(width: 16)
                     .foregroundStyle(.secondary)
-                Text("Sites").font(.caption.weight(.semibold))
+                Text("Sites").font(.sign(13.5, bold: false))
             }
             .padding(.horizontal, 10)
             .padding(.top, 12)
@@ -29,18 +29,17 @@ struct OriginsSection: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(origin.title)
                             .lineLimit(1)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                            .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                         Text(Self.summary(origin))
                             .font(.caption)
                             .lineLimit(1)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(selected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .rowFill(selected: selected)
                 .contentShape(Rectangle())
                 .onTapGesture { model.openOriginPage(.origin(origin.id)) }
                 .accessibilityElement(children: .combine)
@@ -88,7 +87,7 @@ struct OriginPageView: View {
                 if let error = page.error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.careful)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -100,14 +99,7 @@ struct OriginPageView: View {
             Task { model.addOriginDocuments(await PanelDrag.loadFileURLs(from: providers)) }
             return true
         }
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .padding(4)
-                    .allowsHitTesting(false)
-            }
-        }
+        .dropFrame(dropTargeted)
         .onAppear { if page.isNew { focus = .name } }
     }
 
@@ -119,7 +111,7 @@ struct OriginPageView: View {
             SourceIcon(source: heading.source, origin: heading.origin, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(page.isNew ? "New Site" : heading.title)
-                    .font(.title3.weight(.semibold))
+                    .font(.sign(21))
                     .lineLimit(2)
                 Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -129,7 +121,7 @@ struct OriginPageView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.word)
             .help("Back to the list (esc)")
             .accessibilityLabel("Close")
         }
@@ -167,7 +159,7 @@ struct OriginPageView: View {
                             .onSubmit { model.saveOriginDetails() }
                             if page.domains.count > 1 {
                                 Button { page.removeDomain(at: index) } label: { Image(systemName: "minus.circle") }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(.word)
                                     .help("Remove this website")
                                     .accessibilityLabel("Remove website")
                             }
@@ -176,7 +168,7 @@ struct OriginPageView: View {
                                     page.addDomainRow()
                                     focus = .domain(page.domains.count - 1)
                                 } label: { Image(systemName: "plus.circle") }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(.word)
                                     .help("Add another website")
                                     .accessibilityLabel("Add website")
                             }
@@ -279,7 +271,6 @@ struct OriginPageView: View {
         let confirming = page.confirmingEntryID == entry.id
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(.tint).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).lineLimit(1)
                     if let detail, !detail.isEmpty {
@@ -297,7 +288,7 @@ struct OriginPageView: View {
                 moveMenu(entry)
                 if changeable {
                     Button(role: .destructive) { page.confirmingEntryID = entry.id } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.word)
                         .help("Delete")
                         .accessibilityLabel("Delete \(title)")
                 }
@@ -309,7 +300,7 @@ struct OriginPageView: View {
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Cancel") { page.confirmingEntryID = nil }
+                    Button("Cancel", role: .cancel) { page.confirmingEntryID = nil }
                     Button("Delete", role: .destructive) { model.deleteEntry(entry) }
                 }
                 .controlSize(.small)
@@ -348,11 +339,10 @@ struct OriginPageView: View {
                             .frame(minHeight: 70, maxHeight: 160)
                             .scrollContentBackground(.hidden)
                             .padding(4)
-                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                             .focused($focus, equals: .note)
                         HStack {
                             Spacer()
-                            Button("Cancel") { page.editingNoteID = nil }
+                            Button("Cancel", role: .cancel) { page.editingNoteID = nil }
                             Button("Save") { model.saveEditedNote() }
                                 .keyboardShortcut(.return, modifiers: .command)
                         }
@@ -368,12 +358,11 @@ struct OriginPageView: View {
                         Button("Edit") { model.beginEditNote(note) }
                             .controlSize(.small)
                         Button(role: .destructive) { model.deleteOriginNote(note) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.word)
                             .help("Delete note")
                             .accessibilityLabel("Delete note")
                     }
                     .padding(8)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -382,7 +371,6 @@ struct OriginPageView: View {
                     .frame(minHeight: 44, maxHeight: 120)
                     .scrollContentBackground(.hidden)
                     .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                     .focused($focus, equals: .newNote)
                     .overlay(alignment: .topLeading) {
                         if page.newNote.isEmpty {
@@ -435,7 +423,7 @@ struct OriginPageView: View {
                         Button("Paste") { model.pasteOriginDocument(document) }
                             .help("Pastes the file into the app you were in")
                         Button(role: .destructive) { page.confirmingDocumentID = document.id } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.word)
                             .help("Remove")
                             .accessibilityLabel("Remove \(document.name)")
                     }
@@ -446,7 +434,7 @@ struct OriginPageView: View {
                                 .font(.callout)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            Button("Cancel") { page.confirmingDocumentID = nil }
+                            Button("Cancel", role: .cancel) { page.confirmingDocumentID = nil }
                             Button("Remove", role: .destructive) { model.removeOriginDocument(document) }
                         }
                         .controlSize(.small)
@@ -493,7 +481,7 @@ struct OriginPageView: View {
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Cancel") { page.mergeTarget = nil }
+                    Button("Cancel", role: .cancel) { page.mergeTarget = nil }
                     Button("Merge") { model.mergeOrigin(into: target) }
                 }
                 .controlSize(.small)
@@ -504,7 +492,7 @@ struct OriginPageView: View {
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Cancel") { page.confirmingDelete = false }
+                    Button("Cancel", role: .cancel) { page.confirmingDelete = false }
                     Button("Delete", role: .destructive) { model.deleteOrigin() }
                 }
                 .controlSize(.small)
@@ -517,7 +505,7 @@ struct OriginPageView: View {
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.sign(13.5, bold: false))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
             content()

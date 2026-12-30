@@ -508,16 +508,13 @@ private struct PastePopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Text(model.title).font(.headline)
+                Text(model.title).font(.sign(18))
                 Spacer()
                 Button(action: onShowAll) {
                     HStack(spacing: 5) {
                         Text("All History")
                         if let shortcut {
-                            Text(shortcut)
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 4)
-                                .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            KeyCap(shortcut)
                         }
                     }
                     .font(.caption)
@@ -531,7 +528,7 @@ private struct PastePopoverView: View {
             list
             if let suggestions = model.strongPasswords, model.source == .auth {
                 Text("Suggest Strong Password")
-                    .font(.caption.weight(.semibold))
+                    .font(.sign(13.5, bold: false))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.top, 6)
@@ -544,12 +541,10 @@ private struct PastePopoverView: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
                 .padding(8)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .padding(.top, 4)
             if let appName {
                 Button(action: onHideInApp) {
-                    Label("Don't Show in \(appName)", systemImage: "eye.slash")
-                        .labelStyle(.titleAndIcon)
+                    Text("Don't Show in \(appName)")
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -562,8 +557,7 @@ private struct PastePopoverView: View {
         }
         .padding(8)
         .frame(width: 340)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        .bubble()
     }
 
     private var hoverText: String {
@@ -582,22 +576,17 @@ private struct PastePopoverView: View {
                 ForEach(model.sources) { chip in
                     let selected = chip.source == model.source
                     Button { onSource(chip.source) } label: {
-                        Label(chip.title, systemImage: chip.symbol)
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption.weight(.medium))
+                        Text(chip.title)
+                            .font(.sign(14, bold: false))
                             .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                            .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.07)),
-                                        in: Capsule())
-                            .contentShape(Capsule())
+                            .marked(selected)
+                            .chipWord(selected: selected)
                     }
                     .buttonStyle(.plain)
                     .animation(.easeOut(duration: 0.15), value: model.source)
                 }
             }
-            .padding(.horizontal, 4)
+            .markedRow()
         }
         .padding(.bottom, 4)
     }
@@ -640,48 +629,40 @@ private struct PastePopoverView: View {
 
     private func extraRow(_ row: PasteRow, hot: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: row.symbol)
-                .font(.system(size: 13))
-                .frame(width: 26, height: 26)
-                .foregroundStyle(hot ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
-                .background(hot ? AnyShapeStyle(.white.opacity(0.15)) : AnyShapeStyle(Color.primary.opacity(0.06)),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title)
                     .lineLimit(1)
-                    .foregroundStyle(hot ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(hot ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 Text(row.subtitle)
                     .font(.caption)
                     .lineLimit(1)
-                    .foregroundStyle(hot ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(hot ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(hot ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .rowFill(selected: hot)
         .contentShape(Rectangle())
     }
 
     private func row(_ item: ClipItem, hot: Bool) -> some View {
         HStack(spacing: 10) {
-            ContentBadge(kind: .clip(item), isSelected: hot, size: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(PasteRowText.title(item))
                     .lineLimit(1)
-                    .foregroundStyle(hot ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(hot ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                 Text(PasteRowText.subtitle(item, byline: model.byline(item)))
                     .font(.caption)
                     .lineLimit(1)
-                    .foregroundStyle(hot ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(hot ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
             }
             Spacer(minLength: 0)
+            ContentPicture(item: item, size: 26)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(hot ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .rowFill(selected: hot)
         .contentShape(Rectangle())
     }
 }

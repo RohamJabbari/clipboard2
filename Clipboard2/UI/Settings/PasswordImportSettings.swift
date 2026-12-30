@@ -22,7 +22,7 @@ struct SavingPasswordsSection: View {
                     } label: {
                         Image(systemName: "minus.circle")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
                     .help("Offer to save passwords for \(site.title) again")
                     .accessibilityLabel("Remove \(site.title)")
                 }
@@ -76,10 +76,10 @@ struct PasswordImportSection: View {
                     center.choose(source)
                 } label: {
                     Text(source.title)
+                        .underline(center.source == source)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .tint(center.source == source ? .accentColor : nil)
+                .buttonStyle(.word(center.source == source ? Look.accent : Look.rest))
                 .accessibilityAddTraits(center.source == source ? .isSelected : [])
             }
         }
@@ -107,7 +107,7 @@ struct PasswordImportSection: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Stop") { center.stopWatching() }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
             }
             .font(.callout)
         } else if center.source != nil {
@@ -116,7 +116,7 @@ struct PasswordImportSection: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Watch Again") { center.startWatching() }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
             }
             .font(.callout)
         }
@@ -130,7 +130,7 @@ struct PasswordImportSection: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Button("Undo") { center.undoTrash() }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.word)
             }
         }
     }
@@ -184,13 +184,13 @@ private struct PasswordImportReviewView: View {
                 }
             }
             .frame(height: 260)
-            .background(Color(nsColor: .textBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.1)))
+            .overlay(alignment: .top) { Hairline() }
+            .overlay(alignment: .bottom) { Hairline() }
             HStack {
                 Spacer()
-                Button("Cancel") { center.cancel() }
+                Button("Cancel", role: .cancel) { center.cancel() }
                 Button("Import \(review.checkedCount)") { center.importChecked() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.sign)
                     .disabled(review.checkedCount == 0)
             }
         }
@@ -231,9 +231,6 @@ private struct PasswordImportReviewView: View {
             }
             Text(entry.status.title)
                 .font(.caption.weight(.medium))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(tagColor(entry.status).opacity(0.15), in: Capsule())
                 .foregroundStyle(tagColor(entry.status))
         }
         .padding(.horizontal, 8)
@@ -243,10 +240,10 @@ private struct PasswordImportReviewView: View {
 
     private func tagColor(_ status: PasswordImportEntry.Status) -> Color {
         switch status {
-        case .new: .green
-        case .changed: .orange
+        case .new: Look.done
+        case .changed: Look.careful
         case .duplicate: .secondary
-        case .authenticator: .blue
+        case .authenticator: Look.accent
         }
     }
 }

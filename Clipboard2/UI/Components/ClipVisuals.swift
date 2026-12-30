@@ -15,8 +15,8 @@ struct ClipIconView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: size, height: size)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.separator))
+                        .clipped()
+                        .overlay(Rectangle().strokeBorder(Look.line))
                 } else {
                     Image(systemName: "photo").font(.system(size: size * 0.6))
                 }

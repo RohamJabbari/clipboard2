@@ -116,12 +116,8 @@ struct MenuBarContentView: View {
             }
 
             if results.isEmpty {
-                ContentUnavailableView {
-                    Label(search.isEmpty && filter == .all ? "No Clipboard History" : "No Results",
-                          systemImage: search.isEmpty && filter == .all ? "list.clipboard" : "magnifyingglass")
-                } description: {
-                    Text(search.isEmpty && filter == .all ? "Copy something and it shows up here." : "Try a different search or filter.")
-                }
+                Nothing(title: search.isEmpty && filter == .all ? "No Clipboard History" : "No Results",
+                        text: search.isEmpty && filter == .all ? "Copy something and it shows up here." : "Try a different search or filter.")
                 .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -150,6 +146,7 @@ struct MenuBarContentView: View {
             }
         }
         .frame(width: 380, height: 560)
+        .paper()
         .onAppear {
             searchFocused = true
             env.sync.reportActivity()
@@ -163,7 +160,6 @@ struct MenuBarContentView: View {
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search History", text: $search)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
@@ -175,20 +171,20 @@ struct MenuBarContentView: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .font(.system(size: 14))
-        .padding(.horizontal, 10)
+        .font(.sign(20, bold: false))
+        .padding(.horizontal, 4)
         .frame(height: 34)
-        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var filterRow: some View {
         HStack(spacing: 2) {
             ForEach(MenuBarFilter.allCases) { choice in
                 FilterChip(title: choice.title, selected: filter == choice) { filter = choice }
-                    .controlSize(.small)
             }
             Spacer(minLength: 0)
         }
+        .markedRow()
+        .padding(.leading, -6)
     }
 
     @ViewBuilder
@@ -255,9 +251,10 @@ struct MenuBarContentView: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($secretNameFocused)
                     .onSubmit { saveLabel(item) }
-                Button("Cancel") { labelling = nil }
+                Button("Cancel", role: .cancel) { labelling = nil }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") { saveLabel(item) }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -289,9 +286,10 @@ struct MenuBarContentView: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($secretNameFocused)
                     .onSubmit { saveSecret(item) }
-                Button("Cancel") { savingSecret = nil }
+                Button("Cancel", role: .cancel) { savingSecret = nil }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") { saveSecret(item) }
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(secretName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -318,7 +316,7 @@ struct MenuBarContentView: View {
                 .font(.callout)
                 .lineLimit(1)
             Spacer()
-            Button("Cancel") { confirmClear = false }
+            Button("Cancel", role: .cancel) { confirmClear = false }
                 .keyboardShortcut(.cancelAction)
             Button("Clear", role: .destructive) {
                 env.store.clearHistory()
@@ -339,23 +337,13 @@ struct MenuBarContentView: View {
                 dismiss()
                 env.showQuickPanel()
             } label: {
-                HStack(spacing: 7) {
-                    Text("Open Clipboard2").fontWeight(.semibold)
-                    if let keys = KeyboardShortcuts.getShortcut(for: .toggleQuickPanel) {
-                        Text("\(keys)")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("Open Clipboard2")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.sign)
+            .controlSize(.small)
+            if let keys = KeyboardShortcuts.getShortcut(for: .toggleQuickPanel) {
+                KeyCap("\(keys)").foregroundStyle(.secondary).padding(.leading, 6)
+            }
             Spacer()
             footerButton("Copy Text from Screen", symbol: "text.viewfinder") {
                 dismiss()
@@ -395,7 +383,7 @@ struct MenuBarContentView: View {
                 .frame(width: 26, height: 22)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.word)
         .help(title)
         .accessibilityLabel(title)
     }
@@ -431,7 +419,6 @@ private struct MenuBarRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                ContentBadge(kind: .clip(item), size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     title
                         .lineLimit(1)
@@ -442,16 +429,14 @@ private struct MenuBarRow: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                ContentPicture(item: item, size: 28)
                 // Room for the label button that appears on hover.
                 Color.clear.frame(width: hovering || item.isPinned ? 22 : 0, height: 1)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(hovering ? AnyShapeStyle(Color.primary.opacity(0.08)) : AnyShapeStyle(.clear))
-            )
+            .background { if hovering { Look.hover } }
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
@@ -508,11 +493,11 @@ private struct MenuBarRow: View {
             return Text(value)
         }
         if let sharedBy {
-            return Text(sharedBy).fontWeight(.semibold).foregroundStyle(.purple) + Text(" · \(when)")
+            return Text(sharedBy).fontWeight(.semibold).foregroundStyle(Look.group) + Text(" · \(when)")
         }
         let place = [item.origin(), when].compactMap { $0 }.joined(separator: " · ")
         if let hiddenKind {
-            return Text("Hidden \(hiddenKind.inlineName)").fontWeight(.semibold).foregroundStyle(.orange) + Text(" · \(place)")
+            return Text("Hidden \(hiddenKind.inlineName)").fontWeight(.semibold).foregroundStyle(Look.careful) + Text(" · \(place)")
         }
         return Text(place)
     }

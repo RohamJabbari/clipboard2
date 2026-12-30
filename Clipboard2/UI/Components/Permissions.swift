@@ -155,7 +155,7 @@ struct PermissionsView: View {
                     .frame(width: 56, height: 56)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Set Up Clipboard2").font(.title2.weight(.semibold))
+                    Text("Set Up Clipboard2").font(.sign(24))
                     Text("Clipboard2 needs a few permissions from macOS. Turn them on in System Settings — this window updates by itself.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -165,10 +165,9 @@ struct PermissionsView: View {
             VStack(spacing: 0) {
                 ForEach(Permission.allCases) { permission in
                     row(permission)
-                    if permission != Permission.allCases.last { Divider().padding(.leading, 44) }
+                    if permission != Permission.allCases.last { Divider() }
                 }
             }
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             if granted[.accessibility] != true {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -188,12 +187,14 @@ struct PermissionsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(allRequiredGranted ? "Done" : "Later", action: dismiss)
+                Button(allRequiredGranted ? "Done" : "Later", role: allRequiredGranted ? nil : .cancel, action: dismiss)
+                    .buttonStyle(LaterStyle(isMain: allRequiredGranted))
                     .keyboardShortcut(allRequiredGranted ? .defaultAction : .cancelAction)
             }
         }
         .padding(22)
         .frame(width: 520)
+        .paper()
         .task {
             while !Task.isCancelled {
                 var now: [Permission: Bool] = [:]
@@ -211,19 +212,11 @@ struct PermissionsView: View {
     private func row(_ permission: Permission) -> some View {
         let isGranted = granted[permission] == true
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: permission.symbol)
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 22)
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(permission.title).font(.headline)
+                    Text(permission.title).font(.sign(18))
                     Text(permission.isRequired ? "Required" : "Optional")
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(.quaternary, in: Capsule())
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Text(permission.purpose)
@@ -233,19 +226,26 @@ struct PermissionsView: View {
             }
             Spacer(minLength: 8)
             if isGranted {
-                Label("Allowed", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .labelStyle(.titleAndIcon)
-                    .contentTransition(.symbolEffect(.replace))
+                Text("Allowed").font(.sign(16, bold: false)).foregroundStyle(Look.done)
             } else {
                 Button(permission == .loginItem ? "Turn On" : "Open Settings") {
                     permission.openSettings()
                 }
             }
         }
-        .padding(12)
+        .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
         .accessibilityValue(isGranted ? "Allowed" : "Not allowed")
+    }
+}
+
+/// The sign once everything needed is allowed; a grey word before that.
+private struct LaterStyle: ButtonStyle {
+    let isMain: Bool
+
+    @ViewBuilder
+    func makeBody(configuration: Configuration) -> some View {
+        if isMain { SignStyle().makeBody(configuration: configuration) } else { WordStyle().makeBody(configuration: configuration) }
     }
 }
 
@@ -260,19 +260,11 @@ struct PermissionsSection: View {
             ForEach(permissions) { permission in
                 let isGranted = granted[permission] == true
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: permission.symbol)
-                        .font(.title3)
-                        .foregroundStyle(.tint)
-                        .frame(width: 22)
-                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(permission.title).font(.headline)
+                            Text(permission.title).font(.sign(18))
                             Text(permission.isRequired ? "Required" : "Optional")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(.quaternary, in: Capsule())
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Text(permission.purpose)
@@ -283,11 +275,11 @@ struct PermissionsSection: View {
                     Spacer(minLength: 8)
                     if isGranted {
                         Label("Allowed", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Look.done)
                     } else {
                         VStack(alignment: .trailing, spacing: 4) {
                             Label("Not allowed", systemImage: permission.isRequired ? "exclamationmark.triangle.fill" : "circle.dashed")
-                                .foregroundStyle(permission.isRequired ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(permission.isRequired ? AnyShapeStyle(Look.careful) : AnyShapeStyle(.secondary))
                             Button(permission == .loginItem ? "Turn On" : "Open Settings") { permission.openSettings() }
                             if permission == .accessibility {
                                 Button("Still Not Working? Reset") { AXPermission.resetAndReRegister() }

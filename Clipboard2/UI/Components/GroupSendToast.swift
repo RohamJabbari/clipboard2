@@ -159,9 +159,7 @@ private struct GroupSendToastView: View {
         }
         .padding(14)
         .frame(width: 420)
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.1)))
-        .environment(\.colorScheme, .dark)
+        .bubble()
     }
 
     private func pending(group: SyncGroup, preview: String, deadline: Date, total: TimeInterval) -> some View {
@@ -169,10 +167,9 @@ private struct GroupSendToastView: View {
             let remaining = max(0, deadline.timeIntervalSince(context.date))
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 11) {
-                    badge("person.2.fill", .purple)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Sending to \(group.name) in \(Int(remaining.rounded(.up))) s")
-                            .font(.headline)
+                            .font(.sign(18))
                         Text("“\(preview)”")
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -182,7 +179,7 @@ private struct GroupSendToastView: View {
                 }
                 ProgressView(value: total > 0 ? 1 - remaining / total : 1)
                     .progressViewStyle(.linear)
-                    .tint(.purple)
+                    .tint(Look.group)
                     .accessibilityHidden(true)
                 HStack(spacing: 8) {
                     Text(members(group, future: true))
@@ -199,10 +196,9 @@ private struct GroupSendToastView: View {
     private func blocked(kind: SensitiveText.Kind, group: SyncGroup) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 11) {
-                badge("exclamationmark.shield.fill", .orange)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Not sent. This looks like \(kind.description).")
-                        .font(.headline)
+                        .font(.sign(18))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Passwords, keys and codes stay on this Mac unless you send one on purpose.")
                         .font(.callout)
@@ -220,9 +216,8 @@ private struct GroupSendToastView: View {
 
     private func sent(group: SyncGroup, canRemove: Bool) -> some View {
         HStack(spacing: 11) {
-            badge("checkmark", .green)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Sent to \(group.name)").font(.headline)
+                Text("Sent to \(group.name)").font(.sign(18))
                 Text(members(group, future: false)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -239,25 +234,13 @@ private struct GroupSendToastView: View {
         return future ? "\(people) will see it" : "\(people) can see it"
     }
 
-    private func badge(_ symbol: String, _ color: Color) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
-            .background(color.gradient, in: Circle())
-            .accessibilityHidden(true)
-    }
-
+    @ViewBuilder
     private func button(_ title: String, prominent: Bool, action: (() -> Void)?) -> some View {
-        Button(title) { action?() }
-            .buttonStyle(.plain)
-            .font(.callout.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .foregroundStyle(prominent ? AnyShapeStyle(.black) : AnyShapeStyle(.white))
-            .background(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.16)),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .disabled(action == nil)
+        if prominent {
+            Button(title) { action?() }.buttonStyle(.sign).disabled(action == nil)
+        } else {
+            Button(title) { action?() }.buttonStyle(.word(Look.rest)).disabled(action == nil)
+        }
     }
 }
 

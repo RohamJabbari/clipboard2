@@ -45,10 +45,7 @@ struct MeSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 7) {
-                Image(systemName: "person.crop.circle")
-                    .frame(width: 16)
-                    .foregroundStyle(.secondary)
-                Text("Me").font(.caption.weight(.semibold))
+                Text("Me").font(.sign(13.5, bold: false))
             }
             .padding(.horizontal, 10)
             .padding(.top, 12)
@@ -57,26 +54,22 @@ struct MeSection: View {
             ForEach(cards) { card in
                 let selected = model.selectedCardID == card.id && model.selectedID == nil
                 HStack(spacing: 10) {
-                    Image(systemName: "person.text.rectangle")
-                        .frame(width: 26, height: 26)
-                        .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(card.title)
                             .lineLimit(1)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                            .foregroundStyle(selected ? AnyShapeStyle(Look.signInk) : AnyShapeStyle(.primary))
                         if !card.subtitle.isEmpty {
                             Text(card.subtitle)
                                 .font(.caption)
                                 .lineLimit(1)
-                                .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(selected ? AnyShapeStyle(Look.signInk.opacity(0.75)) : AnyShapeStyle(.secondary))
                         }
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .rowFill(selected: selected)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { model.beginEditCard(card) } else { model.selectCard(card) }
@@ -102,11 +95,8 @@ struct CardPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "person.text.rectangle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(card.title).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text(card.title).font(.sign(21)).lineLimit(1)
                     Text("Personal info · this Mac only").foregroundStyle(.secondary)
                 }
             }
@@ -157,7 +147,7 @@ struct CardFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(form.isNew ? "New Card" : "Edit Card", systemImage: "person.text.rectangle.fill")
-                .font(.headline)
+                .font(.sign(18))
             Form {
                 TextField("Label", text: $form.card.label, prompt: Text("e.g. Home, Work"))
                     .focused($labelFocused)
@@ -165,12 +155,11 @@ struct CardFormView: View {
                     TextField(kind.title, text: form.binding(kind), prompt: Text(Self.prompt(kind)))
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+            .paperForm()
             if let error = form.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Look.careful)
             }
             HStack {
                 Text("Kept on this Mac. Not synced.")
@@ -178,6 +167,7 @@ struct CardFormView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Save", action: onSubmit)
+                    .buttonStyle(.sign)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!form.canSave)
             }
