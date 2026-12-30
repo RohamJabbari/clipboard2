@@ -358,6 +358,8 @@ targets:
       - path: iOS/ShareExtension
       - path: iOS/Shared
       - path: iOS/Design
+        # The pages of the app, which an extension can't have.
+        excludes: [PageSlide.swift, TabNames.swift, TabScreen.swift]
       - path: Core
     info:
       path: iOS/ShareExtension/Info.plist
