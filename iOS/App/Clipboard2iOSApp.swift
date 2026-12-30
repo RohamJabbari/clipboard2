@@ -105,8 +105,8 @@ struct RootView: View {
         }
         // Another device asks to sign in to an Origin app: answered here, or it runs out.
         .sheet(item: Binding(get: { model.originApprovals.prompt }, set: { if $0 == nil { model.originApprovals.close() } })) { prompt in
-            OriginApprovalView(approvals: model.originApprovals, prompt: model.originApprovals.prompt ?? prompt)
-                .presentationDetents([.medium])
+            OriginApprovalSheet(approvals: model.originApprovals, prompt: model.originApprovals.prompt ?? prompt)
+                .presentationDetents([.medium, .large])
                 .interactiveDismissDisabled(model.originApprovals.prompt?.isOpen ?? false)
         }
         // A tapped notification: its item, full screen, wherever the app was.

@@ -40,7 +40,7 @@ const publicDir = ["../public", "../../public"].map((p) => fileURLToPath(new URL
 
 const PAGE_HEADERS = {
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
@@ -52,11 +52,13 @@ const PAGE_FILES = {
   "share.css": "text/css; charset=utf-8",
   "share.js": "text/javascript; charset=utf-8",
   "share-crypto.js": "text/javascript; charset=utf-8",
+  "fonts/barlow-600.woff2": "font/woff2",
+  "fonts/barlow-700.woff2": "font/woff2",
 } as const;
 
 type PageFile = keyof typeof PAGE_FILES;
 
-/** Read once at startup: four small files that never change while the server runs. */
+/** Read once at startup: small files that never change while the server runs. */
 function loadPage(): Map<PageFile, Buffer> {
   return new Map((Object.keys(PAGE_FILES) as PageFile[]).map((name) => [name, readFileSync(join(publicDir, name))]));
 }
@@ -66,9 +68,7 @@ function registerPage(app: FastifyInstance) {
   const serve = (name: PageFile) => async (_request: FastifyRequest, reply: FastifyReply) =>
     reply.headers(PAGE_HEADERS).type(PAGE_FILES[name]).send(files.get(name));
   // Fastify matches these static paths before the /s/:id parameter.
-  app.get("/s/share.css", serve("share.css"));
-  app.get("/s/share.js", serve("share.js"));
-  app.get("/s/share-crypto.js", serve("share-crypto.js"));
+  for (const name of files.keys()) if (name !== "share.html") app.get(`/s/${name}`, serve(name));
   app.get("/s/:id", serve("share.html"));
 }
 

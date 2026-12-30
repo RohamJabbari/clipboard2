@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// Three numbers, enabled after 3 seconds; the right one is the one on the new device.
+/// The caller sets the button style and the font.
 struct NumberMatchButtons: View {
     let correct: Int
     let onPick: (Int) -> Void
@@ -13,9 +14,8 @@ struct NumberMatchButtons: View {
                 Button {
                     onPick(number)
                 } label: {
-                    Text("\(number)").font(.title2.weight(.semibold)).monospacedDigit().frame(minWidth: 44)
+                    Text("\(number)").monospacedDigit().frame(minWidth: 44)
                 }
-                .buttonStyle(.bordered)
                 .disabled(!armed)
                 .accessibilityLabel("Number \(number)")
             }

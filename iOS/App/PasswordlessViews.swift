@@ -185,6 +185,7 @@ private struct DeviceRequestCard: View {
             NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: request.id, devicePublicKey: request.devicePublicKey)) { pick in
                 action.run { try await security.approve(request, picked: pick) }
             }
+            .buttonStyle(WordStyle(font: Theme.Font.code))
             .disabled(busy)
             HStack {
                 Button("Not Now") { action.run { try await security.deny(request, block: false) } }
@@ -236,6 +237,7 @@ private struct RecoveryHelpCard: View {
             NumberMatchButtons(correct: PasswordlessCrypto.matchNumber(requestId: help.id, devicePublicKey: help.devicePublicKey)) { pick in
                 action.run { try await security.approve(help, picked: pick) }
             }
+            .buttonStyle(WordStyle(font: Theme.Font.code))
             .disabled(busy)
             Button("Decline", role: .destructive) { action.run { try await security.deny(help) } }
                 .buttonStyle(.word)

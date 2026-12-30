@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The prompt for an Origin sign-in on another device (OriginApprovals), shared by the Mac window
-// and the iPhone sheet. Keys: 1, 2, 3 pick a number, Esc denies; Deny has the focus at first.
+// The prompt for an Origin sign-in on another device (OriginApprovals), in the Mac's
+// window; the iPhone has its own sheet (iOS/App/OriginApprovalSheet). Keys: 1, 2, 3 pick a number, Esc denies; Deny has the focus at first.
 
 struct OriginApprovalView: View {
     let approvals: OriginApprovals
