@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Buttons. Only the next step has a face, a sign pointing right, one per screen. Every other
 // button is a word in the colour of what it does.
@@ -154,7 +155,7 @@ private struct PasteControl: UIViewRepresentable {
 
         override init() {
             super.init()
-            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: ["public.image", "public.url", "public.plain-text", "public.data"])
+            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: IncomingContentLoader.pasteTypes.map(\.identifier))
         }
 
         override func paste(itemProviders: [NSItemProvider]) { paste(itemProviders) }
