@@ -119,7 +119,7 @@ struct DeviceLoginWaitingSection: View {
             switch progress.status {
             case .waiting:
                 VStack(alignment: .center, spacing: 10) {
-                    Text("On a device that's already signed in, open Settings → Sync (on an iPhone: Settings) and pick this number:")
+                    Text("Now open Clipboard2 on a device that's already signed in and pick this number. Nothing there? Open its Settings → Sync (on an iPhone: Settings).")
                         .multilineTextAlignment(.center)
                     Text("\(progress.number)")
                         .font(.system(size: 56, weight: .bold, design: .rounded))
@@ -239,7 +239,7 @@ struct SecurityAlertsSection: View {
     }
 }
 
-private struct DeviceRequestCard: View {
+struct DeviceRequestCard: View {
     let sync: SyncAccount
     let request: PendingDeviceRequest
     @State private var busy = false
@@ -603,7 +603,7 @@ struct DeviceWindowRow: View {
 extension NotificationHub {
     /// New devices and recoveries always notify (they aren't one of the per-kind switches).
     func postSecurityAlert(_ text: String) {
-        postAlways(AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: text, target: nil, threadID: "security"))
+        postAlways(AppNotification(kind: .contacts, title: "Clipboard2 Sync", body: text, target: .syncSettings, threadID: "security"))
     }
 
     /// Asks for permission the first time; never held back by the per-kind switches.

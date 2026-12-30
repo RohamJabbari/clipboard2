@@ -56,6 +56,7 @@ final class AppEnvironment {
     /// Approving Origin sign-ins on other devices (docs/features/origin-identity.md).
     let originApprovals = OriginApprovals.shared
     @ObservationIgnored private var originApprovalWindow: OriginApprovalWindowController?
+    @ObservationIgnored private var deviceRequestWindow: DeviceRequestWindowController?
 
     @ObservationIgnored private var maintenanceTimer: Timer?
     @ObservationIgnored private lazy var serviceProvider = ServiceProvider(env: self)
@@ -162,6 +163,7 @@ final class AppEnvironment {
         monitor.onCapture = { [weak self] item in
             self?.sync.capturedLocally()
             self?.imageText.enqueue(item)
+            RoozOffer.offer(for: item)
         }
         monitor.onAuthenticatorLink = { [weak self] link in self?.authenticatorLinkFound(link, inImage: false) }
         imageText.onAuthenticatorLink = { [weak self] link in self?.authenticatorLinkFound(link, inImage: true) }
@@ -204,6 +206,7 @@ final class AppEnvironment {
         if !Self.isRunningTests {
             originApprovalWindow = OriginApprovalWindowController(approvals: originApprovals, notifications: notifications)
             originApprovals.start()
+            deviceRequestWindow = DeviceRequestWindowController(sync: sync, notifications: notifications)
         }
         emailCodes.onNewCode = { [weak self] code in
             guard let self else { return }
@@ -765,11 +768,12 @@ final class AppEnvironment {
 
     /// A notification was clicked: the panel, at what it was about.
     func open(_ target: NotificationTarget) {
-        if target == .originRequest {
-            originApprovalWindow?.open()
-            return
+        switch target {
+        case .originRequest: originApprovalWindow?.open()
+        case .deviceRequest: deviceRequestWindow?.open()
+        case .syncSettings: SettingsOpener.open(tab: .sync)
+        default: panel.show { [weak self] in self?.panel.model.reveal(target) }
         }
-        panel.show { [weak self] in self?.panel.model.reveal(target) }
     }
 
     /// A notification's Copy: a code as a code (cleared after a while, never in history), a clip as
