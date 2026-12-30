@@ -36,7 +36,7 @@ struct SetupPager<Step: Identifiable, Page: View>: View where Step.ID == Int {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(Theme.Font.word) }
             }
         }
     }

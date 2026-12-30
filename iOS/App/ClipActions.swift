@@ -340,7 +340,7 @@ struct SaveSheet: View {
             .navigationTitle(single.map { $0.isSaved ? "Move in Saved" : "Save" } ?? "Save \(clips.count) items")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.font(Theme.Font.word) }
             }
         }
         .presentationDetents([.medium, .large])

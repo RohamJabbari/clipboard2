@@ -79,7 +79,7 @@ struct ShareLinkSheet: View {
             .navigationTitle(draft.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(Theme.Font.word) }
             }
         }
     }
@@ -133,7 +133,7 @@ struct WiFiSheet: View {
             .navigationTitle(secret.payload.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(Theme.Font.word) }
             }
             .sheet(item: $sharing) { ShareLinkSheet(draft: $0) }
         }

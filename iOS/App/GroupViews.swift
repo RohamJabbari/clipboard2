@@ -339,7 +339,7 @@ private struct JoinGroupSheet: View {
             .navigationTitle("Join a group")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.font(Theme.Font.word) }
                 ToolbarItem(placement: .confirmationAction) {
                     if let preview {
                         Button("Join") {
@@ -349,10 +349,11 @@ private struct JoinGroupSheet: View {
                                 dismiss()
                             }
                         }
-                        .fontWeight(.semibold)
+                        .font(Theme.Font.word)
                         .disabled(work.busy)
                     } else {
                         Button("Continue", action: look)
+                            .font(Theme.Font.word)
                             .disabled(work.busy || code.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }

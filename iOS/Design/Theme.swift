@@ -105,10 +105,11 @@ enum SystemLook {
             }
         }
         if let font = UIFont(name: "BarlowSemiCondensed-Bold", size: 38) {
-            // In line with the words below it (Theme.Space.edge; UIKit starts at 20).
+            // In line with the words below it. UIKit starts at 16 on phones narrower than 414, at 20 on the rest.
+            let screen = UIScreen.main.bounds.size
             let line = NSMutableParagraphStyle()
-            line.firstLineHeadIndent = 4
-            line.headIndent = 4
+            line.firstLineHeadIndent = Theme.Space.edge - (min(screen.width, screen.height) < 414 ? 16 : 20)
+            line.headIndent = line.firstLineHeadIndent
             bar.largeTitleTextAttributes = [.font: font, .paragraphStyle: line]
         }
         UINavigationBar.appearance().standardAppearance = bar

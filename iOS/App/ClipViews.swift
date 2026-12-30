@@ -273,7 +273,7 @@ struct SendSheet: View {
                 }
                 .motion(Motion.morph, value: names == nil)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.font(Theme.Font.word) }
                 }
         }
         .interactiveDismissDisabled(working)

@@ -214,7 +214,7 @@ struct ShareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if !model.finished { Button("Cancel") { model.cancel() } }
+                    if !model.finished { Button("Cancel") { model.cancel() }.font(Theme.Font.word) }
                 }
             }
         }
