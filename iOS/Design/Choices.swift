@@ -19,7 +19,7 @@ struct Choices<Value: Hashable & Identifiable>: View {
                             Text(title(value)).font(.sign(19, relativeTo: .body)).hidden()
                                 .overlay(alignment: .leading) { Text(title(value)).font(.sign(19, bold: on, relativeTo: .body)).fixedSize() }
                                 .foregroundStyle(on ? Theme.ink : Theme.soft)
-                                .frame(minWidth: 30, minHeight: 44)
+                                .frame(minWidth: 30, minHeight: 44, alignment: .leading)
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.dim)

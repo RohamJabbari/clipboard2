@@ -73,7 +73,9 @@ enum Theme {
 
 extension Color {
     init(light: UInt32, dark: UInt32) {
-        self.init(uiColor: UIColor { UIColor(rgb: $0.userInterfaceStyle == .dark ? dark : light) })
+        // Sendable: SwiftUI also asks for colours on its drawing thread, and one tied to the main
+        // actor crashes there.
+        self.init(uiColor: UIColor { @Sendable traits in UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light) })
     }
 }
 
@@ -99,7 +101,10 @@ enum SystemLook {
         if let font = UIFont(name: "BarlowSemiCondensed-SemiBold", size: 19) { bar.titleTextAttributes = [.font: font] }
         if let font = UIFont(name: "BarlowSemiCondensed-Bold", size: 38) { bar.largeTitleTextAttributes = [.font: font] }
         UINavigationBar.appearance().standardAppearance = bar
-        UINavigationBar.appearance().scrollEdgeAppearance = bar
+        // Clear at the top of a page: a colour there covers the large title.
+        let top = UINavigationBarAppearance(barAppearance: bar)
+        top.backgroundColor = .clear
+        UINavigationBar.appearance().scrollEdgeAppearance = top
         UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = UIColor(Theme.accent)
     }
 }

@@ -91,12 +91,17 @@ struct ItemPreview: View {
             if let current {
                 UploadStatusBanner(state: model.uploadState(of: current)) { model.retryUpload([current]) }
             }
-            TabView(selection: $currentId) {
-                ForEach(clips) { clip in
-                    PreviewPage(clip: clip).tag(clip.id)
+            // Not a paged TabView: its first swipe stops halfway between two items (iOS 27).
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 0) {
+                    ForEach(clips) { clip in
+                        PreviewPage(clip: clip).containerRelativeFrame([.horizontal, .vertical])
+                    }
                 }
+                .scrollTargetLayout()
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: Binding(get: { currentId }, set: { if let id = $0 { currentId = id } }))
             if let current { bottom(current) }
         }
         .background(Theme.page)

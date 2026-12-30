@@ -24,6 +24,8 @@ extension View {
         listRowBackground(Theme.page)
             .listRowSeparatorTint(Theme.line)
             .listSectionSeparator(.hidden)
+            // From the edge of the row, not from wherever its last word starts.
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .listRowInsets(EdgeInsets(top: 12, leading: Theme.Space.edge, bottom: 12, trailing: Theme.Space.edge))
     }
 
