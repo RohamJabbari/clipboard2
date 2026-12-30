@@ -42,7 +42,6 @@ final class SelectionModel {
 /// One button of the selection bar.
 struct SelectionAction: Identifiable {
     var title: String
-    var symbol: String
     var isDestructive = false
     var isEnabled = true
     var perform: () -> Void
@@ -50,8 +49,8 @@ struct SelectionAction: Identifiable {
     var id: String { title }
 }
 
-/// The bar at the bottom while selecting: the actions for everything selected, in place of the
-/// search field.
+/// The words at the bottom while selecting: the actions for everything selected, in place of the
+/// search field and the names of the tabs.
 struct SelectionBar: View {
     let actions: [SelectionAction]
 
@@ -59,36 +58,36 @@ struct SelectionBar: View {
         HStack(spacing: 0) {
             ForEach(actions) { action in
                 Button(role: action.isDestructive ? .destructive : nil, action: action.perform) {
-                    VStack(spacing: 3) {
-                        Image(systemName: action.symbol).font(.title3)
-                        Text(action.title).font(.caption2.weight(.medium))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
+                    Text(action.title).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(action.isDestructive ? AnyShapeStyle(Theme.Tint.danger) : AnyShapeStyle(Theme.accent))
+                .buttonStyle(.word)
                 .disabled(!action.isEnabled)
-                .opacity(action.isEnabled ? 1 : 0.4)
             }
         }
-        .padding(.horizontal, Theme.Space.l)
+        .padding(.horizontal, Theme.Space.m)
         .padding(.vertical, Theme.Space.s)
-        .background(.bar)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .background(Theme.page)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
-/// The circle in front of a row while selecting.
+/// The mark in front of a row while selecting: a line that fills.
 struct SelectionMark: View {
     let isSelected: Bool
 
     var body: some View {
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.title3)
-            .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-            .contentTransition(.symbolEffect(.replace))
-            .accessibilityHidden(true)
+        ZStack {
+            Rectangle().strokeBorder(Theme.faint, lineWidth: 1.5).opacity(isSelected ? 0 : 1)
+            Rectangle().fill(Theme.mark).scaleEffect(isSelected ? 1 : 0.2).opacity(isSelected ? 1 : 0)
+            Path { $0.addLines([CGPoint(x: 5, y: 11), CGPoint(x: 9, y: 15), CGPoint(x: 17, y: 6)]) }
+                .trim(from: 0, to: isSelected ? 1 : 0)
+                .stroke(Theme.page, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 22, height: 22)
+        .motion(Motion.morph, value: isSelected)
+        .accessibilityHidden(true)
     }
 }
 
@@ -106,12 +105,13 @@ private struct SelectableRow: ViewModifier {
 
     func body(content: Content) -> some View {
         if let selection, selection.isActive {
-            HStack(spacing: Theme.Space.s) {
+            HStack(spacing: Theme.Space.l) {
                 SelectionMark(isSelected: selection.contains(id))
                 content.allowsHitTesting(false)
             }
             .contentShape(Rectangle())
             .onTapGesture { withMotion { selection.toggle(id) } }
+            .sensoryFeedback(.selection, trigger: selection.contains(id))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selection.contains(id) ? [.isButton, .isSelected] : .isButton)
             .accessibilityHint("Selects it")

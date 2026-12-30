@@ -16,11 +16,11 @@ struct QRCodeView: View {
                     .resizable()
                     .frame(width: size, height: size)
             } else {
-                Image(systemName: "qrcode").font(.system(size: size / 3)).foregroundStyle(.secondary)
+                Image(systemName: "qrcode").font(.system(size: size / 3)).foregroundStyle(Theme.soft)
             }
         }
         .padding(Theme.Space.m)
-        .background(.white, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .background(.white, in: RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous))
         .accessibilityLabel("QR code")
     }
 }
@@ -33,18 +33,16 @@ struct ShareLinkSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Paper {
                 if let made = draft.made {
                     Section {
                         VStack(spacing: Theme.Space.m) {
                             QRCodeView(text: made.url.absoluteString)
                             Text(draft.summary)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Theme.soft)
                         }
                         .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
                     }
                     Section {
                         Text(made.url.absoluteString)
@@ -64,24 +62,19 @@ struct ShareLinkSheet: View {
                         }
                         Toggle("One-time link", isOn: $draft.oneTime)
                     } footer: {
-                        Text("Anyone with the link can open it in a browser\(draft.oneTime ? ", once" : ""). It's encrypted on this iPhone; the key is only in the link, never on the server.")
+                        Text("Anyone with the link can open it in a browser\(draft.oneTime ? ", once" : ""). It's encrypted on this iPhone; the key is only in the link, never on the server.").paperFooter()
                     }
                     if let error = draft.error {
                         Section {
-                            Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.Tint.warning)
+                            Text(error).foregroundStyle(Theme.Tint.warning)
                         }
                     }
-                    Section {
-                        Button {
-                            Task { await draft.create { try await model.makeShareLink($0, expiry: $1, oneTime: $2) } }
-                        } label: {
-                            HStack {
-                                Text("Make link")
-                                Spacer()
-                                if draft.isWorking { ProgressView() }
-                            }
-                        }
-                        .disabled(draft.isWorking)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if draft.made == nil {
+                    SheetSign(title: "Make link", working: draft.isWorking) {
+                        Task { await draft.create { try await model.makeShareLink($0, expiry: $1, oneTime: $2) } }
                     }
                 }
             }
@@ -106,16 +99,15 @@ struct WiFiSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Paper {
                 Section {
                     VStack(spacing: Theme.Space.m) {
                         QRCodeView(text: network.joinString(password: secret.payload.value))
                         Text("Scan with a phone's camera to join.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.soft)
                     }
                     .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
                 }
                 Section {
                     LabeledContent("Network", value: network.ssid)

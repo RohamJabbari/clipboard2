@@ -120,7 +120,7 @@ struct SharePreviewCarousel: View {
             if items.count > 1 {
                 Text(position(page))
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.soft)
                     .contentTransition(.numericText())
                     .animation(.snappy, value: page)
                     .accessibilityHidden(true)
@@ -168,29 +168,20 @@ struct SharePreviewPage: View {
         switch item {
         case .text(let text):
             ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    ContentBadge(kind: .content(ClipContent.classify(text)), size: 28)
-                    Text(text)
-                        .font(.body)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Theme.Space.m)
+                Text(text)
+                    .font(text.count <= 120 ? .sign(26, relativeTo: .title2) : .body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .card()
         case .link(let url):
-            VStack(spacing: Theme.Space.s) {
-                ContentBadge(kind: .content(.link(url)), size: 56)
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(url.host() ?? url.absoluteString)
-                    .font(.headline)
+                    .font(Theme.Font.heading)
                 Text(url.absoluteString)
                     .font(.footnote)
                     .foregroundStyle(Theme.Tint.link)
                     .lineLimit(3)
-                    .multilineTextAlignment(.center)
             }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .card()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case .image(let url), .file(let url):
             Button(action: open) {
                 VStack(spacing: 6) {
@@ -198,7 +189,7 @@ struct SharePreviewPage: View {
                     if case .file = item {
                         Text(url.lastPathComponent)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.soft)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -217,14 +208,12 @@ struct SharePreviewPage: View {
             Image(uiImage: thumbnail)
                 .resizable()
                 .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.hairline))
-                .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.picture, style: .continuous))
                 .transition(.opacity)
         } else if loading {
             ProgressView()
         } else {
-            ContentBadge(kind: .file(item.previewURL?.lastPathComponent), size: 72)
+            Text(FileKind.name(of: item.previewURL?.lastPathComponent) ?? "File").font(Theme.Font.title).foregroundStyle(Theme.soft)
         }
     }
 }

@@ -223,6 +223,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         UILaunchScreen: {}
+        # Barlow (iOS/Design/Fonts), the type of the headings.
+        UIAppFonts: [BarlowSemiCondensed-600.ttf, BarlowSemiCondensed-700.ttf]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -354,6 +356,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppIdentifierPrefix: $(AppIdentifierPrefix)
+        # Barlow (iOS/Design/Fonts), the type of the headings.
+        UIAppFonts: [BarlowSemiCondensed-600.ttf, BarlowSemiCondensed-700.ttf]
         NSHumanReadableCopyright: "© 2026 Softmaze Solutions GmbH"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services

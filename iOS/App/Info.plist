@@ -30,6 +30,11 @@
 	<string>Clipboard2 asks for Face ID each time you open Auth, where your passwords and codes are.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Softmaze Solutions GmbH</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>BarlowSemiCondensed-600.ttf</string>
+		<string>BarlowSemiCondensed-700.ttf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

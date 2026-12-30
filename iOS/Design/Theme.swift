@@ -1,8 +1,10 @@
 import SwiftUI
 
-// Clipboard2's look on iPhone and iPad, taken from the Mac app's panel (Clipboard2/UI): the
-// system accent, the same tints per kind of item, the same corner radii and the same quiet
-// motion, adapted to touch. Used by the app and the share extension, never styled ad hoc.
+// Clipboard2's look on iPhone and iPad: the look all of Roham's apps share (docs/design/look.md in
+// the origin repository, first made for Gipfel). Large Barlow type on paper, no cards, no boxes, no
+// icons beside words: space and size set things apart. One sign-shaped button per screen for the
+// next step, everything else is a word. Clipboard2's own parts are its blue and its wire (Wire.swift).
+// Used by the app and the share extension, never styled ad hoc.
 
 enum Theme {
     // MARK: Spacing
@@ -15,64 +17,90 @@ enum Theme {
         static let l: CGFloat = 16
         static let xl: CGFloat = 24
         static let xxl: CGFloat = 32
+        /// From the screen's edge to the words, on every page.
+        static let edge: CGFloat = 24
     }
 
-    // MARK: Corner radii (the Mac's: chips 8, rows 10, previews 14, the panel 22)
-
+    /// Pictures and swatches only: nothing else has corners.
     enum Radius {
-        static let chip: CGFloat = 8
-        static let row: CGFloat = 10
-        static let card: CGFloat = 14
-        static let panel: CGFloat = 22
-        /// A badge tile's radius is this share of its side (the Mac's `ContentBadge`).
-        static let badgeRatio: CGFloat = 0.26
+        static let picture: CGFloat = 4
+        /// The drawings of Shortcuts in the setup guides, which look like iOS.
+        static let drawing: CGFloat = 12
+        static let appIcon: CGFloat = 0.26
     }
 
     // MARK: Colours
 
-    /// The Mac app has no accent of its own: it follows the system accent, blue by default, which
-    /// is also the app icon's blue.
-    static let accent = Color.accentColor
+    /// Paper and charcoal: quieter than the system's grey and black.
+    static let page = Color(light: 0xF6F5F1, dark: 0x131412)
+    static let ink = Color.primary
+    /// Smaller text beside the main one: the system's grey is too pale on paper.
+    static let soft = Color(light: 0x66655F, dark: 0xA3A29A)
+    static let faint = Color(light: 0xA6A49B, dark: 0x62625C)
+    static let line = Color.primary.opacity(0.12)
 
-    /// What each kind of item is tinted with, everywhere (the Mac's `ContentBadge.tint`).
+    /// The sign-shaped button: the app icon's blue, quiet enough for dark words on it.
+    static let sign = Color(light: 0x84B4E6, dark: 0x79A8DA)
+    static let signInk = Color(light: 0x0F1B29, dark: 0x0F1B29)
+    /// The wire, the mark over the open tab, counts.
+    static let mark = Color(light: 0x2F6DB5, dark: 0x8DBBEC)
+    /// Words that do something.
+    static let accent = Color(light: 0x2A5C98, dark: 0x9FC4EE)
+
+    /// What a word says by its colour, the same everywhere.
     enum Tint {
-        static let link = Color.blue
-        static let contact = Color.teal
-        static let code = Color.indigo
-        static let sensitive = Color.orange
-        static let folder = Color.blue
-        /// Groups and anything shared in one (the Mac's `ChipMotion.tint`).
-        static let group = Color.purple
-        static let authenticator = Color.green
-        static let message = Color.mint
-        static let saved = Color.accentColor
-        static let warning = Color.orange
-        static let danger = Color.red
+        static let link = Theme.accent
+        /// Groups and anything shared in one.
+        static let group = Color(light: 0x5D4A80, dark: 0xC8BAE3)
+        static let done = Color(light: 0x2C5C40, dark: 0x9FCDAD)
+        static let warning = Color(light: 0x755012, dark: 0xE0C386)
+        static let danger = Color(light: 0x933B36, dark: 0xE6A6A0)
     }
 
-    /// The screen behind cards: grouped background, so cards lift off it in light and dark.
-    static let canvas = Color(uiColor: .systemGroupedBackground)
-    /// A card or row on the canvas.
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
-    /// A card's edge: faint, like the Mac's `Hairline`.
-    static let hairline = Color.primary.opacity(0.08)
-    /// A neutral tile (plain text, secrets): the Mac's gray badge.
-    static let neutralFill = Color.primary.opacity(0.08)
-
-    /// The app icon's sky-to-indigo blue, for the few hero moments (sign-in, first sync, locked Auth).
-    static let brandGradient = LinearGradient(
-        colors: [Color(red: 0.43, green: 0.78, blue: 0.98), Color(red: 0.18, green: 0.48, blue: 0.96),
-                 Color(red: 0.23, green: 0.33, blue: 0.85)],
-        startPoint: .topLeading, endPoint: .bottomTrailing)
-
-    // MARK: Type (the Mac's panel: 13.5 pt rows, caption subtitles, semibold monospaced codes)
+    // MARK: Type
 
     enum Font {
-        static let rowTitle = SwiftUI.Font.body
-        static let rowSubtitle = SwiftUI.Font.caption
-        static let sectionHeading = SwiftUI.Font.footnote.weight(.semibold)
-        static let code = SwiftUI.Font.system(.title2, design: .monospaced).weight(.semibold)
-        static let heroNumber = SwiftUI.Font.system(size: 64, weight: .bold, design: .rounded)
+        static let title = SwiftUI.Font.sign(38, relativeTo: .largeTitle)
+        static let heading = SwiftUI.Font.sign(28, relativeTo: .title)
+        static let rowTitle = SwiftUI.Font.sign(20, bold: false, relativeTo: .headline)
+        static let rowSubtitle = SwiftUI.Font.footnote
+        static let section = SwiftUI.Font.sign(17, bold: false, relativeTo: .subheadline)
+        static let word = SwiftUI.Font.sign(19, bold: false, relativeTo: .body)
+        static let code = SwiftUI.Font.sign(38, relativeTo: .title).monospacedDigit()
+        static let heroNumber = SwiftUI.Font.sign(88, relativeTo: .largeTitle)
+    }
+}
+
+extension Color {
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { UIColor(rgb: $0.userInterfaceStyle == .dark ? dark : light) })
+    }
+}
+
+extension UIColor {
+    nonisolated convenience init(rgb: UInt32) {
+        self.init(red: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+}
+
+extension Font {
+    /// Barlow, drawn after road and trail signs. It grows with the text size.
+    static func sign(_ size: CGFloat, bold: Bool = true, relativeTo style: TextStyle = .title2) -> Font {
+        .custom(bold ? "BarlowSemiCondensed-Bold" : "BarlowSemiCondensed-SemiBold", size: size, relativeTo: style)
+    }
+}
+
+/// What UIKit draws for us: bars and questions, in the same type and colours.
+enum SystemLook {
+    static func apply() {
+        let bar = UINavigationBarAppearance()
+        bar.configureWithTransparentBackground()
+        bar.backgroundColor = UIColor(Theme.page)
+        if let font = UIFont(name: "BarlowSemiCondensed-SemiBold", size: 19) { bar.titleTextAttributes = [.font: font] }
+        if let font = UIFont(name: "BarlowSemiCondensed-Bold", size: 38) { bar.largeTitleTextAttributes = [.font: font] }
+        UINavigationBar.appearance().standardAppearance = bar
+        UINavigationBar.appearance().scrollEdgeAppearance = bar
+        UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = UIColor(Theme.accent)
     }
 }
 
@@ -80,10 +108,10 @@ enum Theme {
 
 /// Short and purposeful, and none at all with Reduce Motion.
 enum Motion {
-    /// State changes: a chip, a toast, a row appearing. The Mac's `.snappy(duration: 0.15)`.
+    /// State changes: a filter, a notice, a row appearing.
     static let quick = Animation.snappy(duration: 0.2)
-    /// Larger changes: screens, filters. The Mac's `ChipMotion.morph`.
-    static let morph = Animation.spring(response: 0.35, dampingFraction: 0.9)
+    /// Larger changes: screens, filters, a new copy arriving.
+    static let morph = Animation.spring(response: 0.35, dampingFraction: 0.85)
     static let fade = Animation.easeOut(duration: 0.2)
 }
 

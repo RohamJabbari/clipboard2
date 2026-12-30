@@ -27,24 +27,25 @@ struct SaveDestinationPicker: View {
 
     var body: some View {
         let sections = sections
-        List {
+        Paper {
             ForEach(sections, id: \.id) { section in
-                Section(section.title) {
+                Titled(section.title) {
                     ForEach(section.items) { destination in
                         Button {
                             selection = destination
                             dismiss()
                         } label: {
                             PickerRow(title: destination.title, subtitle: subtitle(of: destination),
-                                      badge: destination.badge, isSelected: selection.id == destination.id)
+                                      isSelected: selection.id == destination.id)
                         }
+                        .buttonStyle(.dim)
                     }
                 }
             }
         }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search folders and groups")
         .overlay {
-            if sections.isEmpty { EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results") }
+            if sections.isEmpty { EmptyState(title: "No results") }
         }
         .navigationTitle("Save To")
         .navigationBarTitleDisplayMode(.inline)
@@ -66,17 +67,17 @@ struct SendTargetPicker: View {
         let shown = Destinations.filter(targets, query: search)
         let contacts = shown.filter(\.space.isContact)
         let groups = shown.filter { !$0.space.isContact }
-        List {
+        Paper {
             if !contacts.isEmpty { section("Contacts", contacts) }
             if !groups.isEmpty { section("Groups", groups) }
         }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search contacts and groups")
         .overlay {
             if targets.isEmpty {
-                EmptyState(symbol: "person.2.fill", tint: Theme.Tint.group, title: "No Contacts or Groups",
+                EmptyState(title: "No contacts or groups",
                            message: "Add contacts in Settings, and groups in Clipboard2 on your Mac.")
             } else if shown.isEmpty {
-                EmptyState(symbol: "magnifyingglass", tint: .secondary, title: "No Results")
+                EmptyState(title: "No results")
             }
         }
         .navigationTitle("Send To")
@@ -84,14 +85,15 @@ struct SendTargetPicker: View {
     }
 
     private func section(_ title: String, _ items: [SendTarget]) -> some View {
-        Section(title) {
+        Titled(title) {
             ForEach(items) { target in
                 Button {
                     if selection.remove(target.id) == nil { selection.insert(target.id) }
                 } label: {
-                    PickerRow(title: target.name, subtitle: nil, badge: target.badge,
-                              isSelected: selection.contains(target.id))
+                    PickerRow(title: target.name, subtitle: nil, isSelected: selection.contains(target.id))
                 }
+                .buttonStyle(.dim)
+                .sensoryFeedback(.selection, trigger: selection.contains(target.id))
             }
         }
     }
@@ -108,43 +110,27 @@ struct SendTargetPicker: View {
     }
 }
 
-/// One row of a picker: the Mac's badge (blue folders, purple groups, teal contacts), title (and
-/// subtitle), and a checkmark when chosen.
+/// One row of a picker: its title (and subtitle), and a mark when chosen.
 struct PickerRow: View {
     let title: String
     let subtitle: String?
-    let badge: ContentBadge.Kind
     let isSelected: Bool
 
     var body: some View {
-        HStack(spacing: Theme.Space.m) {
-            ContentBadge(kind: badge, size: 32)
+        HStack(spacing: Theme.Space.l) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(.primary)
+                Text(title)
+                    .font(Theme.Font.rowTitle)
+                    .foregroundStyle(Theme.ink)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle).font(Theme.Font.rowSubtitle).foregroundStyle(Theme.soft)
                 }
             }
             Spacer(minLength: 0)
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .font(.title3)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                .contentTransition(.symbolEffect(.replace))
-                .accessibilityHidden(true)
+            SelectionMark(isSelected: isSelected)
         }
-        .contentShape(Rectangle())
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
-}
-
-extension SaveDestination {
-    var badge: ContentBadge.Kind {
-        if folderId != nil { return isGroup ? .symbol("folder.fill", Theme.Tint.group) : .folder }
-        return isGroup ? .group : .saved
-    }
-}
-
-extension SendTarget {
-    var badge: ContentBadge.Kind { space.isContact ? .contact : .group }
 }

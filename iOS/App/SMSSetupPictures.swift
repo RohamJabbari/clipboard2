@@ -118,7 +118,7 @@ private struct Spotlight: ViewModifier {
             .padding(.horizontal, Theme.Space.xs)
             .padding(.vertical, Theme.Space.xxs)
             .overlay {
-                RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.drawing / 2, style: .continuous)
                     .strokeBorder(.tint, lineWidth: 2.5)
                     .padding(-Theme.Space.xs)
                     .scaleEffect(pulsing ? 1.04 : 1)
@@ -153,7 +153,7 @@ struct ShortcutsAppIcon: View {
     let size: CGFloat
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * Theme.Radius.badgeRatio, style: .continuous)
+        RoundedRectangle(cornerRadius: size * Theme.Radius.appIcon, style: .continuous)
             .fill(LinearGradient(colors: [Color(red: 0.98, green: 0.35, blue: 0.55), Color(red: 0.36, green: 0.27, blue: 0.93)],
                                  startPoint: .topTrailing, endPoint: .bottomLeading))
             .overlay {
@@ -175,8 +175,8 @@ private struct MockScreen<Content: View>: View {
         VStack(alignment: .leading, spacing: Theme.Space.m) { content }
             .padding(Theme.Space.l)
             .frame(maxWidth: 360, alignment: .leading)
-            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous).strokeBorder(Theme.hairline))
+            .background(Color(uiColor: .systemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.Radius.drawing, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.drawing, style: .continuous).strokeBorder(Theme.line))
     }
 }
 
@@ -187,7 +187,7 @@ private struct MockCard<Content: View>: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) { content }
             .padding(Theme.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.Radius.drawing, style: .continuous))
     }
 }
 
@@ -197,7 +197,7 @@ private struct MockBanner: View {
             .font(.footnote)
             .padding(Theme.Space.s)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Tint.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .background(Theme.Tint.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: Theme.Radius.drawing / 2, style: .continuous))
     }
 }
 
@@ -271,7 +271,7 @@ private struct MockToken: View {
             .padding(.horizontal, Theme.Space.s)
             .padding(.vertical, Theme.Space.xxs)
             .foregroundStyle(placeholder ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
-            .background(Capsule().fill(placeholder ? AnyShapeStyle(Theme.neutralFill) : AnyShapeStyle(.tint.opacity(0.15))))
+            .background(Capsule().fill(placeholder ? AnyShapeStyle(Theme.line) : AnyShapeStyle(.tint.opacity(0.15))))
     }
 }
 
@@ -282,7 +282,7 @@ private struct MockActionTitle: View {
     var body: some View {
         HStack(spacing: Theme.Space.s) {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Theme.brandGradient)
+                .fill(Theme.mark)
                 .frame(width: 26, height: 26)
                 .overlay(Image(systemName: "key.viewfinder").font(.caption.weight(.semibold)).foregroundStyle(.white))
             text

@@ -6,9 +6,12 @@ struct Clipboard2iOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
 
+    init() { SystemLook.apply() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
+                .tint(Theme.accent)
                 .environment(delegate.model)
         }
         // `initial`: the app usually starts already active, and then there's no change to see.
@@ -77,9 +80,11 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showSignIn = false
-    @State private var tab = Tab.copies
+    @State private var tabs = TabNamesModel(names: Tab.allCases.map(\.title))
     /// iPad: the sidebar shows in portrait too, like the Mac panel's chips are always there.
     @State private var columns = NavigationSplitViewVisibility.all
+
+    private var tab: Tab { Tab.allCases[tabs.selected] }
 
     var body: some View {
         Group {
@@ -88,13 +93,13 @@ struct RootView: View {
                     .transition(.opacity)
             } else {
                 Group {
-                    if sizeClass == .regular { sidebar } else { tabs }
+                    if sizeClass == .regular { sidebar } else { pages }
                 }
                 .transition(.opacity)
             }
         }
         .motion(Motion.morph, value: model.firstSync == nil)
-        .toast(model.notice?.text, symbol: model.notice?.isWarning == true ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+        .toast(model.notice?.text, isWarning: model.notice?.isWarning == true)
         .sheet(isPresented: $showSignIn) {
             SignInView()
         }
@@ -113,12 +118,17 @@ struct RootView: View {
             if old == .auth { model.authLock.hide() }
             if new == .auth { Task { await model.authLock.show() } }
         }
+        .onChange(of: model.security.attentionCount, initial: true) { _, count in
+            withMotion { tabs.items[Tab.settings.index].count = count }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in tabs.isTyping = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in tabs.isTyping = false }
         .onAppear {
             #if DEBUG
             if let demo = DemoData.launch {
-                tab = demo.tab
+                tabs.selected = demo.tab.index
                 showSignIn = demo.showsSignIn
-                if tab == .auth { Task { await model.authLock.show() } }
+                if demo.tab == .auth { Task { await model.authLock.show() } }
                 return
             }
             #endif
@@ -140,14 +150,7 @@ struct RootView: View {
             }
         }
 
-        var symbol: String {
-            switch self {
-            case .copies: "doc.on.clipboard"
-            case .saved: "bookmark"
-            case .auth: "key"
-            case .settings: "gear"
-            }
-        }
+        var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     }
 
     @ViewBuilder private func screen(_ tab: Tab) -> some View {
@@ -159,26 +162,41 @@ struct RootView: View {
         }
     }
 
-    private var tabs: some View {
-        TabView(selection: $tab) {
+    /// iPhone: the names of the pages stand under each first page (`TabNames`), not in a tab bar.
+    private var pages: some View {
+        TabView(selection: $tabs.selected) {
             ForEach(Tab.allCases) { tab in
                 screen(tab)
-                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
-                    .badge(tab == .settings ? model.security.attentionCount : 0)
-                    .tag(tab)
+                    .toolbar(.hidden, for: .tabBar)
+                    .tag(tab.index)
             }
         }
+        .environment(tabs)
     }
 
-    /// iPad: the sections in a sidebar, the chosen one beside it at full width.
+    /// iPad: the names in a column, the open page beside it at full width.
     private var sidebar: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            List(Tab.allCases, selection: Binding<Tab?>(get: { tab }, set: { if let new = $0 { tab = new } })) { tab in
-                Label(tab.title, systemImage: tab.symbol)
-                    .badge(tab == .settings ? model.security.attentionCount : 0)
-                    .tag(tab)
+            Paper {
+                ForEach(Tab.allCases) { tab in
+                    Button { tabs.selected = tab.index } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(tab.title)
+                                .font(.sign(28, relativeTo: .title))
+                                .foregroundStyle(tab == self.tab ? Theme.ink : Theme.soft)
+                            if tabs.items[tab.index].count > 0 {
+                                Text("\(tabs.items[tab.index].count)").font(.sign(20)).foregroundStyle(Theme.mark)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.dim)
+                    .accessibilityAddTraits(tab == self.tab ? .isSelected : [])
+                    .listRowSeparator(.hidden)
+                }
             }
-            .navigationTitle("Clipboard2")
+            .toolbar(.hidden, for: .navigationBar)
         } detail: {
             screen(tab)
         }

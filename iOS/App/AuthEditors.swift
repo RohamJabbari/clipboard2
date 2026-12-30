@@ -60,13 +60,13 @@ private struct EditorForm<Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Paper {
                 content
                 if let problem {
                     Section {
-                        Label(problem, systemImage: "exclamationmark.circle")
+                        Text(problem)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.soft)
                     }
                 }
             }
@@ -106,7 +106,7 @@ private struct SecretEditor: View {
             } else {
                 loginFields
             }
-            Section("Notes") {
+            Titled("Notes") {
                 TextField("Notes", text: $draft.notes, axis: .vertical)
                     .lineLimit(3...8)
             }
@@ -114,7 +114,7 @@ private struct SecretEditor: View {
                 Section {
                     Label("In \(space.name)", systemImage: "person.2.fill").foregroundStyle(Theme.Tint.group)
                 } footer: {
-                    Text("Everyone in the group who may see secrets sees it.")
+                    Text("Everyone in the group who may see secrets sees it.").paperFooter()
                 }
             }
         }
@@ -132,7 +132,7 @@ private struct SecretEditor: View {
             if draft.security.needsPassword { valueField("Password") }
             TextField("Name (optional), e.g. Home", text: $draft.name)
         } footer: {
-            Text("Its QR code lets any phone join by scanning it.")
+            Text("Its QR code lets any phone join by scanning it.").paperFooter()
         }
     }
 
@@ -144,7 +144,6 @@ private struct SecretEditor: View {
                     Text("Secret").tag(false)
                 }
                 .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
             }
             Section {
                 TextField(draft.isLogin ? "Name (optional)" : "Name", text: $draft.name)
@@ -162,7 +161,7 @@ private struct SecretEditor: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text("Separate several with commas. Auth files it under the first site.")
+                Text("Separate several with commas. Auth files it under the first site.").paperFooter()
             }
         }
     }
@@ -180,11 +179,8 @@ private struct SecretEditor: View {
             .font(.body.monospaced())
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            Button { revealed.toggle() } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
+            Button(revealed ? "Hide" : "Show") { revealed.toggle() }
+                .buttonStyle(.word)
         }
     }
 
@@ -242,7 +238,7 @@ private struct AuthenticatorEditor: View {
                             if OTPAuthURI.isSecretLink(trimmed) { error = draft.useLink(trimmed) }
                         }
                 } footer: {
-                    Text("The letters and digits the site shows next to its QR code, or a copied otpauth:// link.")
+                    Text("The letters and digits the site shows next to its QR code, or a copied otpauth:// link.").paperFooter()
                 }
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
@@ -291,9 +287,9 @@ private struct NoteEditor: View {
                 TextField("Note", text: $text, axis: .vertical)
                     .lineLimit(6...20)
             } header: {
-                Text(source.name)
+                Text(source.name).paperHeader()
             } footer: {
-                Text("Notes aren't secret: they show without hiding, on all your devices.")
+                Text("Notes aren't secret: they show without hiding, on all your devices.").paperFooter()
             }
         }
     }
