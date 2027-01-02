@@ -3,6 +3,15 @@
   <channel>
     <title>Clipboard2</title>
     <item>
+      <title>Version 1.17.0</title>
+      <pubDate>Sat, 02 Jan 2027 13:00:39 GMT</pubDate>
+      <sparkle:version>50</sparkle:version>
+      <sparkle:shortVersionString>1.17.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/RohamJabbari/clipboard2-macOS/releases/tag/v1.17.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/RohamJabbari/clipboard2-macOS/releases/download/v1.17.0/Clipboard2-1.17.0.zip" sparkle:edSignature="PI5WkBH7D9WNG6iE+01OzCh70rHure1f+KhPz1ddu8rGQ7MEHrUG/uUHyaVgbrkt4+UezrtdzQy0fM6mvA8sAg==" length="14523295" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Version 1.16.0</title>
       <pubDate>Wed, 30 Dec 2026 16:12:42 GMT</pubDate>
       <sparkle:version>47</sparkle:version>

@@ -55,6 +55,7 @@ struct QuickPanelView: View {
                     })
                     resultsList
                 }
+                .arrives(at: tabPlace)
                 .animation(.smooth(duration: 0.3), value: env.sync.downloads.isEmpty)
                 // The header stays at the top however short the list (or its empty state) is.
                 .frame(width: listWidth)
@@ -101,6 +102,13 @@ struct QuickPanelView: View {
         .onChange(of: env.snippets.revision) { model.refresh() }
         .onChange(of: env.secrets.revision) { model.refresh() }
         .onChange(of: env.emailCodes.revision) { model.refresh() }
+    }
+
+    /// Where the open tab stands in the row of names, the groups after it in theirs.
+    private var tabPlace: Int {
+        let tab = PanelFilter.allCases.firstIndex(of: model.filter) ?? 0
+        let group = env.sync.groups.firstIndex { $0.id == model.groupFilter }.map { $0 + 1 } ?? 0
+        return tab * 1000 + group
     }
 
     private var listWidth: CGFloat {

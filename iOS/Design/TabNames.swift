@@ -11,11 +11,25 @@ final class TabNamesModel {
     }
 
     var items: [Item]
-    var selected = 0
+    private(set) var selected = 0
+    /// The name under the finger.
+    fileprivate var under: Int?
     /// The names don't climb onto the keyboard.
     var isTyping = false
 
+    let slide = PageSlide()
+
     init(names: [String]) { items = names.map { Item(name: $0) } }
+
+    /// Where the mark is.
+    var marked: Int { under ?? selected }
+
+    /// Opens a page. On the iPhone it slides in from the side its name is on.
+    func open(_ index: Int, sliding: Bool = true) {
+        if sliding, index != selected { slide.start(onwards: index > selected) }
+        selected = index
+        under = nil
+    }
 }
 
 /// The way between the first pages: their names, the wire's bend over the open one. Tap a name, or
@@ -25,17 +39,12 @@ struct TabNames: View {
     @Bindable var model: TabNamesModel
     @Namespace private var space
     @State private var width: CGFloat = 1
-    /// The name under the finger.
-    @State private var under: Int?
     @GestureState private var touching = false
-
-    /// Where the mark is.
-    private var marked: Int { under ?? model.selected }
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Array(model.items.enumerated()), id: \.offset) { index, item in
-                let on = index == marked
+                let on = index == model.marked
                 VStack(spacing: 4) {
                     ZStack {
                         Color.clear.frame(width: 12, height: 9)
@@ -59,7 +68,7 @@ struct TabNames: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(item.count > 0 ? "\(item.name), \(item.count) waiting" : item.name)
                 .accessibilityAddTraits(index == model.selected ? [.isButton, .isSelected] : .isButton)
-                .accessibilityAction { model.selected = index }
+                .accessibilityAction { model.open(index) }
                 .accessibilityShowsLargeContentViewer { Text(item.name) }
             }
         }
@@ -70,17 +79,16 @@ struct TabNames: View {
             .onChanged { drag in mark(name(at: drag.location)) }
             .onEnded { drag in
                 // Let go far above the names: never mind.
-                if let index = name(at: drag.location) { model.selected = index }
-                under = nil
+                if let index = name(at: drag.location) { model.open(index) } else { mark(nil) }
             })
         // The system took the touch away (a call, the home gesture).
         .onChange(of: touching) { _, touching in if !touching { mark(nil) } }
+        .motion(Motion.morph, value: model.marked)
         .padding(.horizontal, Theme.Space.m)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
         .background(Theme.page)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .sensoryFeedback(.selection, trigger: marked)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
     }
@@ -91,8 +99,7 @@ struct TabNames: View {
     }
 
     private func mark(_ index: Int?) {
-        guard index != under else { return }
-        withMotion(Motion.morph) { under = index }
+        if index != model.under { model.under = index }
     }
 }
 

@@ -18,8 +18,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
-    MARKETING_VERSION: "1.16.0"
-    CURRENT_PROJECT_VERSION: "48"
+    MARKETING_VERSION: "1.17.0"
+    CURRENT_PROJECT_VERSION: "50"
     DEAD_CODE_STRIPPING: YES
     # System AutoFill (docs/features/autofill-setup.md). 1 needs the two Developer ID provisioning
     # profiles: it embeds the extension, adds the AutoFill and Keychain-sharing entitlements and
@@ -358,6 +358,8 @@ targets:
       - path: iOS/ShareExtension
       - path: iOS/Shared
       - path: iOS/Design
+        # The pages of the app, which an extension can't have.
+        excludes: [PageSlide.swift, TabNames.swift, TabScreen.swift]
       - path: Core
     info:
       path: iOS/ShareExtension/Info.plist
