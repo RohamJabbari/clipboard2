@@ -22,7 +22,8 @@ final class PageSlide {
             // The new page is laid out first, beside the screen.
             try? await Task.sleep(for: .milliseconds(20))
             guard self.picture === picture else { return }
-            withAnimation(.spring(response: 0.38, dampingFraction: 1), completionCriteria: .removed) { rest = 0 } completion: {
+            // A curve with an end, so the picture goes the moment the pages stand still.
+            withAnimation(.timingCurve(0.25, 0.9, 0.3, 1, duration: 0.42), completionCriteria: .removed) { rest = 0 } completion: {
                 if self.picture === picture { self.picture = nil }
             }
         }
